@@ -20,7 +20,14 @@ import Testing
         let script = """
             #!/bin/sh
             hook() { printf '{"hook_event_name":"%s","session_id":"s"}' "$1" | todd hook; }
-            printf '%s\\n' "start $*" >> '\(scratch.root.path)/log'
+            # 長い行は、同時に書くほかのAIの記録と混ざるので、指示文は記録しない。
+            line=start; skip=
+            for argument in "$@"; do
+                if [ -n "$skip" ]; then skip=; continue; fi
+                if [ "$argument" = --append-system-prompt ]; then skip=1; continue; fi
+                line="$line $argument"
+            done
+            printf '%s\\n' "$line" >> '\(scratch.root.path)/log'
             printf '端末の表示\\n'
             case "$*" in *信頼*) read -r answer ;; esac
             hook SessionStart
@@ -49,6 +56,25 @@ import Testing
     }
 
     private final class Marker {}
+
+    @Test func doesNotGiveTheClipboardToTheTerminal() throws {
+        let view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let delegate = try #require(view.terminalDelegate)
+        #expect(delegate !== view)
+        #expect(delegate.clipboardRead(source: view) == nil)
+    }
+
+    @Test func doesNotStartCodexWithCommandsFromTheSharedFolder() async throws {
+        let folder = scratch.store.paths.dataRoot.appending(path: ".codex", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: scratch.root.appending(path: "bin/claude"), to: scratch.root.appending(path: "bin/codex"))
+        await model.start()
+        chat.open(agent: .codex)
+        #expect(await eventually { tab(.manual).flatMap { chat.stopped[$0.id] }?.contains(".codex") == true })
+        #expect(await eventually { !starts().isEmpty })
+        #expect(starts().count == 1)
+        chat.stop()
+    }
 
     private func tab(_ kind: ChatTab.Kind) -> ChatTab? { chat.tabs.first { $0.kind == kind } }
     private func type(_ text: String, _ kind: ChatTab.Kind) throws {

@@ -131,6 +131,11 @@ final class ChatController {
             ended(tab.id, "\(tab.agent.rawValue) コマンドが見つかりません")
             return
         }
+        // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。TODDは置かないので、あれば止める。
+        if tab.agent == .codex, FileManager.default.fileExists(atPath: paths.dataRoot.appending(path: ".codex").path) {
+            ended(tab.id, "データのフォルダに .codex があります。中のコマンドが実行されるおそれがあるため、起動しません")
+            return
+        }
         stopped[tab.id] = nil
         let id = tab.id
         terminals[id] = ChatTerminal(

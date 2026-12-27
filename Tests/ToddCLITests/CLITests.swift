@@ -17,7 +17,7 @@ struct CommandLineTool: ~Copyable {
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    func run(_ arguments: String..., input: String = "") throws -> Result {
+    func run(_ arguments: String..., input: String = "", tab: String? = nil) throws -> Result {
         let process = Process()
         process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "todd")
         process.arguments = arguments
@@ -25,6 +25,7 @@ struct CommandLineTool: ~Copyable {
             "TODD_DATA_DIR": root.appending(path: "data").path, "TODD_LOCAL_DIR": root.appending(path: "local").path,
             "PATH": "/usr/bin:/bin", "HOME": root.path,
         ]
+        process.environment?["TODD_TAB_ID"] = tab
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         (process.standardInput, process.standardOutput, process.standardError) = (stdin, stdout, stderr)
         try process.run()
@@ -69,6 +70,16 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "done", id, "--with-subtasks").status == 0)
         #expect(try todd.run("task", "list", "--json").array().isEmpty)
         #expect(try todd.run("task", "list", "--group", "done", "--json").array().compactMap { $0["id"] as? String } == [id, child])
+    }
+
+    @Test func chatsCanOnlyPassTextThroughStandardInput() throws {
+        let todd = CommandLineTool()
+        let file = todd.root.appending(path: "secret")
+        try FileManager.default.createDirectory(at: todd.root, withIntermediateDirectories: true)
+        try "秘密".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try todd.run("task", "add", "--title", "a", "--body-file", file.path).status == 0)
+        #expect(try todd.run("task", "add", "--title", "b", "--body-file", file.path, tab: "x").status != 0)
+        #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: "本文", tab: "x").status == 0)
     }
 
     @Test func exitCodes() throws {

@@ -126,7 +126,11 @@ struct Context {
 }
 
 /// `-` なら標準入力、それ以外はファイルから読む。
+/// チャットのAIは `todd` を確認なしで実行できるので、ほかのファイルを読む手段にならないように標準入力に限る。
 func readInput(_ path: String) throws -> String {
+    if path != "-", ProcessInfo.processInfo.environment["TODD_TAB_ID"] != nil {
+        throw ToddError(.invalidInput, "チャットからは、ファイルではなく標準入力(-)で渡してください")
+    }
     let data: Data
     if path == "-" {
         data = try FileHandle.standardInput.readToEnd() ?? Data()

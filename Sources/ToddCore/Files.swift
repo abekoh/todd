@@ -19,6 +19,8 @@ public struct ToddPaths: Sendable {
     var index: URL { localRoot.appending(path: "index.sqlite") }
     var state: URL { localRoot.appending(path: "state.sqlite") }
     var locks: URL { localRoot.appending(path: "locks", directoryHint: .isDirectory) }
+    /// Claude Codeに渡すスキル。同期フォルダの外に置く。
+    var claudePlugin: URL { localRoot.appending(path: "claude-plugin", directoryHint: .isDirectory) }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }

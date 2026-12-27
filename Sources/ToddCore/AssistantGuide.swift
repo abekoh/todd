@@ -21,6 +21,9 @@ public enum AssistantGuide {
                 }
                 try Files.write(Data(content.utf8), to: url, temporary: paths.temporary)
             }
+            for (name, content) in pluginFiles {
+                try Files.write(Data(content.utf8), to: paths.claudePlugin.appending(path: name), temporary: paths.temporary)
+            }
             return skipped
         }
     }
@@ -38,15 +41,25 @@ public enum AssistantGuide {
             ("CLAUDE.md", "\(notice)\n\n@AGENTS.md\n@instructions.md\n"),
         ]
         for (name, description, body) in skills {
-            let content = "---\nname: \(name)\ndescription: \(description)\n---\n\n\(notice)\n\n\(body)\n"
-            // Claude Codeは .claude、Codexは .agents から読む。
+            let content = skillFile(name, description, body)
+            // チャットのClaude Codeはプラグインから読む。.claude は、オーナーがこのフォルダで自分で起動したときに使う。
             files.append((".claude/skills/\(name)/SKILL.md", content))
             files.append((".agents/skills/\(name)/SKILL.md", content))
         }
         return files
     }()
 
-    private static let instructions = """
+    /// チャットのClaude Codeには、同期フォルダのものではなくこちらを渡す。
+    private static var pluginFiles: [(name: String, content: String)] {
+        [(".claude-plugin/plugin.json", #"{"name":"todd","version":"\#(version).0.0","description":"TODDのスキル"}"#)]
+            + skills.map { ("skills/\($0.name)/SKILL.md", skillFile($0.name, $0.description, $0.body)) }
+    }
+
+    private static func skillFile(_ name: String, _ description: String, _ body: String) -> String {
+        "---\nname: \(name)\ndescription: \(description)\n---\n\n\(notice)\n\n\(body)\n"
+    }
+
+    static let instructions = """
         \(notice)
 
         # TODDのAI向け指示

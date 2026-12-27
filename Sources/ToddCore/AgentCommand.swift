@@ -11,7 +11,13 @@ public struct AgentCommand: Equatable, Sendable {
         let resumed = tab.hasConversation ? tab.session.flatMap { Self.isSession($0) ? $0 : nil } : nil
         switch tab.agent {
         case .claude:
-            var arguments = ["--settings", Self.claudeSettings(hook: hook)]
+            // 同期フォルダの .claude/settings.json には、起動時に実行するコマンドを書ける。
+            // 別の端末から書き込まれても動かないように、オーナー自身の設定だけを読ませる。
+            // 同時に読まれなくなる指示とスキルは、このMacのフォルダから渡す。
+            var arguments = [
+                "--settings", Self.claudeSettings(hook: hook), "--setting-sources", "user",
+                "--plugin-dir", paths.claudePlugin.path, "--append-system-prompt", AssistantGuide.instructions,
+            ]
             if let resumed {
                 arguments += ["--resume", resumed]
             } else {
@@ -52,7 +58,10 @@ public struct AgentCommand: Equatable, Sendable {
     private static func claudeSettings(hook: String) -> String {
         struct Settings: Encodable {
             // hookはTODDへの通知なので、AIがコマンドとして実行することは許さない。
-            struct Permissions: Encodable { let allow = ["Bash(todd:*)"], deny = ["Bash(todd hook:*)"] }
+            // 設定の変更はデータの保存先まで変えられるので、オーナーに確認する。
+            struct Permissions: Encodable {
+                let allow = ["Bash(todd:*)"], ask = ["Bash(todd config set:*)"], deny = ["Bash(todd hook:*)"]
+            }
             struct Matcher: Encodable { let hooks: [Hook] }
             struct Hook: Encodable { let type = "command", command: String }
             let permissions = Permissions()

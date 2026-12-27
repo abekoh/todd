@@ -93,8 +93,11 @@ import Testing
         let cli = "/Applications/It's TODD.app/todd"
         var tab = try chats.startDraft("task", agent: .claude, request: "-- \"引用\"\n2行目")
         var arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
-        #expect(arguments[0] == "--settings" && arguments[2] == "--session-id" && arguments[3] == tab.session)
-        #expect(arguments[4].contains("todd-draft") && arguments[4].contains("task") && arguments[4].hasSuffix("2行目"))
+        #expect(arguments[0] == "--settings")
+        #expect(arguments[2...5] == ["--setting-sources", "user", "--plugin-dir", paths.claudePlugin.path])
+        #expect(arguments[6...7] == ["--append-system-prompt", AssistantGuide.instructions])
+        #expect(arguments[8] == "--session-id" && arguments[9] == tab.session)
+        #expect(arguments[10].contains("todd-draft") && arguments[10].contains("task") && arguments[10].hasSuffix("2行目"))
         let settings = try #require(try JSONSerialization.jsonObject(with: Data(arguments[1].utf8)) as? [String: Any])
         let hooks = try #require(settings["hooks"] as? [String: [[String: [[String: String]]]]])
         #expect(hooks["Stop"]?.first?["hooks"]?.first?["command"] == #"'/Applications/It'\''s TODD.app/todd' hook"#)
@@ -126,6 +129,9 @@ import Testing
         #expect(try AssistantGuide.install(paths).isEmpty)
         let skill = paths.dataRoot.appending(path: ".claude/skills/todd-grill/SKILL.md")
         #expect(try String(contentsOf: skill, encoding: .utf8).hasPrefix("---\nname: todd-grill\n"))
+        let plugin = paths.claudePlugin
+        #expect(try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appending(path: ".claude-plugin/plugin.json"))) is [String: Any])
+        #expect(FileManager.default.fileExists(atPath: plugin.appending(path: "skills/todd-draft/SKILL.md").path))
 
         try "古い内容 todd-managed: 0 ".write(to: skill, atomically: true, encoding: .utf8)
         let agents = paths.dataRoot.appending(path: "AGENTS.md")
