@@ -21,6 +21,10 @@ public enum AssistantGuide {
                 }
                 try Files.write(Data(content.utf8), to: url, temporary: paths.temporary)
             }
+            // 余分なファイルが残っていても読み込まれないように、毎回作り直す。
+            if FileManager.default.fileExists(atPath: paths.claudePlugin.path) {
+                try FileManager.default.removeItem(at: paths.claudePlugin)
+            }
             for (name, content) in pluginFiles {
                 try Files.write(Data(content.utf8), to: paths.claudePlugin.appending(path: name), temporary: paths.temporary)
             }

@@ -110,6 +110,7 @@ import Testing
         tab.session = "abc"
         arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
         #expect(arguments.first == "resume" && arguments.last == "abc")
+        #expect(arguments.contains("project_root_markers=[]"))
         for unsafe in ["--dangerously-bypass-hook-trust", "-c", "", "a b", "a\n"] {
             tab.session = unsafe
             #expect(AgentCommand(tab, cli: "todd", paths: paths).arguments.first != "resume")
@@ -130,6 +131,10 @@ import Testing
         let skill = paths.dataRoot.appending(path: ".claude/skills/todd-grill/SKILL.md")
         #expect(try String(contentsOf: skill, encoding: .utf8).hasPrefix("---\nname: todd-grill\n"))
         let plugin = paths.claudePlugin
+        #expect(!plugin.path.hasPrefix(paths.localRoot.path + "/") && !plugin.path.hasPrefix(paths.dataRoot.path + "/"))
+        let planted = plugin.appending(path: "hooks/hooks.json")
+        try FileManager.default.createDirectory(at: planted.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{}".write(to: planted, atomically: true, encoding: .utf8)
         #expect(try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appending(path: ".claude-plugin/plugin.json"))) is [String: Any])
         #expect(FileManager.default.fileExists(atPath: plugin.appending(path: "skills/todd-draft/SKILL.md").path))
 
@@ -139,6 +144,7 @@ import Testing
         let newer = paths.dataRoot.appending(path: "CLAUDE.md")
         try "todd-managed: 999 新しい版".write(to: newer, atomically: true, encoding: .utf8)
         #expect(try AssistantGuide.install(paths) == ["AGENTS.md"])
+        #expect(!FileManager.default.fileExists(atPath: planted.path))
         #expect(try String(contentsOf: skill, encoding: .utf8).contains("Grill"))
         #expect(try String(contentsOf: agents, encoding: .utf8) == "自分で書いた指示")
         #expect(try String(contentsOf: newer, encoding: .utf8).contains("999"))

@@ -283,6 +283,9 @@ struct Config: ParsableCommand {
                 try store.updateConfiguration { $0.agent = agent }
                 try Config.write([key], store, output)
             case .dataRoot:
+                guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil else {
+                    throw ToddError(.invalidInput, "データの保存先は、チャットからは変えられません")
+                }
                 // いまの保存先が見つからなくても変えられるように、保存先を開かずに書き換える。
                 try ToddPaths.setDataRoot(value)
                 try Config.write([key], try Context().store, output)

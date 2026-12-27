@@ -62,6 +62,9 @@ import Testing
         let delegate = try #require(view.terminalDelegate)
         #expect(delegate !== view)
         #expect(delegate.clipboardRead(source: view) == nil)
+        let before = NSPasteboard.general.changeCount
+        delegate.clipboardCopy(source: view, content: Data("すり替え".utf8))
+        #expect(NSPasteboard.general.changeCount == before)
     }
 
     @Test func doesNotStartCodexWithCommandsFromTheSharedFolder() async throws {

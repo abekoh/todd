@@ -80,6 +80,7 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "add", "--title", "a", "--body-file", file.path).status == 0)
         #expect(try todd.run("task", "add", "--title", "b", "--body-file", file.path, tab: "x").status != 0)
         #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: "本文", tab: "x").status == 0)
+        #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "x").status != 0)
     }
 
     @Test func exitCodes() throws {

@@ -27,7 +27,8 @@ public struct AgentCommand: Equatable, Sendable {
             self.arguments = arguments
         case .codex:
             // toddコマンドは索引とロックをこのMacのフォルダに書く。
-            var options = ["--add-dir", paths.localRoot.path]
+            // 上位のフォルダにある .codex を読ませないように、作業フォルダをプロジェクトの最上位とみなさせる。
+            var options = ["--add-dir", paths.localRoot.path, "-c", "project_root_markers=[]"]
             for event in ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"] {
                 options += ["-c", "hooks.\(event)=[{hooks=[{type=\"command\",command=\(Self.toml(hook))}]}]"]
             }
@@ -58,7 +59,7 @@ public struct AgentCommand: Equatable, Sendable {
     private static func claudeSettings(hook: String) -> String {
         struct Settings: Encodable {
             // hookはTODDへの通知なので、AIがコマンドとして実行することは許さない。
-            // 設定の変更はデータの保存先まで変えられるので、オーナーに確認する。
+            // 設定の変更はオーナーに確認する。
             struct Permissions: Encodable {
                 let allow = ["Bash(todd:*)"], ask = ["Bash(todd config set:*)"], deny = ["Bash(todd hook:*)"]
             }

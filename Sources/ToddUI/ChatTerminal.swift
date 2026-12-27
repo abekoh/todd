@@ -88,15 +88,16 @@ final class ChatTerminalView: LocalProcessTerminalView {
     }
 }
 
-/// 端末からの要求をそのまま端末のビューに渡し、クリップボードの読み取りだけを断る。
-/// 端末に特定の文字列が表示されるだけで、クリップボードの中身がAIに渡ってしまうためである。
+/// 端末からの要求をそのまま端末のビューに渡し、クリップボードの読み書きだけを断る。
+/// 端末に特定の文字列が表示されるだけで、中身がAIに渡ったり、貼り付ける内容をすり替えられたりするためである。
+/// オーナーが端末の文字を選んでコピーする操作は、ここを通らない。
 @MainActor
 private final class TerminalRelay: @MainActor TerminalViewDelegate {
     weak var view: ChatTerminalView?
 
     func clipboardRead(source: TerminalView) -> Data? { nil }
 
-    func clipboardCopy(source: TerminalView, content: Data) { view?.clipboardCopy(source: source, content: content) }
+    func clipboardCopy(source: TerminalView, content: Data) {}
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         view?.sizeChanged(source: source, newCols: newCols, newRows: newRows)
     }
