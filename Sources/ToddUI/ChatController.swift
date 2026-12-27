@@ -22,6 +22,7 @@ final class ChatController {
 
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
+    @ObservationIgnored var timelineReference: (String) -> String? = { _ in nil }
 
     @ObservationIgnored private let paths: ToddPaths
     @ObservationIgnored private let service: ChatService
@@ -143,6 +144,7 @@ final class ChatController {
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: paths),
             folder: paths.dataRoot,
             openLink: { [weak self] in self?.openLink($0) },
+            reference: { [weak self] in self?.timelineReference($0) },
             typed: { [weak self] in self?.typed(id) },
             ended: { [weak self] code in
                 self?.ended(id, code == 0 ? "AIが終了しました" : "AIが終了しました(\(code.map { "終了コード \($0)" } ?? "強制終了"))")

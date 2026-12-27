@@ -134,11 +134,62 @@ import Testing
         #expect(item.string(forType: .string) == "[設計レビューのお願い](https://example.com/a)")
     }
 
+    @Test func selectingARowShowsItsDetails() async throws {
+        _ = try await startWithEntries()
+        defer { timeline.stop() }
+        let summary = String(repeating: "来週のリリースに向けて、設計の内容を確認してください。", count: 6) + "\n2段落目"
+        let entries = (0..<30).map { index in
+            TimelineEntry(
+                id: "\(index)", plugin: "sample", externalId: "\(index)", occurredAt: Date(), title: "設計レビューのお願いと、当日の進め方についての相談 \(index)",
+                summary: summary, author: "山田 太郎", url: nil, isFavorite: false, task: nil
+            )
+        }
+        let coordinator = TimelineCoordinator(model: model), table = coordinator.table
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = coordinator.scrollView
+        coordinator.update(entries)
+        table.layoutSubtreeIfNeeded()
+        let closed = table.rect(ofRow: 1).height
+
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(coordinator.expanded == "1" && table.rect(ofRow: 1).height > closed * 2)
+        let cell = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? TimelineCell)
+        #expect(cell.summary.stringValue == summary && cell.summary.convert(cell.summary.bounds, to: cell).maxY <= cell.bounds.maxY)
+
+        // 別の項目を選ぶと前の項目は閉じ、新しい項目が届いても広げたままにする。
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        #expect(table.rect(ofRow: 1).height == closed && table.rect(ofRow: 2).height > closed)
+        coordinator.update(Array(entries.dropFirst()))
+        #expect(coordinator.expanded == "2" && table.selectedRow == 1 && table.rect(ofRow: 1).height > closed)
+
+        // 本物のクリックでは、マウスを離したときに選択の通知、クリックの通知の順に届く。
+        // イベントを流すとテストの実行基盤が途中で終わるので、同じ順番で呼ぶ。
+        func click(_ row: Int) {
+            table.trackMouse {
+                table.selectRowIndexes([row], byExtendingSelection: false)
+                coordinator.click(table.selectedRow == row ? (row + 1).description : nil)
+            }
+        }
+        // もう一度クリックすると閉じ、閉じた項目をクリックするとまた広がる。
+        click(1)
+        #expect(coordinator.expanded == nil && table.selectedRow == -1 && table.rect(ofRow: 1).height == closed)
+        click(1)
+        #expect(coordinator.expanded == "2" && table.selectedRow == 1 && table.rect(ofRow: 1).height > closed)
+        click(3)
+        #expect(coordinator.expanded == "4" && table.selectedRow == 3 && table.rect(ofRow: 1).height == closed)
+        click(3)
+        #expect(coordinator.expanded == nil && table.selectedRow == -1)
+    }
+
     @Test func tellsTheAgentWhereToReadInsteadOfPastingTheMail() async throws {
         let first = try await startWithEntries()
         timeline.stop()
-        let request = AppModel.request(for: first, "返信案も")
+        let request = AppModel.request(for: timeline.reference(to: first), first.id, "返信案も")
         #expect(request.hasPrefix("返信案も\n") && request.contains("todd timeline show \(first.id)"))
-        #expect(!request.contains(first.title))
+        #expect(!request.contains(first.title) && request.contains("見本のタイムライン項目 \(first.id)"))
+        // チャットに落としたときも、取得元とIDだけを入れる。
+        #expect(model.chat.timelineReference(first.id) == "見本のタイムライン項目 \(first.id)")
+        #expect(model.chat.timelineReference("ない\n") == nil)
     }
 }

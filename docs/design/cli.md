@@ -52,7 +52,7 @@
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
 | `todd hook` | チャットのAIのhookから呼ばれる内部用のコマンド |
 | `todd plugin list` | プラグインの一覧、設定、最後のエラー |
-| `todd plugin enable\|disable <id>` | 有効にする、無効にする |
+| `todd plugin enable\|disable <id>` | 有効にする、無効にする。有効にするときは設定を見せて確認する。チャットからは有効にできない |
 | `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |
 | `todd config get\|set` | 設定 |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |

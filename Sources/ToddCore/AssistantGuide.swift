@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 3
+    static let version = 4
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -101,7 +101,7 @@ public enum AssistantGuide {
 
         - オーナーが「このタスク」と言ったら、`todd current` で調べる。会話の途中で選択が変わることがあるので、そのたびに調べ直す。
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
-        - 「タイムライン項目 <ID>」と書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
+        - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
 
         ## 本文の書き方
 

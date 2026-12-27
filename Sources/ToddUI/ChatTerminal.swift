@@ -11,13 +11,14 @@ final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate 
 
     init(
         executable: String, arguments: [String], environment: [String: String], folder: URL,
-        openLink: @escaping (URL) -> Void, typed: @escaping () -> Void, ended: @escaping (Int32?) -> Void
+        openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void, ended: @escaping (Int32?) -> Void
     ) {
         // 表示する前に起動するタブもあるので、行と桁が決まる大きさにしておく。
         view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
         self.ended = ended
         super.init()
         view.openLink = openLink
+        view.reference = reference
         view.typed = typed
         view.processDelegate = self
         view.startProcess(
@@ -48,6 +49,8 @@ final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate 
 
 final class ChatTerminalView: LocalProcessTerminalView {
     fileprivate var openLink: (URL) -> Void = { _ in }
+    /// タイムライン項目のIDから、入力欄に書く文字列を作る。
+    fileprivate var reference: (String) -> String? = { _ in nil }
     fileprivate var typed: () -> Void = {}
     private let relay = TerminalRelay()
 
@@ -68,14 +71,12 @@ final class ChatTerminalView: LocalProcessTerminalView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let id = sender.draggingPasteboard.string(forType: .toddTimeline), UUIDv7.isValid(id) else { return false }
-        insertReference(to: id)
+        guard let id = sender.draggingPasteboard.string(forType: .toddTimeline), let text = reference(id) else { return false }
+        // 入力欄に書くだけで、送信はしない。
+        send(txt: text + " ")
         window?.makeFirstResponder(self)
         return true
     }
-
-    /// 入力欄に書くだけで、送信はしない。件名は第三者が書いた文なので、IDだけを渡す。
-    func insertReference(to id: String) { send(txt: "タイムライン項目 \(id) ") }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

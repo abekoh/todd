@@ -15,7 +15,7 @@ public struct AgentCommand: Equatable, Sendable {
             // 別の端末から書き込まれても動かないように、オーナー自身の設定だけを読ませる。
             // 同時に読まれなくなる指示とスキルは、このMacのフォルダから渡す。
             var arguments = [
-                "--settings", Self.claudeSettings(hook: hook), "--setting-sources", "user",
+                "--settings", Self.claudeSettings(hook: hook, kind: tab.kind), "--setting-sources", "user",
                 "--plugin-dir", paths.claudePlugin.path, "--append-system-prompt", AssistantGuide.instructions,
             ]
             if let resumed {
@@ -56,21 +56,27 @@ public struct AgentCommand: Equatable, Sendable {
         }
     }
 
-    private static func claudeSettings(hook: String) -> String {
+    private static func claudeSettings(hook: String, kind: ChatTab.Kind) -> String {
         struct Settings: Encodable {
             // hookはTODDへの通知なので、AIがコマンドとして実行することは許さない。
             // 設定の変更と、外部のサービスからの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
-                let allow = ["Bash(todd:*)"], ask = ["Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin set:*)"], deny = ["Bash(todd hook:*)"]
+                let allow: [String]
+                let ask = ["Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin set:*)"], deny = ["Bash(todd hook:*)"]
             }
             struct Matcher: Encodable { let hooks: [Hook] }
             struct Hook: Encodable { let type = "command", command: String }
-            let permissions = Permissions()
+            let permissions: Permissions
             let hooks: [String: [Matcher]]
         }
         let events = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "StopFailure"]
         let matcher = Settings.Matcher(hooks: [.init(command: hook)])
-        let settings = Settings(hooks: Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
+        // 作成はオーナーが見ていない裏のタブで進み、第三者の書いた項目も読むので、内容を書くためのコマンドに限る。
+        let allow = kind == .draft
+            ? ["current", "task list", "task show", "task section", "task edit", "type list", "timeline show", "draft finish"]
+                .map { "Bash(todd \($0):*)" }
+            : ["Bash(todd:*)"]
+        let settings = Settings(permissions: .init(allow: allow), hooks: Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try! encoder.encode(settings), as: UTF8.self)

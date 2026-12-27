@@ -161,6 +161,7 @@ struct PluginCommand: ParsableCommand {
     private static func write(_ timeline: Timeline, _ plugins: [Plugin], _ output: OutputOptions) throws {
         let configuration = try timeline.context.store.configuration().plugins
         let approvals = try timeline.approvals.read()
+        let descriptions = plugins.map { $0.describe(configuration[$0.id]) }
         let values = try plugins.map { plugin in
             let state = PluginApprovals.state(plugin.id, approvals, configuration)
             let status = try timeline.store.status(plugin.id)
@@ -176,9 +177,9 @@ struct PluginCommand: ParsableCommand {
                 enabled: state == .enabled, needsApproval: state == .changed, settings: settings, fetchedAt: status.fetchedAt, error: error
             )
         }
-        let lines = values.flatMap { value in
+        let lines = zip(values, descriptions).flatMap { value, settings in
             ["\(value.id)  \(value.name) [\(value.enabled ? "有効" : value.needsApproval ? "設定の確認待ち" : "無効")]"]
-                + value.settings.sorted { $0.key < $1.key }.map { "  \($0.key): \($0.value)" }
+                + settings.split(separator: "\n").map { "  \($0)" }
                 + (value.error.map { ["  エラー: \($0)"] } ?? [])
         }
         try output.write(values, text: lines.joined(separator: "\n"))
@@ -211,7 +212,14 @@ struct PluginCommand: ParsableCommand {
 
         func run() throws {
             try PluginCommand.update(plugin, output) { timeline, plugin in
-                try timeline.approvals.approve(plugin.id, try timeline.context.store.configuration().plugins[plugin.id])
+                // AIの許可設定はコマンドの書き方しだいで避けられるので、ここでも断る。
+                guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil, isatty(STDIN_FILENO) == 1 else {
+                    throw ToddError(.invalidInput, "プラグインは、タイムラインの画面か、ターミナルで直接実行したtoddコマンドで有効にしてください")
+                }
+                let configuration = try timeline.context.store.configuration().plugins[plugin.id]
+                Output.standardError("\(plugin.name)を、次の設定で有効にします。\n\(plugin.describe(configuration))\n続けるには y を入力してください:")
+                guard readLine()?.lowercased() == "y" else { throw ToddError(.failed, "有効にしませんでした") }
+                try timeline.approvals.approve(plugin.id, configuration)
             }
         }
     }
@@ -241,8 +249,12 @@ struct PluginCommand: ParsableCommand {
                 let store = timeline.context.store
                 let state = PluginApprovals.state(plugin.id, try timeline.approvals.read(), try store.configuration().plugins)
                 try store.updateConfiguration { $0.plugins[plugin.id, default: PluginConfiguration()].settings[key] = text }
-                // 有効なまま自分で変えた設定は、あらためて確認しない。
-                if state == .enabled { try timeline.approvals.approve(plugin.id, try store.configuration().plugins[plugin.id]) }
+                // 有効なまま自分で変えた設定は、あらためて確認しない。チャットのAIが変えたときは、オーナーの確認を待つ。
+                // 同時にほかから変えられた設定まで認めないように、承認済みの設定に、この変更だけを加える。
+                guard state == .enabled, ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil,
+                    var approved = try timeline.approvals.read()[plugin.id] else { return }
+                approved[key] = text
+                try timeline.approvals.approve(plugin.id, PluginConfiguration(settings: approved))
             }
         }
     }

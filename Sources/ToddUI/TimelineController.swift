@@ -62,12 +62,6 @@ final class TimelineController {
         configurations[plugin.id] ?? PluginConfiguration()
     }
 
-    /// 確認のために見せる設定。読み取れない値があれば、書かれているまま見せる。
-    static func describe(_ configuration: PluginConfiguration, for plugin: Plugin) -> String {
-        let values = (try? plugin.settings(configuration).mapValues(\.text)) ?? configuration.settings
-        return values.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
-    }
-
     func start() async {
         do {
             try await perform { try $0.removeExpired() }
@@ -189,6 +183,11 @@ final class TimelineController {
     }
 
     func entry(_ id: String) -> TimelineEntry? { entries.first { $0.id == id } }
+
+    /// AIに項目を伝える文字列。件名は第三者が書いた文なので、取得元とIDだけにする。
+    func reference(to entry: TimelineEntry) -> String {
+        "\(catalog[entry.plugin]?.name ?? entry.plugin)のタイムライン項目 \(entry.id)"
+    }
 
     func toggleFavorite(_ entry: TimelineEntry) {
         Task {

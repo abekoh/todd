@@ -48,7 +48,7 @@ struct TimelineView: View {
     }
 
     private func settings(_ configuration: PluginConfiguration, _ plugin: Plugin) -> some View {
-        Text(TimelineController.describe(configuration, for: plugin))
+        Text(plugin.describe(configuration))
             .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
     }
 
@@ -129,12 +129,29 @@ struct TimelineTable: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.update(entries) }
 }
 
+final class TimelineTableView: NSTableView {
+    /// マウスを押してから離すまでの処理を包む。
+    var trackMouse: (() -> Void) -> Void = { $0() }
+
+    override func mouseDown(with event: NSEvent) { trackMouse { super.mouseDown(with: event) } }
+}
+
 @MainActor
 final class TimelineCoordinator: NSObject {
     let scrollView = NSScrollView()
-    let table = NSTableView()
+    let table = TimelineTableView()
     private let model: AppModel
     private var entries: [TimelineEntry] = []
+    /// 縦に広げて、詳細を見せている項目
+    private(set) var expanded: String?
+    /// 広げると行がずれるので、ダブルクリックの対象は1回目のクリックで決める。
+    private var lastClicked: String?
+    /// マウスを押した時点で広げていた項目。選択の通知とクリックの通知は続けて届くので、クリックの前の状態を覚えておく。
+    private var expandedBeforeClick: String?
+    private var isTracking = false
+    private var isUpdating = false
+    /// 広げた行の高さを測るためだけに使う。
+    private let measure = TimelineCell()
 
     init(model: AppModel) {
         self.model = model
@@ -150,6 +167,14 @@ final class TimelineCoordinator: NSObject {
         table.dataSource = self
         table.delegate = self
         table.target = self
+        table.trackMouse = { [weak self] track in
+            guard let self else { return track() }
+            expandedBeforeClick = expanded
+            isTracking = true
+            track()
+            isTracking = false
+        }
+        table.action = #selector(rowClicked)
         table.doubleAction = #selector(openClicked)
         table.setDraggingSourceOperationMask(.copy, forLocal: true)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
@@ -170,18 +195,58 @@ final class TimelineCoordinator: NSObject {
         let anchor = scrollView.contentView.bounds.minY > 1 ? entry(at: top)?.id : nil
         let offset = scrollView.contentView.bounds.minY - table.rect(ofRow: top).minY
         entries = next
+        if expanded.flatMap(row(of:)) == nil { expanded = nil }
+        isUpdating = true
         table.reloadData()
-        if let selected, let row = entries.firstIndex(where: { $0.id == selected }) {
-            table.selectRowIndexes([row], byExtendingSelection: false)
-        }
-        if let anchor, let row = entries.firstIndex(where: { $0.id == anchor }) {
+        table.selectRowIndexes(selected.flatMap(row(of:)).map { [$0] } ?? [], byExtendingSelection: false)
+        isUpdating = false
+        if let anchor, let row = row(of: anchor) {
             table.scroll(NSPoint(x: 0, y: table.rect(ofRow: row).minY + offset))
         }
     }
 
     private func entry(at row: Int) -> TimelineEntry? { entries.indices.contains(row) ? entries[row] : nil }
 
-    @objc private func openClicked() { entry(at: table.clickedRow).map(open) }
+    private func row(of id: String) -> Int? { entries.firstIndex { $0.id == id } }
+
+    @objc private func rowClicked() { click(entry(at: table.clickedRow)?.id) }
+
+    /// クリックした項目を広げる。広げてある項目なら閉じる。
+    func click(_ id: String?) {
+        lastClicked = id
+        if let id, id == expandedBeforeClick { table.deselectAll(nil) }
+        expand(entry(at: table.selectedRow)?.id)
+    }
+
+    @objc private func openClicked() {
+        guard let row = lastClicked.flatMap(row(of:)) else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        expand(entries[row].id)
+        open(entries[row])
+    }
+
+    /// 前に広げた項目が上で閉じても、選んだ項目の画面での位置をなるべく変えない。
+    private func expand(_ id: String?) {
+        guard id != expanded else { return }
+        let rows = [expanded, id].compactMap { $0.flatMap(row(of:)) }
+        let target = id.flatMap(row(of:)) ?? rows.first
+        let offset = target.map { scrollView.contentView.bounds.minY - table.rect(ofRow: $0).minY }
+        expanded = id
+        resize(rows)
+        for row in rows {
+            (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TimelineCell)?.show(entries[row], isExpanded: entries[row].id == id)
+        }
+        guard let target, let offset else { return }
+        table.scroll(NSPoint(x: 0, y: max(0, table.rect(ofRow: target).minY + offset)))
+        if id != nil { table.scrollRowToVisible(target) }
+    }
+
+    private func resize(_ rows: [Int]) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(rows))
+        }
+    }
 
     private func open(_ entry: TimelineEntry) {
         if let url = entry.url.flatMap(URL.init(string:)) { model.openLink(url) }
@@ -191,12 +256,30 @@ final class TimelineCoordinator: NSObject {
 extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        let entry = entries[row]
+        guard entry.id == expanded else { return tableView.rowHeight }
+        return max(tableView.rowHeight, measure.expandedHeight(entry, width: tableView.tableColumns[0].width))
+    }
+
+    /// キーボードで選んだときも広げる。マウスを押している間に広げると、
+    /// 行がずれて違う項目をドラッグするので、クリックの通知を待つ。
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isUpdating, !isTracking else { return }
+        expand(entry(at: table.selectedRow)?.id)
+    }
+
+    func tableViewColumnDidResize(_ notification: Notification) {
+        if let row = expanded.flatMap(row(of:)) { resize([row]) }
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let identifier = NSUserInterfaceItemIdentifier("entry")
         let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? TimelineCell ?? TimelineCell()
         cell.identifier = identifier
         let entry = entries[row]
-        cell.show(entry, icon: model.timeline.catalog[entry.plugin]?.manifest.icon ?? "tray") { [model] in
+        cell.show(entry, isExpanded: entry.id == expanded)
+        cell.configure(entry, icon: model.timeline.catalog[entry.plugin]?.manifest.icon ?? "tray") { [model] in
             model.timeline.toggleFavorite(entry)
         }
         return cell
@@ -232,8 +315,10 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
     }
 }
 
-/// 件名、送信者と時刻、抜粋を3行で並べた行
+/// 件名、送信者と時刻、抜粋を3行で並べた行。広げると、省略せずに見せる。
 final class TimelineCell: NSTableCellView {
+    private static let padding: CGFloat = 7
+    private let texts = NSStackView()
     private let icon = NSImageView()
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
@@ -249,8 +334,6 @@ final class TimelineCell: NSTableCellView {
         detail.textColor = .secondaryLabelColor
         summary.textColor = .secondaryLabelColor
         for label in [title, detail, summary] {
-            label.lineBreakMode = .byTruncatingTail
-            label.maximumNumberOfLines = 1
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         icon.contentTintColor = .secondaryLabelColor
@@ -258,7 +341,7 @@ final class TimelineCell: NSTableCellView {
         star.imagePosition = .imageOnly
         star.target = self
         star.action = #selector(toggleFavorite)
-        let texts = NSStackView(views: [title, detail, summary])
+        for label in [title, detail, summary] { texts.addArrangedSubview(label) }
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 2
@@ -272,7 +355,7 @@ final class TimelineCell: NSTableCellView {
             icon.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             texts.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             texts.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -6),
-            texts.centerYAnchor.constraint(equalTo: centerYAnchor),
+            texts.topAnchor.constraint(equalTo: topAnchor, constant: Self.padding),
             star.trailingAnchor.constraint(equalTo: trailingAnchor),
             star.widthAnchor.constraint(equalToConstant: 20),
             star.centerYAnchor.constraint(equalTo: title.centerYAnchor),
@@ -281,15 +364,32 @@ final class TimelineCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    func show(_ entry: TimelineEntry, icon symbol: String, toggle: @escaping () -> Void) {
+    func show(_ entry: TimelineEntry, isExpanded: Bool) {
+        for label in [title, detail, summary] {
+            label.maximumNumberOfLines = isExpanded ? 0 : 1
+            label.lineBreakMode = isExpanded ? .byWordWrapping : .byTruncatingTail
+        }
+        title.stringValue = entry.title
+        let time = isExpanded ? entry.occurredAt.formatted(date: .long, time: .shortened) : Self.time(entry.occurredAt)
+        detail.stringValue = [entry.task == nil ? nil : "✓ タスクにした", entry.author, time].compactMap(\.self).joined(separator: " ・ ")
+        summary.stringValue = isExpanded ? entry.summary : entry.summary.replacing("\n", with: " ")
+        summary.textColor = isExpanded ? .labelColor : .secondaryLabelColor
+        summary.isHidden = isExpanded && entry.summary.isEmpty
+        texts.spacing = isExpanded ? 5 : 2
+        toolTip = isExpanded ? nil : [entry.title, entry.summary].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    func expandedHeight(_ entry: TimelineEntry, width: CGFloat) -> CGFloat {
+        show(entry, isExpanded: true)
+        let width = max(80, width - 52) // アイコン、星、それぞれの余白を除いた幅
+        for label in [title, detail, summary] { label.preferredMaxLayoutWidth = width }
+        return ceil(texts.fittingSize.height + Self.padding * 2)
+    }
+
+    func configure(_ entry: TimelineEntry, icon symbol: String, toggle: @escaping () -> Void) {
         self.toggle = toggle
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.plugin)
             ?? NSImage(systemSymbolName: "tray", accessibilityDescription: entry.plugin)
-        title.stringValue = entry.title
-        detail.stringValue = [entry.task == nil ? nil : "✓ タスクにした", entry.author, Self.time(entry.occurredAt)]
-            .compactMap(\.self).joined(separator: " ・ ")
-        summary.stringValue = entry.summary.replacing("\n", with: " ")
-        toolTip = [entry.title, entry.summary].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let label = entry.isFavorite ? "お気に入りを外す" : "お気に入りにする"
         star.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: label)
         star.contentTintColor = entry.isFavorite ? .systemYellow : .tertiaryLabelColor

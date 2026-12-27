@@ -58,13 +58,15 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         /// 設定に書かれた文字列を、型に合わせて解釈する。
         public func parse(_ text: String) throws -> PluginValue {
             let value: PluginValue? = switch type {
-            case .string: .string(text)
+            // 長すぎる値は、承認の画面で読みきれないので受け付けない。
+            case .string: text.count <= 500 ? .string(text) : nil
             case .number: Double(text).flatMap { $0.isFinite ? .number($0) : nil }
             case .boolean: Bool(text).map(PluginValue.boolean)
             case .choice: choices?.contains(text) == true ? .string(text) : nil
             }
             guard let value else {
                 let expected = switch type {
+                case .string: "500文字まで"
                 case .number: "数値"
                 case .boolean: "true か false"
                 default: (choices ?? []).joined(separator: "、")
@@ -106,6 +108,29 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     /// 取得の間隔(秒)。短すぎる指定は、相手のサービスに負担をかけるので1分に直す。
     var interval: TimeInterval { max(60, manifest.fetchInterval ?? 300) }
 
+    /// 承認の前にオーナーへ見せる設定。読み取れない値があれば、書かれているまま見せる。
+    ///
+    /// `config.yaml` はAIや別の端末からも書き換えられる。改行や見えない文字で別の設定に見せかけられないように、
+    /// 値を引用符で囲み、紛らわしい文字は `\u{202E}` のような形で見せる。
+    public func describe(_ configuration: PluginConfiguration?) -> String {
+        let values = (try? settings(configuration).mapValues(\.text)) ?? configuration?.settings ?? [:]
+        return values.sorted { $0.key < $1.key }.map { "\(Self.visible($0.key)): \"\(Self.visible($0.value))\"" }
+            .joined(separator: "\n")
+    }
+
+    static func visible(_ text: String) -> String {
+        text.unicodeScalars.map { scalar in
+            if scalar == "\"" || scalar == "\\" { return "\\\(scalar)" }
+            let properties = scalar.properties
+            let isHidden = switch properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate: true
+            case .spaceSeparator: scalar != " " && scalar != "\u{3000}"
+            default: properties.isDefaultIgnorableCodePoint
+            }
+            return isHidden ? "\\u{\(String(scalar.value, radix: 16, uppercase: true))}" : String(Character(scalar))
+        }.joined()
+    }
+
     init(folder: URL) throws {
         guard let yaml = try Files.readText(folder.appending(path: "plugin.yaml")) else {
             throw ToddError(.failed, "plugin.yamlがありません")
@@ -117,6 +142,10 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         }
         guard manifest.id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,63}/) != nil, manifest.id == folder.lastPathComponent else {
             throw ToddError(.failed, "idには英小文字、数字、- を使い、フォルダの名前と同じにしてください: \(manifest.id)")
+        }
+        // 名前はチャットの端末にも書くので、改行で送信されたり、制御文字として解釈されたりしないようにする。
+        guard !manifest.name.isEmpty, manifest.name == TimelineStore.singleLine(manifest.name, limit: 40) else {
+            throw ToddError(.failed, "nameは、改行や見えない文字を含まない40文字以内にしてください: \(Self.visible(manifest.name))")
         }
         guard manifest.protocolVersion == PluginManifest.supportedProtocol else {
             throw ToddError(.failed, "対応していないprotocolVersionです: \(manifest.protocolVersion)")

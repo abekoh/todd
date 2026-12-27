@@ -200,6 +200,28 @@ import Testing
     }
 }
 
+@Suite struct PluginDescriptionTests {
+    @Test func namesCannotControlTheTerminal() throws {
+        let folder = URL.temporaryDirectory.appending(path: "todd-name-\(UUIDv7.generate())/sample", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder.appending(path: "run").path, contents: Data(), attributes: [.posixPermissions: 0o755])
+        func load(_ name: String) throws -> Plugin {
+            try #"{id: sample, name: "\#(name)", version: 0.1.0, protocolVersion: 1, icon: star, executable: ./run}"#
+                .write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+            return try Plugin(folder: folder)
+        }
+        #expect(try load("Google カレンダー").name == "Google カレンダー")
+        for name in ["", #"a\nb"#, #"a\rb"#, #"a\eb"#, #"a\u202Eb"#, String(repeating: "x", count: 41)] {
+            #expect(throws: ToddError.self) { try load(name) }
+        }
+    }
+
+    @Test func settingsCannotPretendToBeOthers() {
+        #expect(Plugin.visible("in:inbox 重要") == "in:inbox 重要")
+        #expect(Plugin.visible("a\nquery: \"b\"\u{202E}\u{200B}\u{3164}") == #"a\u{A}query: \"b\"\u{202E}\u{200B}\u{3164}"#)
+    }
+}
+
 /// 同梱のGmailプラグインを、`gws` の代わりのスクリプトで動かす。
 @Suite struct GmailPluginTests {
     let root = URL.temporaryDirectory.appending(path: "todd-gmail-\(UUIDv7.generate())", directoryHint: .isDirectory)
