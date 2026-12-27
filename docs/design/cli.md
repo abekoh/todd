@@ -23,12 +23,12 @@
 |---|---|
 | `todd current` | 選択中のタスク |
 | `todd select <task>` | GUIの選択を変える |
-| `todd task list [--group G] [--waiting W] [--done-on DATE]` | 一覧 |
+| `todd task list [--group G] [--waiting W] [--done-on DATE] [--all] [--deleted]` | 一覧。既定では、完了したタスクを含めない |
 | `todd task show <task>` | メタ情報と本文 |
 | `todd task add --title T [--group G] [--parent P] [--type Y] [--body-file F]` | 作成。グループの既定はDraft |
 | `todd task edit <task> [--title T] [--type Y] [--repository PATH] [--body-file F]` | 変更 |
 | `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する |
-| `todd task move <task> --group G [--before T \| --after T]` | 移動と並べ替え |
+| `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
 | `todd task move <task> --parent P` | サブタスクにする |
 | `todd task done <task> [--with-subtasks]` | 完了 |
 | `todd task reopen <task>` | 完了の取り消し |
@@ -37,6 +37,7 @@
 | `todd task delete <task>`、`todd task restore <task>` | ゴミ箱への移動と復元 |
 | `todd refresh [<task>]` | 状態の再チェック。ファイルを読み直し、herdrに作業場の状態を問い合わせる |
 | `todd group list\|add\|rename\|move\|delete` | グループの操作 |
+| `todd type list\|add\|delete` | タスクの種類の操作 |
 | `todd daily show\|edit [DATE]` | Daily Note |
 | `todd timeline list [--plugin P] [--favorite]` | タイムラインの一覧 |
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |

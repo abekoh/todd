@@ -1,0 +1,163 @@
+/// 本文の固定項目。宣言の順が、本文での並び順になる。
+public enum FixedSection: String, CaseIterable, Codable, Sendable {
+    case background = "背景"
+    case goal = "ゴール"
+    case situation = "状況"
+    case nextAction = "Next Action"
+    case links = "参考リンク"
+    case log = "ログ"
+
+    var heading: String { "## \(rawValue)" }
+}
+
+/// 固定項目とメモからなるタスクの本文。指定した部分だけを書き換え、ほかは元の文字列を保つ。
+public struct TaskBody: Equatable, Sendable {
+    public private(set) var text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public static let template = TaskBody(
+        FixedSection.allCases.map(\.heading).joined(separator: "\n") + "\n\n---\n\n"
+    )
+
+    public func section(_ section: FixedSection) -> String? {
+        let lines = Self.lines(text)
+        guard let range = Structure(lines).sections[section] else { return nil }
+        return Self.trimmed(lines[range.dropFirst()])
+    }
+
+    public var memo: String {
+        let lines = Self.lines(text)
+        guard let separator = Structure(lines).separator else { return "" }
+        return Self.trimmed(lines[(separator + 1)...])
+    }
+
+    public mutating func setSection(_ section: FixedSection, to content: String) throws {
+        let content = Self.trimmed(Self.lines(content)[...])
+        try Self.validate(content, for: section)
+
+        var lines = Self.lines(text)
+        let structure = Structure(lines)
+        let block = [section.heading] + (content.isEmpty ? [] : Self.lines(content)) + [""]
+        if let range = structure.sections[section] {
+            lines.replaceSubrange(range, with: block)
+        } else {
+            let following = FixedSection.allCases.drop { $0 != section }.dropFirst()
+            let position = following.compactMap { structure.sections[$0]?.lowerBound }.min()
+                ?? structure.separator ?? lines.count
+            lines.insert(contentsOf: block, at: position)
+        }
+        text = lines.joined(separator: "\n")
+    }
+
+    public mutating func appendToSection(_ section: FixedSection, _ content: String) throws {
+        let current = self.section(section) ?? ""
+        let addition = Self.trimmed(Self.lines(content)[...])
+        try setSection(section, to: current.isEmpty ? addition : current + "\n" + addition)
+    }
+
+    /// `[[ID|表示名]]` の形で書かれた、ほかのタスクへのリンク。
+    public var linkedTaskIDs: Set<String> {
+        Set(text.matches(of: /\[\[([0-9a-f-]{36})(?:\|[^\]\n]*)?\]\]/).map { String($0.1) }.filter(UUIDv7.isValid))
+    }
+
+    /// 書き込むと本文の区切りが変わってしまう内容を拒否する。
+    private static func validate(_ content: String, for section: FixedSection) throws {
+        var fence = Fence()
+        for line in lines(content) {
+            let isCode = fence.consume(line)
+            if isCode { continue }
+            if FixedSection.allCases.contains(where: { $0.heading == trimmingTrailingSpaces(line) }) {
+                throw ToddError(.invalidInput, "固定項目の見出し「\(line)」は、項目の内容に含められません")
+            }
+            if section == .log, trimmingTrailingSpaces(line) == "---" {
+                throw ToddError(.invalidInput, "ログの中では「---」を使えません。メモとの区切りとして扱われます")
+            }
+        }
+        if fence.isOpen {
+            throw ToddError(.invalidInput, "閉じていないコードブロックがあります")
+        }
+    }
+
+    private static func lines(_ text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    private static func trimmed(_ lines: ArraySlice<String>) -> String {
+        var lines = lines
+        while let line = lines.first, line.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+        while let line = lines.last, line.allSatisfy(\.isWhitespace) { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func trimmingTrailingSpaces(_ line: String) -> String {
+        var line = line
+        while line.last?.isWhitespace == true { line.removeLast() }
+        return line
+    }
+
+    private struct Structure {
+        /// 見出しの行を含む、各項目の範囲
+        var sections: [FixedSection: Range<Int>] = [:]
+        /// 固定項目とメモを分ける `---` の行
+        var separator: Int?
+
+        init(_ lines: [String]) {
+            var fence = Fence()
+            var headings: [(FixedSection, Int)] = []
+            var firstRule: Int?
+            for (index, raw) in lines.enumerated() {
+                if fence.consume(raw) { continue }
+                let line = trimmingTrailingSpaces(raw)
+                if let section = FixedSection.allCases.first(where: { $0.heading == line }) {
+                    if !headings.contains(where: { $0.0 == section }) { headings.append((section, index)) }
+                } else if line == "---" {
+                    if firstRule == nil { firstRule = index }
+                    if headings.contains(where: { $0.0 == .log }) {
+                        separator = index
+                        break
+                    }
+                }
+            }
+            // ログの見出しがなければ、最初の区切りをメモの始まりとみなす。
+            if separator == nil, !headings.contains(where: { $0.0 == .log }) {
+                separator = firstRule
+                headings.removeAll { $0.1 > firstRule ?? .max }
+            }
+            let end = separator ?? lines.count
+            for (position, heading) in headings.enumerated() {
+                let next = position + 1 < headings.count ? headings[position + 1].1 : end
+                sections[heading.0] = heading.1..<next
+            }
+        }
+    }
+
+    /// コードブロックの内側かどうかを、行を順に読みながら判定する。
+    private struct Fence {
+        private var opening: (character: Character, count: Int)?
+
+        var isOpen: Bool { opening != nil }
+
+        /// 行がコードブロックの一部(囲みの行を含む)なら `true` を返す。
+        mutating func consume(_ line: String) -> Bool {
+            let indent = line.prefix { $0 == " " }.count
+            let content = line.dropFirst(indent)
+            guard indent <= 3, let character = content.first, character == "`" || character == "~" else {
+                return isOpen
+            }
+            let count = content.prefix { $0 == character }.count
+            let rest = content.dropFirst(count)
+            if let opening {
+                if character == opening.character, count >= opening.count, rest.allSatisfy(\.isWhitespace) {
+                    self.opening = nil
+                }
+                return true
+            }
+            guard count >= 3, character == "~" || !rest.contains("`") else { return false }
+            opening = (character, count)
+            return true
+        }
+    }
+}
