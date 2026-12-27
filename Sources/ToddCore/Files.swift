@@ -34,6 +34,10 @@ public struct ToddPaths: Sendable {
         localRoot.deletingLastPathComponent()
             .appending(path: "\(localRoot.lastPathComponent)-plugins", directoryHint: .isDirectory)
     }
+    /// リポジトリのないタスクの作業フォルダ
+    func workFolder(_ id: String) -> URL { dataRoot.appending(path: "work/\(id)", directoryHint: .isDirectory) }
+    /// 作業場のClaude Codeに渡す許可の設定
+    func workspaceSettings(_ id: String) -> URL { Self.protectedSettings(localRoot).appending(path: "workspaces/\(id).json") }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }

@@ -30,8 +30,7 @@ Swift Packageとして構成する。
 
 | モジュール | 役割 |
 |---|---|
-| ToddCore | タスクの操作、ファイル形式、索引、同期、タイムライン、プラグインの検出と実行。UIに依存しない |
-| ToddHerdr | herdrのCLIとソケットAPIの呼び出し |
+| ToddCore | タスクの操作、ファイル形式、索引、同期、タイムライン、プラグインの検出と実行、`herdr` コマンドの呼び出し。UIに依存しない |
 | ToddCLI | `todd` コマンド |
 | ToddUI | SwiftUIとAppKitによるGUIの部品。テストから使えるように、アプリ本体と分ける |
 | ToddApp | アプリの起動と終了。`scripts/build-app.sh` が `TODD.app` にまとめ、`todd` コマンドも同梱する |

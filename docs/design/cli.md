@@ -43,7 +43,10 @@
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
 | `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
-| `todd workspace start\|open\|clean <task>` | 作業場の作成、表示、片付け |
+| `todd workspace list` | このMacにある作業場の一覧 |
+| `todd workspace start <task> [--repository PATH \| --no-repository] [--agent claude\|codex]` | 作業場を作り、AIに依頼する。すでにあれば、その中でAIを起動し直す。リポジトリが未設定なら、どちらかの指定が要る |
+| `todd workspace open\|clean <task>` | 作業場の表示、片付け |
+| `todd workspace report <task> <項目> [--append]` | 標準入力の内容を固定項目に書く。作業場のAIが、進み具合を伝えるために使う |
 | `todd grill start\|finish <task>` | Grillの開始と終了宣言 |
 | `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
 | `todd draft finish <task>` | 内容作成の終了宣言 |

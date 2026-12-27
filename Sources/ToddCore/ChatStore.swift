@@ -378,6 +378,16 @@ enum StateDatabase {
                 table.column("error", .text)
             }
         }
+        migrator.registerMigration("workspaces") { db in
+            try db.create(table: "workspaces") { table in
+                table.primaryKey("task", .text)
+                table.column("workspace", .text).notNull()
+                table.column("path", .text).notNull()
+                table.column("repository", .text)
+                table.column("hasWorked", .boolean).notNull().defaults(to: false)
+                table.column("verdict", .text)
+            }
+        }
         return migrator
     }
 }

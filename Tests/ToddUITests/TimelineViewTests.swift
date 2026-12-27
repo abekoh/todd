@@ -34,7 +34,8 @@ import Testing
         model = try AppModel(
             store: scratch.store, defaults: scratch.defaults,
             chat: ChatController(paths: paths, loadEnvironment: { [:] }),
-            timeline: TimelineController(paths: paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] })
+            timeline: TimelineController(paths: paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] }),
+            workspaces: WorkspaceController(tasks: scratch.store, loadEnvironment: { [:] })
         )
     }
 

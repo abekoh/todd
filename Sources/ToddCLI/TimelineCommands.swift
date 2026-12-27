@@ -180,7 +180,7 @@ struct PluginCommand: ParsableCommand {
         let lines = zip(values, descriptions).flatMap { value, settings in
             ["\(value.id)  \(value.name) [\(value.enabled ? "有効" : value.needsApproval ? "設定の確認待ち" : "無効")]"]
                 + settings.split(separator: "\n").map { "  \($0)" }
-                + (value.error.map { ["  エラー: \($0)"] } ?? [])
+                + (value.error.map { ["  エラー: \(Plugin.visible($0))"] } ?? [])
         }
         try output.write(values, text: lines.joined(separator: "\n"))
         for problem in timeline.catalog.problems {

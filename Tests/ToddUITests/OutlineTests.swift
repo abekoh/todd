@@ -87,7 +87,8 @@ func eventually(_ condition: () -> Bool) async -> Bool {
             store: scratch.store, defaults: scratch.defaults,
             // タスクの操作のテストでは、AIを動かさない。
             chat: ChatController(paths: scratch.store.paths, loadEnvironment: { [:] }),
-            timeline: TimelineController(paths: scratch.store.paths, loadEnvironment: { [:] })
+            timeline: TimelineController(paths: scratch.store.paths, loadEnvironment: { [:] }),
+            workspaces: WorkspaceController(tasks: scratch.store, loadEnvironment: { [:] })
         )
     }
 

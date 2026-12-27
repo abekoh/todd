@@ -62,7 +62,7 @@ public struct AgentCommand: Equatable, Sendable {
             // 設定の変更と、外部のサービスからの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
                 let allow: [String]
-                let ask = ["Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin set:*)"], deny = ["Bash(todd hook:*)"]
+                let ask = ["Bash(todd workspace start:*)", "Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin set:*)"], deny = ["Bash(todd hook:*)"]
             }
             struct Matcher: Encodable { let hooks: [Hook] }
             struct Hook: Encodable { let type = "command", command: String }

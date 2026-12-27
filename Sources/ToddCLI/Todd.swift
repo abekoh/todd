@@ -13,7 +13,7 @@ struct Todd: ParsableCommand {
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
             Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self,
-            TimelineCommand.self, PluginCommand.self, Refresh.self, Config.self, Doctor.self,
+            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, Refresh.self, Config.self, Doctor.self,
         ]
     )
 }
@@ -23,6 +23,7 @@ enum Main {
     static func main() {
         do {
             var command = try Todd.parseAsRoot()
+            try restrictDraft(command)
             try command.run()
         } catch let error as ToddError {
             fail(error.message, code: error.code.rawValue, exitCode: error.code.exitCode)
@@ -36,6 +37,20 @@ enum Main {
             }
             fail("\(error)", code: ToddError.Code.failed.rawValue, exitCode: 1)
         }
+    }
+
+    /// 作成タブはオーナーが見ていない裏で進み、第三者が書いた項目も読む。
+    /// AIの種類や許可の設定に関係なく、内容を書くためのコマンドだけを受け付ける。
+    private static func restrictDraft(_ command: any ParsableCommand) throws {
+        guard let tab = ProcessInfo.processInfo.environment["TODD_TAB_ID"] else { return }
+        let allowed: [any ParsableCommand.Type] = [
+            Current.self, TaskCommand.List.self, TaskCommand.Show.self, TaskCommand.Section.self, TaskCommand.Edit.self,
+            TypeCommand.List.self, TimelineCommand.Show.self, DraftCommand.Finish.self, HookCommand.self,
+        ]
+        // 使い方の表示は、ライブラリの型になる。
+        if allowed.contains(where: { $0 == type(of: command) }) || String(reflecting: type(of: command)).hasPrefix("ArgumentParser.") { return }
+        guard try ChatStore(paths: ToddPaths.resolve()).tab(tab)?.kind == .draft else { return }
+        throw ToddError(.invalidInput, "タスクの内容を書いている間は、このコマンドを使えません")
     }
 
     private static func fail(_ message: String, code: String, exitCode: Int32, prefix: String = "エラー: ") -> Never {

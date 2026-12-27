@@ -209,12 +209,14 @@ struct Daily: ParsableCommand {
 }
 
 struct Refresh: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "ファイルを読み直して、タスクの状態を調べ直す")
+    static let configuration = CommandConfiguration(abstract: "ファイルを読み直し、作業場のAIの状態をherdrに問い合わせて、タスクの状態を調べ直す")
 
     @OptionGroup var output: OutputOptions
 
     func run() throws {
-        let snapshot = try Context().store.snapshot()
+        let store = try Context().store
+        try WorkspaceStore(tasks: store).refresh(environment: ProcessInfo.processInfo.environment)
+        let snapshot = try store.snapshot()
         struct Result: Encodable { let tasks: Int }
         let count = snapshot.allItems.count
         try output.write(Result(tasks: count), text: "\(count)件のタスクを確認しました")

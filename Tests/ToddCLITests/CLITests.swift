@@ -18,6 +18,10 @@ struct CommandLineTool: ~Copyable {
     deinit { try? FileManager.default.removeItem(at: root) }
 
     func run(_ arguments: String..., input: String = "", tab: String? = nil) throws -> Result {
+        try run(arguments, input: input, tab: tab)
+    }
+
+    func run(_ arguments: [String], input: String = "", tab: String? = nil) throws -> Result {
         let process = Process()
         process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "todd")
         process.arguments = arguments
@@ -109,6 +113,39 @@ struct CommandLineTool: ~Copyable {
         // 確認を待っている間は、オーナーが別の設定を変えても、AIの変更は承認されない。
         #expect(try todd.run("plugin", "set", "sample", "other", "e").status == 0)
         #expect(try sample()["needsApproval"] as? Bool == true)
+    }
+
+    /// 許可の設定がないCodexでも、裏で進む作成タブからは内容を書くことしかできない。
+    @Test func draftTabsCanOnlyWriteTheTask() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        _ = try todd.run("chat", "list")
+        let sqlite = Process()
+        sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
+        sqlite.arguments = [todd.root.appending(path: "local/state.sqlite").path, """
+            INSERT INTO chat_tabs (id, kind, agent, folder) VALUES ('d', 'draft', 'codex', ''), ('m', 'manual', 'codex', '');
+            """]
+        try sqlite.run()
+        sqlite.waitUntilExit()
+        #expect(sqlite.terminationStatus == 0)
+        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "d").status == 0)
+        #expect(try todd.run("task", "--help", tab: "d").status == 0)
+        for command in [["task", "done", id], ["task", "delete", id], ["task", "add", "--title", "x"], ["workspace", "start", id]] {
+            #expect(try todd.run(command, tab: "d").status == 2)
+        }
+        #expect(try todd.run("task", "done", id, tab: "m").status == 0)
+    }
+
+    @Test func workspacesNeedAnApprovedRepository() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        #expect(try todd.run("workspace", "start", id).status == 4)
+        let repository = todd.root.appending(path: "repo")
+        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
+        #expect(try todd.run("workspace", "start", id, "--repository", repository.path, tab: "x").status == 4)
+        #expect(try todd.run("task", "show", id, "--json").object()["repository"] == nil)
+        #expect(try todd.run("workspace", "report", id, "状況", input: "x").status == 3)
+        #expect(try todd.run("workspace", "list", "--json").array().isEmpty)
     }
 
     @Test func exitCodes() throws {

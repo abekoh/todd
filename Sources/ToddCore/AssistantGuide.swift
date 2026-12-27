@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 4
+    static let version = 5
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -97,11 +97,15 @@ public enum AssistantGuide {
         todd task link <ID> --url "https://example.com" --title "仕様" --json
         todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
         todd timeline show <項目のID> --json
+        todd workspace list --json               # 作業場(herdrで動くAIの作業場所)
+        todd workspace start <ID> --json         # 作業場を作り、別のAIに作業を依頼する
         ```
 
         - オーナーが「このタスク」と言ったら、`todd current` で調べる。会話の途中で選択が変わることがあるので、そのたびに調べ直す。
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
         - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
+
+        - 作業場を作るのは、オーナーに頼まれたときだけにする。リポジトリが未設定なら、使う場所を尋ねて `--repository <場所>` か `--no-repository` を付ける。このMacで初めて使うリポジトリは、オーナーがStartボタンから選ぶ。
 
         ## 本文の書き方
 

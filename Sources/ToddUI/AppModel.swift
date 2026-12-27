@@ -26,6 +26,7 @@ public final class AppModel {
     private(set) var selection: OutlineKey?
 
     var newTask: NewTaskRequest?
+    var startRequest: StartRequest?
     var groupName: GroupNameRequest?
     /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
     var pendingCompletion: TaskItem?
@@ -34,8 +35,10 @@ public final class AppModel {
     let editor: EditorController
     let chat: ChatController
     let timeline: TimelineController
+    let workspaces: WorkspaceController
 
     @ObservationIgnored private let service: TaskService
+    @ObservationIgnored private let approvals: RepositoryApprovals
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var observer: StateChangeObserver?
     @ObservationIgnored private var timer: Timer?
@@ -47,12 +50,18 @@ public final class AppModel {
 
     public convenience init() throws {
         let paths = try ToddPaths.resolveForApp()
-        try self.init(store: TaskStore(paths: paths), defaults: .standard, chat: ChatController(paths: paths), timeline: TimelineController(paths: paths))
+        let store = try TaskStore(paths: paths)
+        try self.init(
+            store: store, defaults: .standard, chat: ChatController(paths: paths), timeline: TimelineController(paths: paths),
+            workspaces: WorkspaceController(tasks: store)
+        )
     }
 
-    init(store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController) throws {
+    init(store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController, workspaces: WorkspaceController) throws {
         self.chat = chat
         self.timeline = timeline
+        self.workspaces = workspaces
+        approvals = RepositoryApprovals(paths: store.paths)
         service = TaskService(store: store)
         editor = EditorController(service: service, defaults: defaults)
         try store.prepare()
@@ -64,6 +73,7 @@ public final class AppModel {
         editor.reportError = { [weak self] error in self?.report(error) }
         chat.reportError = { [weak self] error in self?.report(error) }
         timeline.reportError = { [weak self] error in self?.report(error) }
+        workspaces.reportError = { [weak self] error in self?.report(error) }
         chat.openLink = { [weak self] url in self?.openLink(url) }
         chat.timelineReference = { [weak timeline] id in timeline.flatMap { timeline in timeline.entry(id).map(timeline.reference) } }
         watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in self?.setNeedsRefresh() }
@@ -71,6 +81,7 @@ public final class AppModel {
             self?.readSelection()
             Task { await self?.chat.sync() }
             Task { await self?.timeline.reload() }
+            Task { await self?.workspaces.reload() }
         }
         // 日付の切り替えと、スリープからの復帰に気付くために、定期的に読み直す。
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -83,14 +94,17 @@ public final class AppModel {
         if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
         await loadDeletedTasks()
         async let timeline: Void = timeline.start()
+        async let workspaces: Void = workspaces.start()
         await chat.start(agent: agent)
         await timeline
+        await workspaces
     }
 
     public func prepareToQuit() async {
         await editor.prepareToQuit()
         chat.stop()
         timeline.stop()
+        workspaces.stop()
     }
 
     // MARK: 読み込み
@@ -129,6 +143,16 @@ public final class AppModel {
         if case .task(let id) = selection, snapshot?[id] == nil { selection = nil }
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
+    }
+
+    /// ファイルを読み直し、作業場のAIの状態も問い合わせる。
+    func recheck() async {
+        do {
+            try await workspaces.check()
+        } catch {
+            report(error)
+        }
+        await refresh()
     }
 
     private func loadDeletedTasks() async {
@@ -250,6 +274,45 @@ public final class AppModel {
     func toggleSelectedTask() {
         guard let item = selectedTask else { return }
         item.isDone ? reopen(item.id) : complete(item)
+    }
+
+    // MARK: 作業場
+
+    /// 作業場があるか、使ってよいと確認済みのリポジトリがあれば、すぐに始める。
+    func start(_ item: TaskItem) {
+        do {
+            let isKnown = try item.repository.map { try approvals.path(of: $0) != nil } ?? false
+            if workspaces.workspaces[item.id] != nil || isKnown {
+                launchWorkspace(item.id)
+            } else {
+                let parent = item.parent.flatMap { snapshot?[$0] }
+                startRequest = StartRequest(item: item, repository: item.repository ?? parent?.repository)
+            }
+        } catch {
+            report(error)
+        }
+    }
+
+    /// オーナーが選んだ場所を記録してから始める。`repository` が `nil` なら、タスク用のフォルダを使う。
+    func startWorkspace(_ item: TaskItem, repository: String?) {
+        let approvals = approvals
+        Task {
+            let recorded: Void? = await attempt { store in
+                let name = repository.map(RepositoryApprovals.abbreviate)
+                if let name, let repository { try approvals.approve(name, at: repository) }
+                try store.edit(item.id, .init(repository: name ?? ""))
+            }
+            await refresh()
+            if recorded != nil { launchWorkspace(item.id) }
+        }
+    }
+
+    private func launchWorkspace(_ id: String) {
+        Task {
+            // AIが最新の本文を読めるように、先に保存する。
+            await editor.flush()
+            workspaces.start(id, agent: agent)
+        }
     }
 
     /// 詳細のボタンで送れるグループ。Draftのタスクだけが対象になる。

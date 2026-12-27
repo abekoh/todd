@@ -71,7 +71,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
                 case .boolean: "true か false"
                 default: (choices ?? []).joined(separator: "、")
                 }
-                throw ToddError(.invalidInput, "\(key) に指定できる値ではありません: \(text)(\(expected))")
+                throw ToddError(.invalidInput, "\(key) に指定できる値ではありません: \(Plugin.visible(String(text.prefix(100))))(\(expected))")
             }
             return value
         }
@@ -118,7 +118,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             .joined(separator: "\n")
     }
 
-    static func visible(_ text: String) -> String {
+    /// 制御文字や見えない文字を、見える形にする。
+    public static func visible(_ text: String) -> String {
         text.unicodeScalars.map { scalar in
             if scalar == "\"" || scalar == "\\" { return "\\\(scalar)" }
             let properties = scalar.properties
