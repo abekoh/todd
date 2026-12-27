@@ -1,0 +1,97 @@
+import Foundation
+import Testing
+
+/// ビルドした `todd` を、独立した保存先で実行する。
+struct CommandLineTool: ~Copyable {
+    struct Result {
+        let status: Int32
+        let output: String
+        let error: String
+
+        func json() throws -> Any { try JSONSerialization.jsonObject(with: Data(output.utf8)) }
+        func object() throws -> [String: Any] { try #require(try json() as? [String: Any]) }
+        func array() throws -> [[String: Any]] { try #require(try json() as? [[String: Any]]) }
+    }
+
+    let root = URL.temporaryDirectory.appending(path: "todd-cli-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    func run(_ arguments: String..., input: String = "") throws -> Result {
+        let process = Process()
+        process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "todd")
+        process.arguments = arguments
+        process.environment = [
+            "TODD_DATA_DIR": root.appending(path: "data").path, "TODD_LOCAL_DIR": root.appending(path: "local").path,
+            "PATH": "/usr/bin:/bin", "HOME": root.path,
+        ]
+        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        (process.standardInput, process.standardOutput, process.standardError) = (stdin, stdout, stderr)
+        try process.run()
+        stdin.fileHandleForWriting.write(Data(input.utf8))
+        try stdin.fileHandleForWriting.close()
+        let output = try stdout.fileHandleForReading.readToEnd() ?? Data()
+        let error = try stderr.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
+        return Result(
+            status: process.terminationStatus,
+            output: String(decoding: output, as: UTF8.self), error: String(decoding: error, as: UTF8.self)
+        )
+    }
+
+    private final class Marker {}
+}
+
+@Suite struct CLITests {
+    @Test func dailyWorkflow() throws {
+        let todd = CommandLineTool()
+        let added = try todd.run("task", "add", "--title", "UIを実装する", "--group", "today", "--type", "coding", "--json")
+        #expect(added.status == 0)
+        let id = try #require(try added.object()["id"] as? String)
+        #expect(try added.object()["group"] as? String == "today")
+
+        #expect(try todd.run("task", "section", String(id.suffix(8)), "状況", "--body-file", "-", input: "着手した\n").status == 0)
+        #expect(try todd.run("select", id).status == 0)
+        let current = try todd.run("current", "--json").object()
+        #expect((current["body"] as? String)?.contains("## 状況\n着手した\n") == true)
+
+        #expect(try todd.run("task", "wait", "current", "ai").status == 0)
+        #expect(try todd.run("task", "list", "--waiting", "ai", "--json").array().count == 1)
+        #expect(try todd.run("task", "list", "--waiting", "owner", "--json").array().isEmpty)
+
+        let child = try #require(try todd.run("task", "add", "--title", "子", "--parent", "current", "--json").object()["id"] as? String)
+        let refused = try todd.run("task", "done", id, "--json")
+        #expect(refused.status == 4)
+        #expect(refused.output.isEmpty)
+        let failure = try #require(try JSONSerialization.jsonObject(with: Data(refused.error.utf8)) as? [String: [String: String]])
+        #expect(failure["error"]?["code"] == "confirmationRequired")
+
+        #expect(try todd.run("task", "done", id, "--with-subtasks").status == 0)
+        #expect(try todd.run("task", "list", "--json").array().isEmpty)
+        #expect(try todd.run("task", "list", "--group", "done", "--json").array().compactMap { $0["id"] as? String } == [id, child])
+    }
+
+    @Test func exitCodes() throws {
+        let todd = CommandLineTool()
+        #expect(try todd.run("--help").status == 0)
+        #expect(try todd.run("task", "unknown").status == 2)
+        #expect(try todd.run("task", "add").status == 2)
+        #expect(try todd.run("task", "add", "--title", " ").status == 2)
+        #expect(try todd.run("task", "show", "abcdef").status == 3)
+        #expect(try todd.run("current").status == 3)
+        #expect(try todd.run("task", "add", "--title", "x", "--group", "なし").status == 3)
+        #expect(try todd.run("daily", "show", "2026-02-30").status == 2)
+        #expect(try todd.run("doctor").status == 0)
+    }
+
+    @Test func groupsTypesAndConfiguration() throws {
+        let todd = CommandLineTool()
+        #expect(try todd.run("group", "add", "今週").status == 0)
+        #expect(try todd.run("task", "add", "--title", "x", "--group", "今週", "--json").object()["groupName"] as? String == "今週")
+        #expect(try todd.run("type", "add", "writing", "--name", "執筆", "--icon", "pencil").status == 0)
+        #expect(try todd.run("type", "list", "--json").array().count == 7)
+        #expect(try todd.run("config", "set", "dayStartHour", "6").status == 0)
+        #expect(try todd.run("config", "get", "dayStartHour", "--json").object()["dayStartHour"] as? String == "6")
+        #expect(try todd.run("task", "add", "--title", "y", "--type", "unknown").error.contains("警告"))
+    }
+}

@@ -1,0 +1,492 @@
+import Foundation
+
+/// タスク、設定、Daily Noteの読み書き。GUIとCLIはこの型だけを使って保存先に触れる。
+///
+/// 書き込みは、このMacで1つのロックを取ってから「最新のファイルを読む、変える、置き換える」を行う。
+/// 外部エディタやクラウドの同期はロックに従わないため、同じ箇所の変更は後から保存した方が残る。
+public final class TaskStore: Sendable {
+    public enum Destination: Sendable {
+        case group(GroupID)
+        case parent(String)
+    }
+
+    public enum Position: Sendable {
+        case last
+        case before(String)
+        case after(String)
+    }
+
+    public struct Edit: Sendable {
+        public var title: String?
+        public var type: String?
+        /// 空文字列なら設定を消す。
+        public var repository: String?
+        /// 本文の全体。固定項目とメモを含む。
+        public var body: String?
+
+        public init(title: String? = nil, type: String? = nil, repository: String? = nil, body: String? = nil) {
+            self.title = title
+            self.type = type
+            self.repository = repository
+            self.body = body
+        }
+    }
+
+    public let paths: ToddPaths
+    private let index: TaskIndex
+    private let timeZone: TimeZone
+    private let now: @Sendable () -> Date
+
+    public init(paths: ToddPaths, timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = { Date() }) throws {
+        self.paths = paths
+        self.timeZone = timeZone
+        self.now = now
+        index = try TaskIndex(file: paths.index, folder: paths.tasks)
+    }
+
+    // MARK: 読み取り
+
+    public func snapshot() throws -> TaskSnapshot {
+        try index.refresh()
+        return try currentSnapshot()
+    }
+
+    private func currentSnapshot() throws -> TaskSnapshot {
+        TaskSnapshot(items: try index.allTasks(), configuration: try configuration(), now: now(), timeZone: timeZone)
+    }
+
+    public func body(of id: String) throws -> TaskBody { try file(id).body }
+
+    public func backlinks(to id: String) throws -> [String] { try index.backlinks(to: id) }
+
+    public func problems() throws -> [FileProblem] {
+        try index.refresh()
+        return try index.problems()
+    }
+
+    public func rebuildIndex() throws { try index.rebuild() }
+
+    // MARK: タスクの変更
+
+    @discardableResult
+    public func add(
+        title: String, to destination: Destination = .group(.builtIn(.draft)),
+        type: String = TypeDefinition.other, repository: String? = nil, body: TaskBody = .template
+    ) throws -> TaskItem {
+        let title = try Self.validTitle(title)
+        return try write { snapshot in
+            var item = TaskItem(
+                id: UUIDv7.generate(at: now()), title: title, type: type, order: "a0",
+                repository: repository, registeredAt: now()
+            )
+            let siblings = try place(&item, in: destination, snapshot)
+            var file = TaskFile(item: item, body: body)
+            try reorder(&file, among: siblings, at: .last)
+            try save(file)
+            return item.id
+        }
+    }
+
+    @discardableResult
+    public func edit(_ id: String, _ edit: Edit) throws -> TaskItem {
+        let title = try edit.title.map(Self.validTitle)
+        return try update(id) { file, _ in
+            if let title { file.item.title = title }
+            if let type = edit.type { file.item.type = type }
+            if let repository = edit.repository { file.item.repository = repository.isEmpty ? nil : repository }
+            if let body = edit.body { file.body = TaskBody(body) }
+        }
+    }
+
+    @discardableResult
+    public func setSection(_ id: String, _ section: FixedSection, to content: String, append: Bool = false) throws -> TaskItem {
+        try update(id) { file, _ in
+            if append {
+                try file.body.appendToSection(section, content)
+            } else {
+                try file.body.setSection(section, to: content)
+            }
+        }
+    }
+
+    /// 参考リンクを追加する。同じURLがすでにあれば何もしない。
+    @discardableResult
+    public func addLink(_ id: String, url: String, title: String? = nil) throws -> TaskItem {
+        guard let parsed = URL(string: url), parsed.scheme != nil, !url.contains(where: \.isWhitespace) else {
+            throw ToddError(.invalidInput, "URLの形式が正しくありません: \(url)")
+        }
+        // 括弧や角括弧がそのままだと、Markdownのリンクが途中で終わってしまう。
+        let destination = url.replacing("(", with: "%28").replacing(")", with: "%29")
+        let label = (title ?? url)
+            .components(separatedBy: .newlines).joined(separator: " ")
+            .replacing("[", with: "\\[").replacing("]", with: "\\]")
+        return try update(id) { file, _ in
+            if file.body.section(.links)?.contains("](\(destination))") == true { return }
+            try file.body.appendToSection(.links, "- [\(label)](\(destination))")
+        }
+    }
+
+    @discardableResult
+    public func setWaiting(_ id: String, _ waiting: WaitingState?) throws -> TaskItem {
+        try update(id) { file, _ in
+            if waiting != nil, file.item.isDone { throw ToddError(.failed, "完了したタスクは待ち状態にできません") }
+            file.item.waiting = waiting
+        }
+    }
+
+    @discardableResult
+    public func move(_ id: String, to destination: Destination? = nil, at position: Position = .last) throws -> TaskItem {
+        try update(id) { file, snapshot in
+            let siblings: [TaskItem]
+            if let destination {
+                if file.item.isDone { throw ToddError(.failed, "完了したタスクは移動できません。先に完了を取り消してください") }
+                siblings = try place(&file.item, in: destination, snapshot)
+            } else if let parent = snapshot.parent(of: file.item) {
+                siblings = snapshot.subtasks(of: parent.id)
+            } else {
+                if file.item.isDone { throw ToddError(.failed, "完了したタスクは並べ替えられません") }
+                siblings = snapshot.openTasks(in: snapshot.group(of: file.item))
+            }
+            try reorder(&file, among: siblings, at: position)
+        }
+    }
+
+    /// 完了にする。未完了のサブタスクがあるときは、`includingSubtasks` を指定しなければエラーになる。
+    @discardableResult
+    public func complete(_ id: String, includingSubtasks: Bool = false) throws -> TaskItem {
+        try write { snapshot in
+            guard let item = snapshot[id] else { throw Self.missing(id) }
+            if item.isDone { return id }
+            let open = snapshot.subtasks(of: id).filter { !$0.isDone }
+            if !open.isEmpty, !includingSubtasks {
+                let titles = open.map { "- \($0.title)" }.joined(separator: "\n")
+                throw ToddError(.confirmationRequired, "未完了のサブタスクが\(open.count)件あります\n\(titles)")
+            }
+            let doneAt = now()
+            // 途中で失敗しても「完了した親の下に未完了が残る」状態にならないよう、親を最後に書く。
+            for target in open.map(\.id) + [id] {
+                var file = try file(target)
+                file.item.doneAt = doneAt
+                file.item.waiting = nil
+                try save(file)
+            }
+            return id
+        }
+    }
+
+    @discardableResult
+    public func reopen(_ id: String) throws -> TaskItem {
+        try update(id) { file, snapshot in
+            if let parent = snapshot.parent(of: file.item), parent.isDone {
+                throw ToddError(.failed, "親のタスクが完了しています。先に親の完了を取り消してください: \(parent.title)")
+            }
+            file.item.doneAt = nil
+        }
+    }
+
+    // MARK: 削除と復元
+
+    /// サブタスクとともにゴミ箱へ移す。
+    public func delete(_ id: String) throws {
+        try locked {
+            let snapshot = try snapshot()
+            guard snapshot[id] != nil else { throw Self.missing(id) }
+            let deletedAt = Timestamp.format(now(), timeZone: timeZone)
+            for target in snapshot.subtasks(of: id).map(\.id) + [id] {
+                var file = try file(target)
+                file.frontmatter[node: "deletedAt"] = YAMLMapping.plain(deletedAt)
+                try Files.write(Data(try file.serialized().utf8), to: paths.trashFile(target), temporary: paths.temporary)
+                try FileManager.default.removeItem(at: paths.taskFile(target))
+            }
+            try index.refresh()
+        }
+    }
+
+    public func deletedTasks() throws -> [TaskItem] {
+        try trashedFiles().map(\.item).sorted { $0.id < $1.id }
+    }
+
+    /// 元に戻す。同時に削除したサブタスクも一緒に戻る。
+    @discardableResult
+    public func restore(_ reference: String) throws -> TaskItem {
+        try write { snapshot in
+            let trashed = try trashedFiles()
+            let item = try TaskSnapshot.resolve(reference, in: trashed.map(\.item))
+            let deletedAt = trashed.first { $0.item.id == item.id }?.frontmatter["deletedAt"]
+            if let parent = item.parent {
+                guard let parent = snapshot[parent] else {
+                    throw ToddError(.failed, "親のタスクがありません。先に親を元に戻してください: \(parent)")
+                }
+                if parent.isDone, !item.isDone {
+                    throw ToddError(.failed, "親のタスクが完了しています。先に親の完了を取り消してください: \(parent.title)")
+                }
+            }
+            let targets = trashed.filter {
+                $0.item.id == item.id || ($0.item.parent == item.id && $0.frontmatter["deletedAt"] == deletedAt)
+            }
+            for var file in targets {
+                guard snapshot[file.item.id] == nil else {
+                    throw ToddError(.failed, "同じIDのタスクがすでにあります: \(file.item.id)")
+                }
+                file.frontmatter[node: "deletedAt"] = nil
+                try save(file)
+                try FileManager.default.removeItem(at: paths.trashFile(file.item.id))
+            }
+            return item.id
+        }
+    }
+
+    private func trashedFiles() throws -> [TaskFile] {
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: paths.trash.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+        // 読めないファイルや競合コピーがあっても、ほかのタスクは戻せるようにする。
+        return names.filter { $0.hasSuffix(".md") }.compactMap { name in
+            guard let text = try? Files.readText(paths.trash.appending(path: name)),
+                  let file = try? TaskFile(parsing: text), "\(file.item.id).md" == name
+            else { return nil }
+            return file
+        }
+    }
+
+    // MARK: 設定とグループ
+
+    public func configuration() throws -> Configuration {
+        try Configuration(try configurationFile())
+    }
+
+    private func configurationFile() throws -> YAMLMapping {
+        try YAMLMapping(parsing: try Files.readText(paths.config) ?? "")
+    }
+
+    public func updateConfiguration(_ change: (inout Configuration) throws -> Void) throws {
+        try locked { try changeConfiguration(change) }
+    }
+
+    private func changeConfiguration(_ change: (inout Configuration) throws -> Void) throws {
+        var yaml = try configurationFile()
+        let old = try Configuration(yaml)
+        var new = old
+        try change(&new)
+        guard new != old else { return }
+        guard (0...23).contains(new.dayStartHour) else {
+            throw ToddError(.invalidInput, "日付の切り替え時刻は0から23で指定してください")
+        }
+        new.write(to: &yaml, from: old)
+        try Files.write(Data(try yaml.serialized().utf8), to: paths.config, temporary: paths.temporary)
+    }
+
+    @discardableResult
+    public func addGroup(name: String) throws -> GroupDefinition {
+        let group = GroupDefinition(id: .custom(UUIDv7.generate(at: now())), name: name.trimmingCharacters(in: .whitespaces))
+        try updateConfiguration {
+            try Self.validateGroupName(group.name, in: $0)
+            $0.groups.append(group)
+        }
+        return group
+    }
+
+    public func renameGroup(_ id: GroupID, to name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        try updateConfiguration { configuration in
+            let position = try Self.customGroupPosition(id, in: configuration)
+            var others = configuration
+            others.groups.remove(at: position)
+            try Self.validateGroupName(name, in: others)
+            configuration.groups[position].name = name
+        }
+    }
+
+    /// `target` の直前へ移す。`nil` なら末尾へ移す。組み込みグループも並べ替えられる。
+    public func moveGroup(_ id: GroupID, before target: GroupID?) throws {
+        try updateConfiguration { configuration in
+            guard id != target else { return }
+            guard let position = configuration.groups.firstIndex(where: { $0.id == id }) else {
+                throw ToddError(.notFound, "グループが見つかりません: \(id.identifier)")
+            }
+            let group = configuration.groups.remove(at: position)
+            guard let target else { return configuration.groups.append(group) }
+            guard let destination = configuration.groups.firstIndex(where: { $0.id == target }) else {
+                throw ToddError(.notFound, "グループが見つかりません: \(target.identifier)")
+            }
+            configuration.groups.insert(group, at: destination)
+        }
+    }
+
+    /// グループを削除し、中のタスクをLaterの末尾へ移す。
+    public func deleteGroup(_ id: GroupID) throws {
+        try locked {
+            _ = try Self.customGroupPosition(id, in: try configuration())
+            let snapshot = try snapshot()
+            var last = snapshot.openTasks(in: .builtIn(.later)).last?.order
+            // 完了したタスクも、完了を取り消したときの戻り先を失わないように書き換える。
+            let members = snapshot.allItems.filter { $0.group == id.identifier }.sorted(by: TaskItem.precedes)
+            for member in members {
+                var file = try file(member.id)
+                file.item.group = StoredGroup.later
+                file.item.order = OrderKey.between(last, nil) ?? file.item.order
+                last = file.item.order
+                try save(file)
+            }
+            try changeConfiguration { $0.groups.removeAll { $0.id == id } }
+            try index.refresh()
+        }
+    }
+
+    private static func customGroupPosition(_ id: GroupID, in configuration: Configuration) throws -> Int {
+        guard case .custom = id else { throw ToddError(.invalidInput, "組み込みのグループは変更できません") }
+        guard let position = configuration.groups.firstIndex(where: { $0.id == id }) else {
+            throw ToddError(.notFound, "グループが見つかりません: \(id.identifier)")
+        }
+        return position
+    }
+
+    private static func validateGroupName(_ name: String, in configuration: Configuration) throws {
+        guard !name.isEmpty, !name.contains(where: \.isNewline) else {
+            throw ToddError(.invalidInput, "グループの名前は空でない1行で指定してください")
+        }
+        guard configuration.group(named: name) == nil else {
+            throw ToddError(.invalidInput, "同じ名前のグループがあります: \(name)")
+        }
+    }
+
+    // MARK: Daily Note
+
+    public func dailyNote(_ date: LocalDate) throws -> String {
+        try Files.readText(paths.dailyNote(date)) ?? ""
+    }
+
+    public func setDailyNote(_ date: LocalDate, to text: String, append: Bool = false) throws {
+        try locked {
+            var content = text
+            if append {
+                let current = try dailyNote(date)
+                content = current + (current.isEmpty || current.hasSuffix("\n") ? "" : "\n") + text
+            }
+            try Files.write(Data(content.utf8), to: paths.dailyNote(date), temporary: paths.temporary)
+        }
+    }
+
+    // MARK: このMacの状態
+
+    public func selectedTask() throws -> String? {
+        try LocalStateFile(localRoot: paths.localRoot).read().selectedTask
+    }
+
+    public func selectTask(_ id: String?) throws {
+        try LocalStateFile(localRoot: paths.localRoot).update { $0.selectedTask = id }
+        ChangeNotification.post()
+    }
+
+    // MARK: 内部の処理
+
+    private func locked<Result>(_ body: () throws -> Result) throws -> Result {
+        try FileLock.withLock(at: paths.locks.appending(path: "store.lock"), body)
+    }
+
+    /// ロックの中で変更し、変更後のタスクを返す。
+    private func write(_ change: (TaskSnapshot) throws -> String) throws -> TaskItem {
+        try locked {
+            let id = try change(try snapshot())
+            try index.refresh()
+            return try file(id).item
+        }
+    }
+
+    private func update(_ id: String, _ change: (inout TaskFile, TaskSnapshot) throws -> Void) throws -> TaskItem {
+        try write { snapshot in
+            var file = try file(id)
+            let before = try file.serialized()
+            try change(&file, snapshot)
+            if try file.serialized() != before { try save(file) }
+            return id
+        }
+    }
+
+    private func file(_ id: String) throws -> TaskFile {
+        guard let text = try Files.readText(paths.taskFile(id)) else { throw Self.missing(id) }
+        return try TaskFile(parsing: text)
+    }
+
+    private func save(_ file: TaskFile) throws {
+        try Files.write(Data(try file.serialized().utf8), to: paths.taskFile(file.item.id), temporary: paths.temporary)
+    }
+
+    /// 置き場所に合わせてメタ情報を変え、そこにあるほかのタスクを返す。
+    private func place(_ item: inout TaskItem, in destination: Destination, _ snapshot: TaskSnapshot) throws -> [TaskItem] {
+        switch destination {
+        case .group(let group):
+            item.parent = nil
+            item.scheduledOn = snapshot.date(of: group)
+            switch group {
+            case .builtIn(.done): throw ToddError(.invalidInput, "Doneには移動できません。完了の操作を使ってください")
+            case .builtIn(.draft): item.group = StoredGroup.draft
+            case .builtIn(.today), .builtIn(.tomorrow): item.group = StoredGroup.scheduled
+            case .builtIn(.later): item.group = StoredGroup.later
+            case .custom(let id): item.group = id
+            }
+            return snapshot.openTasks(in: group)
+        case .parent(let id):
+            guard let parent = snapshot[id] else { throw Self.missing(id) }
+            guard parent.id != item.id else { throw ToddError(.invalidInput, "自分自身のサブタスクにはできません") }
+            guard parent.parent == nil else { throw ToddError(.invalidInput, "サブタスクの下にサブタスクは作れません") }
+            guard !parent.isDone else { throw ToddError(.failed, "完了したタスクにはサブタスクを追加できません") }
+            guard snapshot.subtasks(of: item.id).isEmpty else {
+                throw ToddError(.invalidInput, "サブタスクを持つタスクは、サブタスクにできません")
+            }
+            item.parent = parent.id
+            item.group = nil
+            item.scheduledOn = nil
+            return snapshot.subtasks(of: parent.id)
+        }
+    }
+
+    /// 並び順を決める。間に入る値を作れないときだけ、並び全体の値を振り直す。
+    private func reorder(_ file: inout TaskFile, among siblings: [TaskItem], at position: Position) throws {
+        let id = file.item.id
+        let others = siblings.filter { $0.id != id }
+        func find(_ target: String) throws -> Int {
+            guard target != id, let found = others.firstIndex(where: { $0.id == target }) else {
+                throw ToddError(.invalidInput, "移動先の基準にするタスクが、同じグループまたは同じ親の中にありません: \(target)")
+            }
+            return found
+        }
+        let slot = switch position {
+        case .last: others.count
+        case .before(let target): try find(target)
+        case .after(let target): try find(target) + 1
+        }
+        let lower = slot > 0 ? others[slot - 1].order : nil
+        let upper = slot < others.count ? others[slot].order : nil
+        if let order = OrderKey.between(lower, upper) {
+            file.item.order = order
+            return
+        }
+        var last: String?
+        for place in 0...others.count {
+            last = OrderKey.between(last, nil)
+            if place == slot {
+                file.item.order = last!
+            } else {
+                var other = try self.file(others[place < slot ? place : place - 1].id)
+                other.item.order = last!
+                try save(other)
+            }
+        }
+    }
+
+    private static func validTitle(_ title: String) throws -> String {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !title.contains(where: \.isNewline) else {
+            throw ToddError(.invalidInput, "タイトルは空でない1行で指定してください")
+        }
+        return title
+    }
+
+    private static func missing(_ id: String) -> ToddError {
+        ToddError(.notFound, "タスクが見つかりません: \(id)")
+    }
+}

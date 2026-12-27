@@ -1,0 +1,163 @@
+import Foundation
+
+/// TODDが読み書きする場所。
+public struct ToddPaths: Sendable {
+    /// クラウドで同期するフォルダ
+    public let dataRoot: URL
+    /// このMacだけのフォルダ
+    public let localRoot: URL
+
+    public init(dataRoot: URL, localRoot: URL) {
+        self.dataRoot = dataRoot
+        self.localRoot = localRoot
+    }
+
+    var tasks: URL { dataRoot.appending(path: "tasks", directoryHint: .isDirectory) }
+    var trash: URL { dataRoot.appending(path: "trash", directoryHint: .isDirectory) }
+    var daily: URL { dataRoot.appending(path: "daily", directoryHint: .isDirectory) }
+    var config: URL { dataRoot.appending(path: "config.yaml") }
+    var index: URL { localRoot.appending(path: "index.sqlite") }
+    var locks: URL { localRoot.appending(path: "locks", directoryHint: .isDirectory) }
+    var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
+
+    public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }
+    func trashFile(_ id: String) -> URL { trash.appending(path: "\(id).md") }
+    public func dailyNote(_ date: LocalDate) -> URL { daily.appending(path: "\(date).md") }
+
+    /// 環境変数と `local.json` から場所を決める。環境変数はテストと一時的な切り替えのためにある。
+    public static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ToddPaths {
+        let localRoot = localRoot(environment)
+        if let dataRoot = environment["TODD_DATA_DIR"] {
+            return ToddPaths(dataRoot: directory(dataRoot), localRoot: localRoot)
+        }
+        guard let configured = try LocalStateFile(localRoot: localRoot).read().dataRoot else {
+            let standard = URL.homeDirectory.appending(path: "todd", directoryHint: .isDirectory)
+            return ToddPaths(dataRoot: standard, localRoot: localRoot)
+        }
+        let dataRoot = directory(configured)
+        // クラウドのフォルダが外れているときに、空のフォルダを作って使い始めないようにする。
+        guard FileManager.default.fileExists(atPath: dataRoot.path) else {
+            throw ToddError(.failed, "データの保存先が見つかりません: \(dataRoot.path)")
+        }
+        return ToddPaths(dataRoot: dataRoot, localRoot: localRoot)
+    }
+
+    /// このMacで使う保存先を変える。ファイルは移動しない。
+    public static func setDataRoot(
+        _ path: String, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws {
+        let root = directory(path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ToddError(.notFound, "フォルダが見つかりません: \(root.path)")
+        }
+        try LocalStateFile(localRoot: localRoot(environment)).update {
+            $0.dataRoot = root.path
+            $0.selectedTask = nil
+        }
+        ChangeNotification.post()
+    }
+
+    private static func localRoot(_ environment: [String: String]) -> URL {
+        environment["TODD_LOCAL_DIR"].map(directory)
+            ?? URL.applicationSupportDirectory.appending(path: "TODD", directoryHint: .isDirectory)
+    }
+
+    static func directory(_ path: String) -> URL {
+        URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory).standardizedFileURL
+    }
+}
+
+/// このMacだけの状態。
+public struct LocalState: Codable, Equatable, Sendable {
+    public var machineId: String?
+    public var dataRoot: String?
+    public var selectedTask: String?
+
+    public init() {}
+}
+
+struct LocalStateFile {
+    let localRoot: URL
+    private var url: URL { localRoot.appending(path: "local.json") }
+
+    func read() throws -> LocalState {
+        guard let data = try Files.readIfExists(url) else { return LocalState() }
+        do {
+            return try JSONDecoder().decode(LocalState.self, from: data)
+        } catch {
+            throw ToddError(.failed, "\(url.path) を読み取れません: \(error)")
+        }
+    }
+
+    func update(_ change: (inout LocalState) throws -> Void) throws {
+        try FileLock.withLock(at: localRoot.appending(path: "locks/local.lock")) {
+            var state = try read()
+            try change(&state)
+            if state.machineId == nil { state.machineId = UUIDv7.generate() }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            try Files.write(encoder.encode(state), to: url, temporary: localRoot.appending(path: "tmp"))
+        }
+    }
+}
+
+enum Files {
+    static func readIfExists(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    static func readText(_ url: URL) throws -> String? {
+        guard let data = try readIfExists(url) else { return nil }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw ToddError(.failed, "UTF-8として読み取れません: \(url.path)")
+        }
+        return text
+    }
+
+    /// 書き終えてから置き換える。一時ファイルは、クラウドに送られないように同期フォルダの外に作る。
+    static func write(_ data: Data, to url: URL, temporary: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let draft = temporary.appending(path: UUIDv7.generate())
+        try data.write(to: draft)
+        if rename(draft.path, url.path) == 0 { return }
+        let code = errno
+        try? manager.removeItem(at: draft)
+        // 保存先が別のボリュームにあると名前の変更では置き換えられない。
+        guard code == EXDEV else {
+            throw ToddError(.failed, "\(url.path) に書き込めません: \(String(cString: strerror(code)))")
+        }
+        try data.write(to: url, options: .atomic)
+    }
+}
+
+/// プロセス間とスレッド間の排他。異常終了したプロセスのロックはOSが解放する。
+enum FileLock {
+    static func withLock<Result>(at url: URL, timeout: TimeInterval = 10, _ body: () throws -> Result) throws -> Result {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else {
+            throw ToddError(.failed, "ロックファイルを開けません: \(String(cString: strerror(errno)))")
+        }
+        defer { close(descriptor) }
+
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else {
+                throw ToddError(.failed, "ロックを取得できません: \(String(cString: strerror(errno)))")
+            }
+            guard ContinuousClock.now < deadline else {
+                throw ToddError(.failed, "ほかの処理が書き込み中です。しばらくしてからやり直してください")
+            }
+            usleep(5_000)
+        }
+        defer { flock(descriptor, LOCK_UN) }
+        return try body()
+    }
+}
