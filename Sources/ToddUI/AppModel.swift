@@ -30,6 +30,7 @@ public final class AppModel {
     var errorMessage: String?
 
     let editor: EditorController
+    let chat: ChatController
 
     @ObservationIgnored private let service: TaskService
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -42,10 +43,12 @@ public final class AppModel {
     @ObservationIgnored private var pendingRecords = 0
 
     public convenience init() throws {
-        try self.init(store: TaskStore(paths: ToddPaths.resolve()), defaults: .standard)
+        let paths = try ToddPaths.resolveForApp()
+        try self.init(store: TaskStore(paths: paths), defaults: .standard, chat: ChatController(paths: paths))
     }
 
-    init(store: TaskStore, defaults: UserDefaults) throws {
+    init(store: TaskStore, defaults: UserDefaults, chat: ChatController) throws {
+        self.chat = chat
         service = TaskService(store: store)
         editor = EditorController(service: service, defaults: defaults)
         try store.prepare()
@@ -55,8 +58,13 @@ public final class AppModel {
         editor.openLink = { [weak self] url in self?.openLink(url) }
         editor.titleOfTask = { [weak self] id in self?.snapshot?[id]?.title }
         editor.reportError = { [weak self] error in self?.report(error) }
+        chat.reportError = { [weak self] error in self?.report(error) }
+        chat.openLink = { [weak self] url in self?.openLink(url) }
         watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in self?.setNeedsRefresh() }
-        observer = StateChangeObserver { [weak self] in self?.readSelection() }
+        observer = StateChangeObserver { [weak self] in
+            self?.readSelection()
+            Task { await self?.chat.sync() }
+        }
         // 日付の切り替えと、スリープからの復帰に気付くために、定期的に読み直す。
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.setNeedsRefresh() }
@@ -67,10 +75,12 @@ public final class AppModel {
         await refresh()
         if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
         await loadDeletedTasks()
+        await chat.start(agent: agent)
     }
 
     public func prepareToQuit() async {
         await editor.prepareToQuit()
+        chat.stop()
     }
 
     // MARK: 読み込み
@@ -161,10 +171,31 @@ public final class AppModel {
 
     // MARK: 操作
 
-    func addTask(title: String, parent: String?) {
-        run { store in
-            let item = try store.add(title: title, to: parent.map { .parent($0) } ?? .group(.builtIn(.draft)))
-            return .task(item.id)
+    /// 作ったタスクに、AIで何をするか
+    enum Assist { case none, draft, grill }
+
+    /// チャットで使うAI
+    var agent: ChatAgent { snapshot?.configuration.agent ?? .claude }
+
+    /// タイトルがなければ、依頼の1行目を仮のタイトルにする。
+    func addTask(title: String, parent: String?, request: String = "", assist: Assist = .none) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let provisional = request.split(whereSeparator: \.isNewline).first.map { String($0.prefix(40)) } ?? "新しいタスク"
+        Task {
+            let item = await attempt { store in
+                try store.add(
+                    title: title.isEmpty ? provisional : title, to: parent.map { .parent($0) } ?? .group(.builtIn(.draft))
+                )
+            }
+            await refresh()
+            guard let item else { return }
+            select(.task(item.id))
+            switch assist {
+            case .none: break
+            case .draft: chat.startDraft(item.id, agent: agent, request: request)
+            case .grill: chat.startGrill(item.id, agent: agent, request: request)
+            }
         }
     }
 
@@ -250,15 +281,6 @@ public final class AppModel {
         Task {
             await attempt(work)
             await refresh()
-        }
-    }
-
-    /// 実行し、返された行を選ぶ。
-    private func run(_ work: @escaping @Sendable (TaskStore) throws -> OutlineKey) {
-        Task {
-            let key = await attempt(work)
-            await refresh()
-            if let key { select(key) }
         }
     }
 

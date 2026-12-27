@@ -17,20 +17,26 @@ public struct ToddPaths: Sendable {
     var daily: URL { dataRoot.appending(path: "daily", directoryHint: .isDirectory) }
     var config: URL { dataRoot.appending(path: "config.yaml") }
     var index: URL { localRoot.appending(path: "index.sqlite") }
+    var state: URL { localRoot.appending(path: "state.sqlite") }
     var locks: URL { localRoot.appending(path: "locks", directoryHint: .isDirectory) }
+    /// Claude Codeに渡すスキル。hookも書ける形式なので、同期フォルダにも、Codexが書き込めるlocalRootにも置かない。
+    var claudePlugin: URL {
+        localRoot.deletingLastPathComponent()
+            .appending(path: "\(localRoot.lastPathComponent)-claude-plugin", directoryHint: .isDirectory)
+    }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }
     func trashFile(_ id: String) -> URL { trash.appending(path: "\(id).md") }
     public func dailyNote(_ date: LocalDate) -> URL { daily.appending(path: "\(date).md") }
 
-    /// 環境変数と `local.json` から場所を決める。環境変数はテストと一時的な切り替えのためにある。
+    /// 環境変数と設定から場所を決める。環境変数はテストと一時的な切り替えのためにある。
     public static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ToddPaths {
         let localRoot = localRoot(environment)
         if let dataRoot = environment["TODD_DATA_DIR"] {
             return ToddPaths(dataRoot: directory(dataRoot), localRoot: localRoot)
         }
-        guard let configured = try LocalStateFile(localRoot: localRoot).read().dataRoot else {
+        guard let configured = try DataLocation(localRoot: localRoot).read().dataRoot else {
             let standard = URL.homeDirectory.appending(path: "todd", directoryHint: .isDirectory)
             return ToddPaths(dataRoot: standard, localRoot: localRoot)
         }
@@ -42,6 +48,12 @@ public struct ToddPaths: Sendable {
         return ToddPaths(dataRoot: dataRoot, localRoot: localRoot)
     }
 
+    /// アプリの起動時に場所を決める。以前の版が `local.json` に書いた保存先を、チャットを始める前に引き継ぐ。
+    public static func resolveForApp(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ToddPaths {
+        try DataLocation(localRoot: localRoot(environment)).adoptLegacy()
+        return try resolve(environment: environment)
+    }
+
     /// このMacで使う保存先を変える。ファイルは移動しない。
     public static func setDataRoot(
         _ path: String, environment: [String: String] = ProcessInfo.processInfo.environment
@@ -51,10 +63,8 @@ public struct ToddPaths: Sendable {
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ToddError(.notFound, "フォルダが見つかりません: \(root.path)")
         }
-        try LocalStateFile(localRoot: localRoot(environment)).update {
-            $0.dataRoot = root.path
-            $0.selectedTask = nil
-        }
+        try DataLocation(localRoot: localRoot(environment)).write(root.path)
+        try LocalStateFile(localRoot: localRoot(environment)).update { $0.selectedTask = nil }
         ChangeNotification.post()
     }
 
@@ -71,10 +81,48 @@ public struct ToddPaths: Sendable {
 /// このMacだけの状態。
 public struct LocalState: Codable, Equatable, Sendable {
     public var machineId: String?
-    public var dataRoot: String?
+    /// 以前の版が使っていた保存先。いまは `DataLocation` に書く。
+    var dataRoot: String?
     public var selectedTask: String?
 
     public init() {}
+}
+
+/// 同期フォルダの場所。
+///
+/// localRootにはCodexのチャットも書き込める。保存先はチャットの作業フォルダになるので、そこに置くと、
+/// Codexが次の起動で書き込める範囲を自分で広げられてしまう。そのため、localRootの外に置く。
+struct DataLocation {
+    struct Content: Codable { var dataRoot: String? }
+
+    let localRoot: URL
+    private var folder: URL {
+        localRoot.deletingLastPathComponent()
+            .appending(path: "\(localRoot.lastPathComponent)-settings", directoryHint: .isDirectory)
+    }
+    private var url: URL { folder.appending(path: "location.json") }
+
+    func read() throws -> Content {
+        guard let data = try Files.readIfExists(url) else {
+            return Content(dataRoot: try LocalStateFile(localRoot: localRoot).read().dataRoot)
+        }
+        do {
+            return try JSONDecoder().decode(Content.self, from: data)
+        } catch {
+            throw ToddError(.failed, "\(url.path) を読み取れません: \(error)")
+        }
+    }
+
+    func write(_ dataRoot: String?) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        try Files.write(encoder.encode(Content(dataRoot: dataRoot)), to: url, temporary: folder)
+    }
+
+    /// 既定の保存先を使っていても書く。このファイルがある限り、`local.json` の値は使わない。
+    func adoptLegacy() throws {
+        if try Files.readIfExists(url) == nil { try write(try read().dataRoot) }
+    }
 }
 
 struct LocalStateFile {

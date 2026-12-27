@@ -2,7 +2,7 @@
 
 個人のタスクを、人間とAIエージェントが同じ手段で管理するmacOS用のツール。仕様と設計は [docs/](docs/README.md) にある。
 
-現在は、[ロードマップ](docs/roadmap.md)の2段階目まで進み、CLIと、タスクツリーと詳細を備えたアプリを使える。チャット、タイムライン、作業場はまだない。
+現在は、[ロードマップ](docs/roadmap.md)の3段階目まで進み、CLIと、タスクツリー、詳細、チャットを備えたアプリを使える。タイムラインと作業場はまだない。
 
 ## ビルド
 
@@ -23,5 +23,18 @@ todd task add --title "UIを実装する" --group today
 todd task list
 todd --help
 ```
+
+## チャット
+
+Claude CodeまたはCodexを使う。どちらもあらかじめインストールしてログインしておく。既定はClaude Codeで、`todd config set agent codex` で切り替えられる。
+
+初めて使うときは、AIからの確認に答える。
+
+- **Claude Code**: チャットに表示される、フォルダを信頼するかの質問に答える。
+- **Codex**: チャットで `/hooks` を開き、TODDのhookを信頼する。信頼するまでは、作成やGrillが終わってもタブが自動で閉じない。
+
+AIに守らせたいことは、データのフォルダの `instructions.md` に書く。
+
+## データの保存先
 
 データは `~/todd` に保存する。別のフォルダを使うには、フォルダを作ってから `todd config set dataRoot <フォルダ>` を実行する。

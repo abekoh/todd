@@ -6,7 +6,7 @@
 
 - `--json` を付けるとJSONで出力する。AI向けの指示では、常に付けるよう求める。
 - タスクはIDの全体か、一意に決まる末尾4文字以上で指定する。`current` と書くと、GUIで選択中のタスクになる。
-- 長い本文は `--body-file -` で標準入力から渡す。
+- 長い本文は `--body-file -` で標準入力から渡す。チャットの中では、ファイルのパスは指定できない。
 - 対話的な確認は出さない。確認が必要な操作は、オプションがなければエラーにする。
 
 | 終了コード | 意味 |
@@ -44,13 +44,18 @@
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
 | `todd workspace start\|open\|clean <task>` | 作業場の作成、表示、片付け |
 | `todd grill start\|finish <task>` | Grillの開始と終了宣言 |
-| `todd draft start\|finish <task>` | AIによる内容作成の開始と終了宣言 |
-| `todd chat list\|new\|focus\|close` | チャットタブの操作 |
-| `todd hook stop\|notification` | チャットのAIのhookから呼ばれる内部用のコマンド |
+| `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
+| `todd draft finish <task>` | 内容作成の終了宣言 |
+| `todd chat list` | チャットタブの一覧 |
+| `todd chat new [--agent claude\|codex]` | 手動のタブを開く |
+| `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
+| `todd hook` | チャットのAIのhookから呼ばれる内部用のコマンド |
 | `todd plugin list\|enable\|disable` | プラグインの操作 |
 | `todd config get\|set` | 設定 |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 
 `--group` には `draft`、`today`、`tomorrow`、`later`、カスタムグループの名前かIDを指定する。`today` と `tomorrow` は予定日に変換して保存する。
+
+チャットはアプリの中で動くため、`grill start`、`draft start`、`chat new`、`chat focus`、`chat close` は、アプリが起動していなければエラーになる。
 
 `task section` があるのは、AIが状況だけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたメモを消すおそれがある。

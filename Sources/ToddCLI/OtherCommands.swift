@@ -227,12 +227,15 @@ struct Config: ParsableCommand {
     enum Key: String, CaseIterable, ExpressibleByArgument {
         /// 日付の切り替え時刻
         case dayStartHour
+        /// チャットで使うAI
+        case agent
         /// データの保存先。Macごとに持つ。
         case dataRoot
 
         func value(_ store: TaskStore) throws -> String {
             switch self {
             case .dayStartHour: String(try store.configuration().dayStartHour)
+            case .agent: try store.configuration().agent.rawValue
             case .dataRoot: store.paths.dataRoot.path
             }
         }
@@ -272,7 +275,17 @@ struct Config: ParsableCommand {
                 let store = try Context().store
                 try store.updateConfiguration { $0.dayStartHour = hour }
                 try Config.write([key], store, output)
+            case .agent:
+                guard let agent = ChatAgent(rawValue: value) else {
+                    throw ToddError(.invalidInput, "claude か codex を指定してください: \(value)")
+                }
+                let store = try Context().store
+                try store.updateConfiguration { $0.agent = agent }
+                try Config.write([key], store, output)
             case .dataRoot:
+                guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil else {
+                    throw ToddError(.invalidInput, "データの保存先は、チャットからは変えられません")
+                }
                 // いまの保存先が見つからなくても変えられるように、保存先を開かずに書き換える。
                 try ToddPaths.setDataRoot(value)
                 try Config.write([key], try Context().store, output)

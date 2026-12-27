@@ -1,0 +1,167 @@
+import ArgumentParser
+import Foundation
+import ToddCore
+
+private struct TabOutput: Encodable {
+    let id: String, kind: ChatTab.Kind, agent: ChatAgent, task: String?
+    let finished: Bool, failed: Bool, needsPermission: Bool
+
+    init(_ tab: ChatTab) {
+        (id, kind, agent, task) = (tab.id, tab.kind, tab.agent, tab.task)
+        (finished, failed, needsPermission) = (tab.isFinished, tab.hasFailed, tab.needsPermission)
+    }
+
+    var line: String {
+        let state = failed ? " [失敗]" : needsPermission ? " [許可待ち]" : finished ? " [終了]" : ""
+        return "\(id.suffix(8))  \(kind.rawValue) \(agent.rawValue)\(task.map { " \($0.suffix(8))" } ?? "")\(state)"
+    }
+}
+
+/// チャットはアプリの中で動くので、アプリが起動していなければ始められない。
+private func runningChats(_ context: Context) throws -> ChatStore {
+    let chats = try ChatStore(paths: context.store.paths)
+    guard try chats.isAppRunning() else { throw ToddError(.failed, "TODD.appが起動していません") }
+    return chats
+}
+
+private var currentTab: String? { ProcessInfo.processInfo.environment["TODD_TAB_ID"] }
+
+struct GrillCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "grill", abstract: "Grillの開始と終了宣言", subcommands: [Start.self, Finish.self]
+    )
+
+    struct Start: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "タスクのGrillを始める")
+        @Argument(help: "タスク") var task: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let context = try Context()
+            let id = try context.openTask(task)
+            let tab = TabOutput(try runningChats(context).startGrill(id, agent: context.store.configuration().agent))
+            try output.write(tab, text: tab.line)
+        }
+    }
+
+    struct Finish: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Grillの終わりを宣言する。GrillをしているAIが使う")
+        @Argument(help: "タスク") var task: String
+
+        func run() throws {
+            let context = try Context()
+            try ChatStore(paths: context.store.paths).finish(.grill, tab: currentTab, task: context.id(task))
+        }
+    }
+}
+
+struct DraftCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "draft", abstract: "AIによる内容作成の開始と終了宣言", subcommands: [Start.self, Finish.self]
+    )
+
+    struct Start: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "タスクの内容をAIに書かせる")
+        @Argument(help: "タスク") var task: String
+        @Option(help: "依頼を書いたファイル。- なら標準入力。省略すると、前回の依頼を使う") var promptFile: String?
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let context = try Context()
+            let id = try context.openTask(task)
+            let chats = try runningChats(context)
+            let request = try promptFile.map(readInput)
+            let tab = TabOutput(try chats.startDraft(id, agent: context.store.configuration().agent, request: request))
+            try output.write(tab, text: tab.line)
+        }
+    }
+
+    struct Finish: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "作成の終わりを宣言する。内容を書いたAIが使う")
+        @Argument(help: "タスク") var task: String
+
+        func run() throws {
+            let context = try Context()
+            try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: context.id(task))
+        }
+    }
+}
+
+struct ChatCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "chat", abstract: "チャットのタブの操作",
+        subcommands: [List.self, New.self, Focus.self, Close.self]
+    )
+
+    struct List: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "タブの一覧")
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let tabs = try ChatStore(paths: Context().store.paths).tabs().map(TabOutput.init)
+            try output.write(tabs, text: tabs.map(\.line).joined(separator: "\n"))
+        }
+    }
+
+    struct New: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "新しいタブを開く")
+        @Option(help: "使うAI(claude、codex)。省略すると設定に従う") var agent: ChatAgent?
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let context = try Context()
+            let tab = TabOutput(try runningChats(context).open(agent: agent ?? context.store.configuration().agent))
+            try output.write(tab, text: tab.line)
+        }
+    }
+
+    struct Focus: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "タブを前面に出す")
+        @Argument(help: "タブのIDか、末尾4文字以上") var tab: String
+
+        func run() throws {
+            let chats = try runningChats(Context())
+            try chats.requestFocus(chats.resolve(tab).id)
+        }
+    }
+
+    struct Close: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "タブを閉じる")
+        @Argument(help: "タブのIDか、末尾4文字以上") var tab: String
+
+        func run() throws {
+            let chats = try runningChats(Context())
+            try chats.requestClose(chats.resolve(tab).id)
+        }
+    }
+}
+
+struct HookCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "hook", abstract: "チャットのAIのhookから呼ばれる内部用のコマンド", shouldDisplay: false
+    )
+
+    /// 標準出力はAIへの指示として読まれるので、何も出力しない。
+    /// 失敗してもAIの作業は止めず、理由だけを標準エラー出力に残す。
+    func run() throws {
+        guard let currentTab else { return }
+        do {
+            let input = try FileHandle.standardInput.readToEnd() ?? Data()
+            let event = try JSONDecoder().decode(ChatEvent.self, from: input)
+            try ChatStore(paths: ToddPaths.resolve()).handle(event, tab: currentTab)
+        } catch {
+            Output.standardError("todd hook: \(error)")
+        }
+    }
+}
+
+extension ChatAgent: ExpressibleByArgument {}
+
+extension Context {
+    /// 未完了のタスクのID
+    func openTask(_ reference: String) throws -> String {
+        let item = try resolve(reference, try store.snapshot())
+        guard !item.isDone else { throw ToddError(.failed, "完了したタスクです: \(item.title)") }
+        return item.id
+    }
+}
