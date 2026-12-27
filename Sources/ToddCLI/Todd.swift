@@ -12,7 +12,7 @@ struct Todd: ParsableCommand {
             """,
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
-            Daily.self, Refresh.self, Config.self, Doctor.self,
+            Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self, Refresh.self, Config.self, Doctor.self,
         ]
     )
 }

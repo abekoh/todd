@@ -21,7 +21,7 @@ struct ToddApp: App {
             .frame(minWidth: 720, minHeight: 420)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1100, height: 720)
+        .defaultSize(width: 1200, height: 860)
         .commands { TaskMenu(model: delegate.model) }
     }
 }

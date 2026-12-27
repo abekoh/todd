@@ -19,8 +19,12 @@ public struct MainView: View {
         } detail: {
             // タイトルバーの帯を出さず、詳細をウィンドウの上端から表示する。
             // サイドバーを隠している間は、左上のウィンドウボタンと重なるので帯の高さを空ける。
-            DetailView(model: model)
-                .ignoresSafeArea(.container, edges: columns == .detailOnly ? [] : .top)
+            BottomPaneLayout {
+                DetailView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } bottom: {
+                ChatView(model: model)
+            }
+            .ignoresSafeArea(.container, edges: columns == .detailOnly ? [] : .top)
         }
         .toolbar(removing: .title)
         .sheet(item: $model.newTask) { NewTaskSheet(model: model, request: $0) }
@@ -45,11 +49,42 @@ public struct MainView: View {
     }
 }
 
+/// 上下に分け、下の高さを覚えておく。ウィンドウの大きさを変えたときは、上が伸び縮みする。
+private struct BottomPaneLayout<Top: View, Bottom: View>: View {
+    @ViewBuilder let top: Top
+    @ViewBuilder let bottom: Bottom
+    @AppStorage("chatHeight") private var height = 340.0
+    @State private var heightAtStart: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let limit = max(120, geometry.size.height - 180)
+            let current = min(max(height, 120), limit)
+            VStack(spacing: 0) {
+                top.frame(height: max(0, geometry.size.height - current)).clipped()
+                bottom.frame(height: current, alignment: .top)
+                    .overlay(alignment: .top) {
+                        // 線は細くてつかみにくいので、上下に広げた範囲でドラッグを受ける。
+                        Divider().overlay {
+                            Color.clear.frame(height: 9).contentShape(.rect)
+                                .pointerStyle(.rowResize)
+                                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                                    let start = heightAtStart ?? current
+                                    heightAtStart = start
+                                    height = min(max(start - drag.translation.height, 120), limit)
+                                }.onEnded { _ in heightAtStart = nil })
+                        }
+                    }
+            }
+        }
+    }
+}
+
 private struct SidebarView: View {
     let model: AppModel
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, selection: model.selection)
+        TaskOutlineView(model: model, tree: model.tree, selection: model.selection, drafts: model.chat.draftStates)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Divider()
@@ -98,6 +133,7 @@ private struct DetailView: View {
         if let item = model.selectedTask {
             VStack(alignment: .leading, spacing: 0) {
                 TaskHeader(model: model, item: item).id(item.id)
+                if let state = model.chat.draftStates[item.id] { DraftStatus(model: model, item: item, state: state) }
                 if model.editor.canFold { FoldingButton(editor: model.editor) }
                 EditorView(editor: model.editor)
                 Divider()
@@ -111,6 +147,38 @@ private struct DetailView: View {
         } else {
             ContentUnavailableView("タスクを選択してください", systemImage: "checklist")
         }
+    }
+}
+
+private struct DraftStatus: View {
+    let model: AppModel
+    let item: TaskItem
+    let state: ChatController.DraftState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch state {
+            case .running:
+                if let tab = model.chat.draftTab(of: item.id), tab.needsPermission || model.chat.isWaitingToStart(tab) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                    Text("AIが確認を待っています")
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("AIが作成中")
+                }
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text("AIによる作成に失敗しました")
+                Button("やり直す") { model.chat.startDraft(item.id, agent: model.agent) }
+            }
+            if let tab = model.chat.draftTab(of: item.id) {
+                Button("チャットを表示") { model.chat.select(tab.id) }
+            }
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
     }
 }
 
@@ -208,6 +276,11 @@ private struct TaskActions: View {
                             .help("\(group.name)に移す")
                     }
                 }
+                if !item.isDone {
+                    Button("Grill", systemImage: "questionmark.bubble") { model.chat.startGrill(item.id, agent: model.agent) }
+                        .help("AIの質問に答えて、方針と完了条件を詰める")
+                        .disabled(model.chat.unavailable != nil)
+                }
                 ForEach(Array(model.editor.referenceLinks.enumerated()), id: \.offset) { _, link in
                     Button("Open \(link.title)", systemImage: "arrow.up.forward.square") { model.openLink(link.url) }
                         .help(link.url.absoluteString)
@@ -224,14 +297,37 @@ private struct NewTaskSheet: View {
     let model: AppModel
     let request: NewTaskRequest
     @State private var title = ""
+    @State private var prompt = ""
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NameSheet(
-            heading: request.parent.map { "「\($0.title)」のサブタスクを追加" } ?? "タスクを追加",
-            prompt: "タイトル", action: "作成", name: $title
-        ) {
-            model.addTask(title: title, parent: request.parent?.id)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(request.parent.map { "「\($0.title)」のサブタスクを追加" } ?? "タスクを追加").font(.headline)
+            TextField("タイトル(任意)", text: $title).onSubmit { if canCreate { create() } }
+            TextField("Prompt(任意)。書くと、AIがタスクの内容を作ります", text: $prompt, axis: .vertical)
+                .lineLimit(4...10)
+                .disabled(isChatUnavailable)
+            HStack {
+                Button("Grill", systemImage: "questionmark.bubble") { add(.grill) }
+                    .help("タスクを作り、AIの質問に答えて内容を詰める")
+                    .disabled(isChatUnavailable)
+                Spacer()
+                Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isBlank(prompt) ? "作成" : "AIで作成", action: create).keyboardShortcut(.defaultAction).disabled(!canCreate)
+            }
         }
+        .padding(20)
+        .frame(width: 480)
+    }
+
+    private var isChatUnavailable: Bool { model.chat.unavailable != nil }
+    private var canCreate: Bool { !isBlank(title) || !isBlank(prompt) }
+    private func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+    private func create() { add(isBlank(prompt) ? .none : .draft) }
+
+    private func add(_ assist: AppModel.Assist) {
+        model.addTask(title: title, parent: request.parent?.id, request: prompt, assist: assist)
+        dismiss()
     }
 }
 
@@ -292,6 +388,9 @@ public struct TaskMenu: Commands {
     public var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("新しいタスク…") { model?.newTask = NewTaskRequest() }.keyboardShortcut("n")
+            Button("新しいチャット") { model.map { $0.chat.open(agent: $0.agent) } }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(model?.chat.unavailable != nil)
             Button("新しいグループ…") { model?.groupName = GroupNameRequest() }
         }
         SidebarCommands()

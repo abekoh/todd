@@ -61,6 +61,8 @@ public struct TypeDefinition: Codable, Equatable, Sendable {
 /// Mac間で共有する設定(`config.yaml`)。
 public struct Configuration: Equatable, Sendable {
     public var dayStartHour = 4
+    /// チャットで使うAI
+    public var agent = ChatAgent.claude
     /// ツリーに表示する順のグループ
     public var groups = BuiltInGroup.allCases.map { GroupDefinition(id: .builtIn($0), name: $0.displayName) }
     /// 追加した種類。組み込みの種類は含まない。
@@ -83,6 +85,12 @@ public struct Configuration: Equatable, Sendable {
             }
             dayStartHour = value
         }
+        if let agent = yaml["agent"] {
+            guard let value = ChatAgent(rawValue: agent) else {
+                throw ToddError(.failed, "config.yamlの agent は claude か codex で指定してください: \(agent)")
+            }
+            self.agent = value
+        }
         if let groups = yaml[node: "groups"] {
             self.groups = try Self.readGroups(groups)
         }
@@ -100,6 +108,9 @@ public struct Configuration: Equatable, Sendable {
     func write(to yaml: inout YAMLMapping, from old: Configuration) {
         if dayStartHour != old.dayStartHour {
             yaml[node: "dayStartHour"] = YAMLMapping.plain(String(dayStartHour))
+        }
+        if agent != old.agent {
+            yaml[node: "agent"] = YAMLMapping.plain(agent.rawValue)
         }
         if groups != old.groups {
             yaml[node: "groups"] = Self.sequence(groups.map { group in

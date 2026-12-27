@@ -17,6 +17,7 @@ public struct ToddPaths: Sendable {
     var daily: URL { dataRoot.appending(path: "daily", directoryHint: .isDirectory) }
     var config: URL { dataRoot.appending(path: "config.yaml") }
     var index: URL { localRoot.appending(path: "index.sqlite") }
+    var state: URL { localRoot.appending(path: "state.sqlite") }
     var locks: URL { localRoot.appending(path: "locks", directoryHint: .isDirectory) }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 

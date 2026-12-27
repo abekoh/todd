@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import ToddCore
+
+@Suite struct ChatStoreTests {
+    let paths: ToddPaths
+    let chats: ChatStore
+
+    init() throws {
+        let root = URL.temporaryDirectory.appending(path: "todd-chat-\(UUIDv7.generate())", directoryHint: .isDirectory)
+        paths = ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local"))
+        chats = try ChatStore(paths: paths)
+    }
+
+    private func send(_ name: String, _ extra: String = "", to tab: ChatTab) throws {
+        let event = try JSONDecoder().decode(ChatEvent.self, from: Data(#"{"hook_event_name":"\#(name)"\#(extra)}"#.utf8))
+        try chats.handle(event, tab: tab.id)
+    }
+
+    private func current(_ tab: ChatTab) throws -> ChatTab { try #require(try chats.tab(tab.id)) }
+
+    @Test func closesAfterTheResponseThatDeclaredTheEnd() throws {
+        let tab = try chats.startGrill("task", agent: .claude)
+        try send("UserPromptSubmit", to: tab)
+        try send("Stop", to: tab)
+        // 質問で応答が終わっただけでは、閉じない。
+        #expect(try !current(tab).wantsClose && !current(tab).hasFailed)
+
+        #expect(throws: ToddError.self) { try chats.finish(.grill, tab: tab.id, task: "other") }
+        #expect(throws: ToddError.self) { try chats.finish(.draft, tab: tab.id, task: "task") }
+        #expect(throws: ToddError.self) { try chats.finish(.grill, tab: nil, task: "task") }
+        try chats.finish(.grill, tab: tab.id, task: "task")
+        #expect(try !current(tab).wantsClose)
+        try send("Stop", to: tab)
+        #expect(try current(tab).wantsClose)
+    }
+
+    @Test func draftFailsWhenItStopsWithoutDeclaringTheEnd() throws {
+        let tab = try chats.startDraft("task", agent: .claude, request: "書いて")
+        #expect(throws: ToddError.self) { try chats.startDraft("task", agent: .claude) }
+        try send("PermissionRequest", to: tab)
+        #expect(try current(tab).needsPermission && !current(tab).hasFailed)
+        // 裏で動く作業が残っていれば、まだ途中である。
+        try send("Stop", #","background_tasks":[{"id":"x"}]"#, to: tab)
+        #expect(try !current(tab).hasFailed && !current(tab).needsPermission)
+        try send("Stop", #","background_tasks":[]"#, to: tab)
+        #expect(try current(tab).hasFailed)
+
+        let retry = try chats.startDraft("task", agent: .codex)
+        #expect(retry.request == "書いて")
+        #expect(try current(tab).wantsClose)
+    }
+
+    @Test func remembersTheConversationToResume() throws {
+        let tab = try chats.open(agent: .codex)
+        #expect(tab.session == nil)
+        try send("SessionStart", #","session_id":"one","source":"startup""#, to: tab)
+        #expect(try current(tab).hasStarted)
+        #expect(try current(tab).session == "one" && !current(tab).hasConversation)
+        try send("UserPromptSubmit", #","session_id":"one""#, to: tab)
+        try send("SessionStart", #","session_id":"one","source":"compact""#, to: tab)
+        #expect(try current(tab).hasConversation)
+        try send("SessionStart", #","session_id":"two","source":"clear""#, to: tab)
+        #expect(try current(tab).session == "two" && !current(tab).hasConversation)
+        try send("SessionStart", #","session_id":"--dangerously-skip-permissions","source":"resume""#, to: tab)
+        #expect(try current(tab).session == "two")
+    }
+
+    @Test func recoversAfterTheAppStopped() throws {
+        try chats.ensureResident(agent: .claude)
+        try chats.ensureResident(agent: .codex)
+        let grill = try chats.startGrill("a", agent: .claude)
+        let draft = try chats.startDraft("b", agent: .claude)
+        #expect(try chats.startGrill("a", agent: .claude).id == grill.id)
+        try chats.recover()
+        #expect(try chats.tabs().map(\.kind) == [.resident, .grill, .draft])
+        #expect(try current(draft).hasFailed && !current(grill).hasFailed)
+        let resident = try #require(try chats.tabs().first)
+        #expect(throws: ToddError.self) { try chats.requestClose(resident.id) }
+    }
+
+    @Test func onlyOneAppRunsChats() throws {
+        #expect(try !chats.isAppRunning())
+        var claim = try chats.claimApp()
+        #expect(claim != nil)
+        #expect(try chats.isAppRunning())
+        #expect(try chats.claimApp() == nil)
+        claim = nil
+        #expect(try !chats.isAppRunning())
+    }
+
+    @Test func buildsLaunchArguments() throws {
+        let cli = "/Applications/It's TODD.app/todd"
+        var tab = try chats.startDraft("task", agent: .claude, request: "-- \"引用\"\n2行目")
+        var arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
+        #expect(arguments[0] == "--settings" && arguments[2] == "--session-id" && arguments[3] == tab.session)
+        #expect(arguments[4].contains("todd-draft") && arguments[4].contains("task") && arguments[4].hasSuffix("2行目"))
+        let settings = try #require(try JSONSerialization.jsonObject(with: Data(arguments[1].utf8)) as? [String: Any])
+        let hooks = try #require(settings["hooks"] as? [String: [[String: [[String: String]]]]])
+        #expect(hooks["Stop"]?.first?["hooks"]?.first?["command"] == #"'/Applications/It'\''s TODD.app/todd' hook"#)
+
+        tab.hasConversation = true
+        arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
+        #expect(arguments.suffix(2) == ["--resume", tab.session!])
+
+        tab.agent = .codex
+        tab.session = "abc"
+        arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
+        #expect(arguments.first == "resume" && arguments.last == "abc")
+        for unsafe in ["--dangerously-bypass-hook-trust", "-c", "", "a b", "a\n"] {
+            tab.session = unsafe
+            #expect(AgentCommand(tab, cli: "todd", paths: paths).arguments.first != "resume")
+        }
+        #expect(!arguments.contains { $0.contains("dangerously") })
+    }
+
+    @Test func readsTheShellEnvironment() {
+        let output = Data("起動時の表示\nMARK\0PATH=/opt/bin:/usr/bin\0EMPTY=\0MULTI=a\nb=c\0".utf8)
+        #expect(AgentEnvironment.parse(output, after: "MARK") == ["PATH": "/opt/bin:/usr/bin", "EMPTY": "", "MULTI": "a\nb=c"])
+        #expect(AgentEnvironment.parse(output, after: "NONE") == nil)
+        let host = AgentEnvironment.withoutHost(["CLAUDECODE": "1", "CLAUDE_CODE_X": "1", "TODD_TAB_ID": "x", "HOME": "/h"])
+        #expect(host == ["HOME": "/h"])
+    }
+
+    @Test func installsTheGuideWithoutTouchingTheOwnersFiles() throws {
+        #expect(try AssistantGuide.install(paths).isEmpty)
+        let skill = paths.dataRoot.appending(path: ".claude/skills/todd-grill/SKILL.md")
+        #expect(try String(contentsOf: skill, encoding: .utf8).hasPrefix("---\nname: todd-grill\n"))
+
+        try "古い内容 todd-managed: 0 ".write(to: skill, atomically: true, encoding: .utf8)
+        let agents = paths.dataRoot.appending(path: "AGENTS.md")
+        try "自分で書いた指示".write(to: agents, atomically: true, encoding: .utf8)
+        let newer = paths.dataRoot.appending(path: "CLAUDE.md")
+        try "todd-managed: 999 新しい版".write(to: newer, atomically: true, encoding: .utf8)
+        #expect(try AssistantGuide.install(paths) == ["AGENTS.md"])
+        #expect(try String(contentsOf: skill, encoding: .utf8).contains("Grill"))
+        #expect(try String(contentsOf: agents, encoding: .utf8) == "自分で書いた指示")
+        #expect(try String(contentsOf: newer, encoding: .utf8).contains("999"))
+    }
+}

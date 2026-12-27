@@ -83,7 +83,11 @@ func eventually(_ condition: () -> Bool) async -> Bool {
 
     init() throws {
         scratch = try Scratch()
-        model = try AppModel(store: scratch.store, defaults: scratch.defaults)
+        model = try AppModel(
+            store: scratch.store, defaults: scratch.defaults,
+            // タスクの操作のテストでは、AIを動かさない。
+            chat: ChatController(paths: scratch.store.paths, loadEnvironment: { [:] })
+        )
     }
 
     @Test func reflectsChangesMadeByOtherProcesses() async throws {

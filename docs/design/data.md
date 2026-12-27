@@ -14,7 +14,8 @@
   work/<UUIDv7>/          リポジトリのないタスクの作業フォルダ
   config.yaml             共有する設定
   sync/<machineId>.sqlite 各MacのDBの複製
-  AGENTS.md, CLAUDE.md, .claude/, .agents/, .codex/   AI向けの指示とスキル
+  AGENTS.md, CLAUDE.md, .claude/, .agents/   AI向けの指示とスキル。TODDが更新する
+  instructions.md         AIへのオーナーの指示。TODDは書き換えない
 ```
 
 各Macのフォルダは `~/Library/Application Support/TODD` とする。
@@ -101,7 +102,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 |---|---|---|
 | `timeline_items` | タイムライン項目。プラグインIDと外部IDの組を一意とする | する |
 | `timeline_marks` | お気に入り、タスクにした記録 | する |
-| `chat_tabs` | タブの種類、対象タスク、AIの会話ID、終了宣言の有無 | しない |
+| `chat_tabs` | タブの種類、対象タスク、依頼、AIの種類と会話ID、終了宣言・失敗・許可待ちの有無 | しない |
 | `workspaces` | タスクとherdrワークスペースの対応、最後に見たAIの状態 | しない |
 | `plugin_cursors` | プラグインが次に取得する位置 | しない |
 | `repository_paths` | このMacでのリポジトリの場所 | しない |

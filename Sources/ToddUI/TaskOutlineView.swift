@@ -29,13 +29,14 @@ struct TaskOutlineView: NSViewRepresentable {
     // 値の変化でSwiftUIに更新を促すため、プロパティとして受け取る。
     let tree: [GroupNode]
     let selection: OutlineKey?
+    var drafts: [String: ChatController.DraftState] = [:]
 
     func makeCoordinator() -> OutlineCoordinator { OutlineCoordinator(model: model) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
-        context.coordinator.update(tree: tree, selection: selection)
+        context.coordinator.update(tree: tree, selection: selection, drafts: drafts)
     }
 }
 
@@ -48,6 +49,7 @@ final class OutlineCoordinator: NSObject {
     private let model: AppModel
     private let defaults: UserDefaults
     private var tree: [GroupNode]?
+    private var drafts: [String: ChatController.DraftState] = [:]
     private var roots: [OutlineRow] = []
     private var rows: [OutlineKey: OutlineRow] = [:]
     /// 閉じている行。Doneと完了日は、利用者が開くまで閉じておく。
@@ -86,11 +88,12 @@ final class OutlineCoordinator: NSObject {
         scrollView.drawsBackground = false
     }
 
-    func update(tree: [GroupNode], selection: OutlineKey?) {
+    func update(tree: [GroupNode], selection: OutlineKey?, drafts: [String: ChatController.DraftState] = [:]) {
         isUpdating = true
         defer { isUpdating = false }
-        if tree != self.tree {
+        if tree != self.tree || drafts != self.drafts {
             self.tree = tree
+            self.drafts = drafts
             rebuild(tree)
             outline.reloadData()
             restoreExpansion(roots)
@@ -191,7 +194,7 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         let identifier = NSUserInterfaceItemIdentifier("row")
         let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineCell ?? OutlineCell()
         cell.identifier = identifier
-        cell.show(row.content, model: model)
+        cell.show(row.content, model: model, drafts: drafts)
         return cell
     }
 
@@ -367,7 +370,7 @@ final class OutlineCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    func show(_ content: OutlineRow.Content, model: AppModel) {
+    func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState]) {
         let size = NSFont.systemFontSize
         var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size)]
         var text: String
@@ -410,6 +413,15 @@ final class OutlineCell: NSTableCellView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         attributes[.paragraphStyle] = paragraph
+        // 作成の状態は、待ち状態より先に知りたいので、同じ場所に出す。
+        if case .task(let item) = content, let draft = drafts[item.id] {
+            let (symbol, text) = draft == .running ? ("pencil.line", "AIが作成中") : ("exclamationmark.triangle.fill", "AIによる作成に失敗")
+            waiting.isHidden = false
+            waiting.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
+            waiting.contentTintColor = draft == .running ? .secondaryLabelColor : .systemOrange
+            waiting.toolTip = text
+            description = "\(item.title)、\(text)"
+        }
         label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
         label.setAccessibilityLabel(description)
     }

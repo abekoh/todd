@@ -1,0 +1,354 @@
+import Foundation
+import GRDB
+
+public enum ChatAgent: String, Codable, CaseIterable, Sendable, DatabaseValueConvertible {
+    case claude, codex
+
+    public var name: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        }
+    }
+}
+
+/// チャットのタブ。端末そのものではなく、再開と終わりの判定に必要な記録を表す。
+public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableRecord, PersistableRecord {
+    public enum Kind: String, Codable, Sendable, DatabaseValueConvertible {
+        case resident, draft, grill, manual
+    }
+
+    public static let databaseTableName = "chat_tabs"
+
+    public let id: String
+    public let kind: Kind
+    public var agent: ChatAgent
+    /// 対象のタスク。作成とGrillのタブにある。
+    public let task: String?
+    /// オーナーが作成画面に書いた依頼。作成をやり直すときにも使う。
+    public let request: String?
+    /// 起動したフォルダ。保存先を変えたときに、別の保存先のタブを開かないようにする。
+    let folder: String
+    /// AIの会話ID
+    public var session: String?
+    /// 今回の起動で、AIが入力を受け付けるようになったか。フォルダを信頼するかなどの確認中は、まだ `false` である。
+    public var hasStarted = false
+    /// 会話に発言があり、再開できるか
+    public var hasConversation = false
+    /// AIが用件の終わりを宣言したか
+    public var isFinished = false
+    /// 終わりを宣言しないまま、作成が止まったか
+    public var hasFailed = false
+    /// 許可を待っているか
+    public var needsPermission = false
+    /// CLIからの依頼。アプリが処理したら消す。
+    public var wantsFocus = false
+    /// 閉じてよいか。アプリが端末を止めてから記録を消す。
+    public var wantsClose = false
+}
+
+/// AIのhookから届いた出来事。
+public struct ChatEvent: Decodable, Sendable {
+    let name: String
+    let session: String?
+    let source: String?
+    let notification: String?
+    let hasBackgroundWork: Bool
+
+    private enum Key: String, CodingKey {
+        case name = "hook_event_name", session = "session_id", source, notification = "notification_type"
+        case background = "background_tasks"
+    }
+
+    private struct Ignored: Decodable {}
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        name = try container.decode(String.self, forKey: .name)
+        session = try container.decodeIfPresent(String.self, forKey: .session)
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        notification = try container.decodeIfPresent(String.self, forKey: .notification)
+        hasBackgroundWork = try container.decodeIfPresent([Ignored].self, forKey: .background)?.isEmpty == false
+    }
+}
+
+/// チャットのタブの記録。GUIとCLIの両方が読み書きする。
+public final class ChatStore: Sendable {
+    private let queue: DatabaseQueue
+    private let folder: String
+    private let lock: URL
+
+    public init(paths: ToddPaths) throws {
+        folder = paths.dataRoot.path
+        lock = paths.locks.appending(path: "app.lock")
+        queue = try StateDatabase.open(paths.state)
+    }
+
+    // MARK: 読み取り
+
+    public func tabs() throws -> [ChatTab] {
+        try queue.read { db in
+            // 常駐タブを左端に置き、ほかは作った順に並べる。
+            try ChatTab.filter(Column("folder") == folder)
+                .order(sql: "kind <> 'resident', rowid").fetchAll(db)
+        }
+    }
+
+    public func tab(_ id: String) throws -> ChatTab? {
+        try queue.read { try ChatTab.fetchOne($0, key: id) }
+    }
+
+    /// 末尾4文字以上でも指定できる。
+    public func resolve(_ reference: String) throws -> ChatTab {
+        let matches = try tabs().filter { $0.id == reference || (reference.count >= 4 && $0.id.hasSuffix(reference)) }
+        guard let tab = matches.first else { throw ToddError(.notFound, "タブが見つかりません: \(reference)") }
+        guard matches.count == 1 else { throw ToddError(.invalidInput, "複数のタブに一致します: \(reference)") }
+        return tab
+    }
+
+    // MARK: 開始と終了
+
+    /// 常駐タブがなければ作る。
+    public func ensureResident(agent: ChatAgent) throws {
+        try write { db in
+            let exists = try ChatTab.filter(Column("folder") == folder && Column("kind") == ChatTab.Kind.resident).fetchCount(db) > 0
+            if !exists { try insert(.resident, agent: agent, task: nil, request: nil, focus: false, db) }
+        }
+    }
+
+    @discardableResult
+    public func open(agent: ChatAgent) throws -> ChatTab {
+        try write { try insert(.manual, agent: agent, task: nil, request: nil, focus: true, $0) }
+    }
+
+    /// Grillを始める。同じタスクのGrillが開いていれば、それを前面に出す。
+    @discardableResult
+    public func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
+        try write { db in
+            if var tab = try find(.grill, task, db), !tab.isFinished {
+                tab.wantsFocus = true
+                try tab.update(db)
+                return tab
+            }
+            return try insert(.grill, agent: agent, task: task, request: request, focus: true, db)
+        }
+    }
+
+    /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。
+    @discardableResult
+    public func startDraft(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
+        try write { db in
+            var request = request
+            if var old = try find(.draft, task, db) {
+                guard old.hasFailed || old.isFinished else {
+                    throw ToddError(.failed, "このタスクは、すでにAIが作成しています")
+                }
+                request = request ?? old.request
+                old.wantsClose = true
+                try old.update(db)
+            }
+            return try insert(.draft, agent: agent, task: task, request: request, focus: false, db)
+        }
+    }
+
+    /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。
+    public func finish(_ kind: ChatTab.Kind, tab id: String?, task: String) throws {
+        guard let id else {
+            throw ToddError(.failed, "終わりを宣言できるのは、TODDのチャットで動くAIだけです")
+        }
+        try write { db in
+            guard var tab = try ChatTab.fetchOne(db, key: id), tab.kind == kind, tab.task == task else {
+                throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(task)")
+            }
+            tab.isFinished = true
+            tab.hasFailed = false
+            try tab.update(db)
+        }
+    }
+
+    // MARK: 状態の変化
+
+    /// AIのhookを受けて、タブの状態を変える。
+    public func handle(_ event: ChatEvent, tab id: String) throws {
+        try change(id) { tab in
+            // hookが届くのは、起動時の確認が済んだあとである。
+            tab.hasStarted = true
+            switch event.name {
+            case "SessionStart":
+                // `/clear` などで会話が変わったら、次の起動では新しい方を再開する。
+                if let session = event.session, AgentCommand.isSession(session) { tab.session = session }
+                tab.hasConversation = !["startup", "clear"].contains(event.source)
+            case "UserPromptSubmit":
+                tab.hasConversation = true
+                tab.hasFailed = false
+                tab.needsPermission = false
+            case "PermissionRequest":
+                tab.needsPermission = true
+            case "Notification":
+                if event.notification == "permission_prompt" { tab.needsPermission = true }
+            case "Stop":
+                tab.needsPermission = false
+                if tab.isFinished {
+                    tab.wantsClose = true
+                } else if tab.kind == .draft, !event.hasBackgroundWork {
+                    tab.hasFailed = true
+                }
+            case "StopFailure":
+                tab.needsPermission = false
+                if tab.isFinished { tab.wantsClose = true } else if tab.kind == .draft { tab.hasFailed = true }
+            default:
+                break
+            }
+        }
+    }
+
+    /// AIのプロセスが終わったときに呼ぶ。
+    public func processEnded(_ id: String) throws {
+        try change(id) { tab in
+            tab.hasStarted = false
+            tab.needsPermission = false
+            if tab.isFinished { tab.wantsClose = true } else if tab.kind == .draft { tab.hasFailed = true }
+        }
+    }
+
+    /// 前回の終了で止まったタブを、起動時に整理する。
+    public func recover() throws {
+        for tab in try tabs() { try processEnded(tab.id) }
+    }
+
+    /// 会話を最初からやり直す。
+    public func reset(_ id: String, agent: ChatAgent) throws {
+        try change(id) { tab in
+            tab.agent = agent
+            tab.hasStarted = false
+            tab.session = Self.initialSession(agent)
+            tab.hasConversation = false
+            tab.isFinished = false
+            tab.hasFailed = false
+            tab.needsPermission = false
+        }
+    }
+
+    public func permissionAnswered(_ id: String) throws { try change(id) { $0.needsPermission = false } }
+    public func requestFocus(_ id: String) throws { try change(id) { $0.wantsFocus = true } }
+    public func clearFocusRequest(_ id: String) throws { try change(id) { $0.wantsFocus = false } }
+
+    public func requestClose(_ id: String) throws {
+        try change(id) { tab in
+            guard tab.kind != .resident else { throw ToddError(.invalidInput, "常駐タブは閉じられません") }
+            tab.wantsClose = true
+        }
+    }
+
+    /// 端末を止めたあとに、記録を消す。
+    public func remove(_ id: String) throws { try write { _ = try ChatTab.deleteOne($0, key: id) } }
+
+    // MARK: アプリの起動
+
+    /// チャットを動かすアプリであることを示す。戻り値を持っている間だけ有効で、すでに別のアプリが動いていれば `nil` を返す。
+    public func claimApp() throws -> AppClaim? { try AppClaim(lock) }
+
+    /// チャットを動かすアプリが起動しているか
+    public func isAppRunning() throws -> Bool { try AppClaim(lock) == nil }
+
+    // MARK: 内部の処理
+
+    private func write<Result>(_ body: (Database) throws -> Result) throws -> Result {
+        let (result, changed) = try queue.writeWithoutTransaction { db in
+            let before = db.totalChangesCount
+            var result: Result?
+            // 読んでから書くまでの間に、ほかのプロセスの書き込みが入らないようにする。
+            try db.inTransaction(.immediate) {
+                result = try body(db)
+                return .commit
+            }
+            return (result!, db.totalChangesCount != before)
+        }
+        if changed { ChangeNotification.post() }
+        return result
+    }
+
+    private func change(_ id: String, _ body: (inout ChatTab) throws -> Void) throws {
+        try write { db in
+            guard var tab = try ChatTab.fetchOne(db, key: id) else { return }
+            let before = tab
+            try body(&tab)
+            if tab != before { try tab.update(db) }
+        }
+    }
+
+    private func find(_ kind: ChatTab.Kind, _ task: String, _ db: Database) throws -> ChatTab? {
+        try ChatTab.filter(Column("folder") == folder && Column("kind") == kind && Column("task") == task && !Column("wantsClose"))
+            .fetchOne(db)
+    }
+
+    @discardableResult
+    private func insert(
+        _ kind: ChatTab.Kind, agent: ChatAgent, task: String?, request: String?, focus: Bool, _ db: Database
+    ) throws -> ChatTab {
+        let request = request?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tab = ChatTab(
+            id: UUIDv7.generate(), kind: kind, agent: agent, task: task, request: request?.isEmpty == false ? request : nil,
+            folder: folder, session: Self.initialSession(agent), wantsFocus: focus
+        )
+        try tab.insert(db)
+        return tab
+    }
+
+    /// Claude CodeのIDは起動時に指定する。Codexでは指定できないので、hookから受け取る。
+    private static func initialSession(_ agent: ChatAgent) -> String? {
+        agent == .claude ? UUIDv7.generate() : nil
+    }
+}
+
+/// アプリが動いている間だけ持つロック。異常終了したときはOSが解放する。
+public final class AppClaim: Sendable {
+    private let descriptor: Int32
+
+    fileprivate init?(_ file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 子プロセスのAIに引き継がれると、アプリの終了後もロックが残る。
+        descriptor = Darwin.open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else {
+            throw ToddError(.failed, "ロックファイルを開けません: \(String(cString: strerror(errno)))")
+        }
+        if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            close(descriptor)
+            return nil
+        }
+    }
+
+    deinit { close(descriptor) }
+}
+
+/// Markdownから作り直せない記録を入れるDB(`state.sqlite`)。
+enum StateDatabase {
+    static func open(_ file: URL) throws -> DatabaseQueue {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var configuration = GRDB.Configuration()
+        configuration.busyMode = .timeout(10)
+        let queue = try DatabaseQueue(path: file.path, configuration: configuration)
+        try queue.writeWithoutTransaction { _ = try String.fetchOne($0, sql: "PRAGMA journal_mode = WAL") }
+        try migrator.migrate(queue)
+        return queue
+    }
+
+    private static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("chat_tabs") { db in
+            try db.create(table: "chat_tabs") { table in
+                table.primaryKey("id", .text)
+                table.column("kind", .text).notNull()
+                table.column("agent", .text).notNull()
+                table.column("task", .text)
+                table.column("request", .text)
+                table.column("folder", .text).notNull()
+                table.column("session", .text)
+                for flag in ["hasStarted", "hasConversation", "isFinished", "hasFailed", "needsPermission", "wantsFocus", "wantsClose"] {
+                    table.column(flag, .boolean).notNull().defaults(to: false)
+                }
+            }
+        }
+        return migrator
+    }
+}

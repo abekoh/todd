@@ -13,6 +13,7 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.1"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.6"),
     ],
     targets: [
         .target(
@@ -29,9 +30,12 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
-        .target(name: "ToddUI", dependencies: ["ToddCore"]),
+        .target(
+            name: "ToddUI",
+            dependencies: ["ToddCore", .product(name: "SwiftTerm", package: "SwiftTerm")]
+        ),
         .executableTarget(name: "ToddApp", dependencies: ["ToddUI"]),
-        .testTarget(name: "ToddUITests", dependencies: ["ToddUI"]),
+        .testTarget(name: "ToddUITests", dependencies: ["ToddUI", "ToddCLI"]),
         .testTarget(name: "ToddCoreTests", dependencies: ["ToddCore"]),
         .testTarget(name: "ToddCLITests", dependencies: ["ToddCLI"]),
     ]
