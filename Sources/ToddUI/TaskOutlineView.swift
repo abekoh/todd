@@ -1,0 +1,416 @@
+import AppKit
+import SwiftUI
+import ToddCore
+
+extension NSPasteboard.PasteboardType {
+    static let toddTask = NSPasteboard.PasteboardType("dev.todd.task")
+}
+
+/// ツリーの行。再読み込みしても同じ行には同じ実体を使い、開閉の状態を保つ。
+final class OutlineRow: NSObject {
+    enum Content: Equatable {
+        case group(GroupDefinition, date: LocalDate?)
+        case day(LocalDate)
+        case task(TaskItem)
+    }
+
+    let key: OutlineKey
+    fileprivate(set) var content: Content
+    fileprivate(set) var children: [OutlineRow] = []
+
+    init(key: OutlineKey, content: Content) {
+        self.key = key
+        self.content = content
+    }
+}
+
+struct TaskOutlineView: NSViewRepresentable {
+    let model: AppModel
+    // 値の変化でSwiftUIに更新を促すため、プロパティとして受け取る。
+    let tree: [GroupNode]
+    let selection: OutlineKey?
+
+    func makeCoordinator() -> OutlineCoordinator { OutlineCoordinator(model: model) }
+
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.update(tree: tree, selection: selection)
+    }
+}
+
+@MainActor
+final class OutlineCoordinator: NSObject {
+    private static let collapsedKey = "collapsedRows"
+
+    let scrollView = NSScrollView()
+    let outline = NSOutlineView()
+    private let model: AppModel
+    private let defaults: UserDefaults
+    private var tree: [GroupNode]?
+    private var roots: [OutlineRow] = []
+    private var rows: [OutlineKey: OutlineRow] = [:]
+    /// 閉じている行。Doneと完了日は、利用者が開くまで閉じておく。
+    private var collapsed: Set<String>
+    private var isUpdating = false
+    /// 処理中のクリックで選択された行。開いているグループを、選んだだけで閉じないために使う。
+    private var newlySelected: OutlineKey?
+
+    init(model: AppModel, defaults: UserDefaults = .standard) {
+        self.model = model
+        self.defaults = defaults
+        collapsed = Set(defaults.stringArray(forKey: Self.collapsedKey) ?? ["group:done"])
+        super.init()
+
+        let column = NSTableColumn(identifier: .init("title"))
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        outline.headerView = nil
+        outline.style = .sourceList
+        outline.rowSizeStyle = .default
+        outline.floatsGroupRows = false
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.action = #selector(toggleClickedGroup)
+        outline.registerForDraggedTypes([.toddTask])
+        outline.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outline.setAccessibilityLabel("タスク")
+        let menu = NSMenu()
+        menu.delegate = self
+        outline.menu = menu
+
+        scrollView.documentView = outline
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+    }
+
+    func update(tree: [GroupNode], selection: OutlineKey?) {
+        isUpdating = true
+        defer { isUpdating = false }
+        if tree != self.tree {
+            self.tree = tree
+            rebuild(tree)
+            outline.reloadData()
+            restoreExpansion(roots)
+        }
+        select(selection)
+    }
+
+    private func rebuild(_ tree: [GroupNode]) {
+        var next: [OutlineKey: OutlineRow] = [:]
+        func row(_ key: OutlineKey, _ content: OutlineRow.Content, _ children: [OutlineRow]) -> OutlineRow {
+            let row = rows[key] ?? OutlineRow(key: key, content: content)
+            row.content = content
+            row.children = children
+            next[key] = row
+            return row
+        }
+        func task(_ node: TaskNode) -> OutlineRow {
+            row(.task(node.item.id), .task(node.item), node.subtasks.map { row(.task($0.id), .task($0), []) })
+        }
+        roots = tree.map { node in
+            let days = node.days.map { day in row(.day(day.date), .day(day.date), day.tasks.map(task)) }
+            return row(.group(node.group.id), .group(node.group, date: node.date), days + node.tasks.map(task))
+        }
+        rows = next
+    }
+
+    private func restoreExpansion(_ rows: [OutlineRow]) {
+        for row in rows where !row.children.isEmpty {
+            if collapsed.contains(row.key.storageKey) {
+                outline.collapseItem(row)
+            } else {
+                outline.expandItem(row)
+                restoreExpansion(row.children)
+            }
+        }
+    }
+
+    private func select(_ key: OutlineKey?) {
+        guard let key, let row = rows[key] else { return outline.deselectAll(nil) }
+        var index = outline.row(forItem: row)
+        if index < 0 {
+            // リンクやCLIで選ばれた行が、閉じた行の中にある。
+            for ancestor in ancestors(of: row, in: roots) ?? [] { outline.expandItem(ancestor) }
+            index = outline.row(forItem: row)
+        }
+        guard index >= 0, outline.selectedRow != index else { return }
+        outline.selectRowIndexes([index], byExtendingSelection: false)
+        outline.scrollRowToVisible(index)
+    }
+
+    private func ancestors(of target: OutlineRow, in rows: [OutlineRow]) -> [OutlineRow]? {
+        for row in rows {
+            if row === target { return [] }
+            if let path = ancestors(of: target, in: row.children) { return [row] + path }
+        }
+        return nil
+    }
+
+    /// グループと完了日は、名前のクリックでも開閉する。タスクは選択だけを行う。
+    /// ほかの行から移ってきたクリックでは、開いているグループを閉じない。
+    /// 「>」のクリックはNSOutlineViewが処理し、このactionは呼ばれない。
+    @objc func toggleClickedGroup() { toggleGroup(atRow: outline.clickedRow) }
+
+    func toggleGroup(atRow index: Int) {
+        let selectedByThisClick = newlySelected
+        newlySelected = nil
+        guard let row = outline.item(atRow: index) as? OutlineRow, !row.children.isEmpty else { return }
+        if case .task = row.key { return }
+        if !outline.isItemExpanded(row) {
+            outline.expandItem(row)
+        } else if selectedByThisClick != row.key {
+            outline.collapseItem(row)
+        }
+    }
+
+    private func setCollapsed(_ notification: Notification, _ isCollapsed: Bool) {
+        guard !isUpdating, let row = notification.userInfo?["NSObject"] as? OutlineRow else { return }
+        if isCollapsed { collapsed.insert(row.key.storageKey) } else { collapsed.remove(row.key.storageKey) }
+        defaults.set(collapsed.sorted(), forKey: Self.collapsedKey)
+    }
+}
+
+extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? OutlineRow)?.children.count ?? roots.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? OutlineRow)?.children[index] ?? roots[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        (item as? OutlineRow)?.children.isEmpty == false
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let row = item as? OutlineRow else { return nil }
+        let identifier = NSUserInterfaceItemIdentifier("row")
+        let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineCell ?? OutlineCell()
+        cell.identifier = identifier
+        cell.show(row.content, model: model)
+        return cell
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isUpdating else { return }
+        let key = (outline.item(atRow: outline.selectedRow) as? OutlineRow)?.key
+        // 矢印キーで選んだ行は、次のクリックの時点ではすでに選択済みとして扱う。
+        newlySelected = NSApp?.currentEvent?.type == .keyDown ? nil : key
+        model.select(key)
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) { setCollapsed(notification, false) }
+    func outlineViewItemDidCollapse(_ notification: Notification) { setCollapsed(notification, true) }
+
+    // MARK: ドラッグ・アンド・ドロップ
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        guard case .task(let task) = (item as? OutlineRow)?.content else { return nil }
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(task.id, forType: .toddTask)
+        // 詳細の編集欄に落とすと、リンクとして入る。
+        pasteboardItem.setString(TaskBody.link(to: task.id, title: task.title), forType: .string)
+        return pasteboardItem
+    }
+
+    private func plan(_ info: any NSDraggingInfo, _ item: Any?, _ index: Int) -> (id: String, plan: DropPlan)? {
+        guard let id = info.draggingPasteboard.string(forType: .toddTask), let snapshot = model.snapshot,
+              let row = item as? OutlineRow, let tree,
+              let plan = DropPlan(
+                dragging: id, onto: row.key, at: index == NSOutlineViewDropOnItemIndex ? nil : index,
+                in: snapshot, tree: tree
+              )
+        else { return nil }
+        return (id, plan)
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int
+    ) -> NSDragOperation {
+        plan(info, item, index) == nil ? [] : .move
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int
+    ) -> Bool {
+        guard let (id, plan) = plan(info, item, index) else { return false }
+        model.perform(plan, moving: id)
+        return true
+    }
+}
+
+extension OutlineCoordinator: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outline.clickedRow >= 0 ? outline.item(atRow: outline.clickedRow) as? OutlineRow : nil
+        switch row?.content {
+        case .task(let item): addTaskItems(item, to: menu)
+        case .group(let group, _):
+            if case .custom = group.id {
+                menu.addItem(ActionItem("名前を変更…") { [model] in model.groupName = GroupNameRequest(group: group) })
+                menu.addItem(ActionItem("グループを削除") { [model] in model.deleteGroup(group.id) })
+                menu.addItem(.separator())
+            }
+            addGroupItem(to: menu)
+        case .day, nil: addGroupItem(to: menu)
+        }
+    }
+
+    private func addGroupItem(to menu: NSMenu) {
+        menu.addItem(ActionItem("グループを追加…") { [model] in model.groupName = GroupNameRequest() })
+    }
+
+    private func addTaskItems(_ item: TaskItem, to menu: NSMenu) {
+        let model = model
+        if item.isDone {
+            menu.addItem(ActionItem("完了を取り消す") { model.reopen(item.id) })
+        } else {
+            menu.addItem(ActionItem("完了にする") { model.complete(item) })
+            if item.parent == nil {
+                menu.addItem(ActionItem("サブタスクを追加…") { model.newTask = NewTaskRequest(parent: item) })
+            }
+            let waiting = NSMenu()
+            for state in [nil] + WaitingState.allCases.map(Optional.some) {
+                let entry = ActionItem(state?.label ?? "なし") { model.setWaiting(item.id, state) }
+                entry.state = item.waiting == state ? .on : .off
+                waiting.addItem(entry)
+            }
+            menu.addItem(submenu("待ち状態", waiting))
+        }
+        let types = NSMenu()
+        for type in model.snapshot?.configuration.types ?? [] {
+            let entry = ActionItem(type.name) { model.setType(item.id, type.id) }
+            entry.image = NSImage(systemSymbolName: type.icon, accessibilityDescription: nil)
+            entry.state = item.type == type.id ? .on : .off
+            types.addItem(entry)
+        }
+        menu.addItem(submenu("種類", types))
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("リンクをコピー") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(TaskBody.link(to: item.id, title: item.title), forType: .string)
+        })
+        menu.addItem(ActionItem("削除") { model.delete(item.id) })
+    }
+
+    private func submenu(_ title: String, _ menu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+}
+
+/// クロージャを実行するメニュー項目
+private final class ActionItem: NSMenuItem {
+    private let handler: @MainActor () -> Void
+
+    init(_ title: String, handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    @objc private func run() {
+        let handler = handler
+        MainActor.assumeIsolated { handler() }
+    }
+}
+
+extension WaitingState {
+    var label: String {
+        switch self {
+        case .ai: "AI待ち"
+        case .others: "他人待ち"
+        case .owner: "オーナー待ち"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .ai: "sparkles"
+        case .others: "person.badge.clock"
+        case .owner: "exclamationmark.bubble.fill"
+        }
+    }
+}
+
+/// 種類のアイコン、名前、待ち状態のアイコンを並べた行
+final class OutlineCell: NSTableCellView {
+    private let icon = NSImageView()
+    let label = NSTextField(labelWithString: "")
+    private let waiting = NSImageView()
+
+    init() {
+        super.init(frame: .zero)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let stack = NSStackView(views: [icon, label, waiting])
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        // textFieldとimageViewには接続しない。接続すると、サイドバー用の自動書式が
+        // フォントと色を上書きし、待ち状態の斜体と太字が消える。
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    func show(_ content: OutlineRow.Content, model: AppModel) {
+        let size = NSFont.systemFontSize
+        var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size)]
+        var text: String
+        var description: String?
+        icon.isHidden = true
+        waiting.isHidden = true
+        toolTip = nil
+
+        switch content {
+        case .group(let group, let date):
+            text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
+            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+        case .day(let date):
+            text = date.description
+            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+        case .task(let item):
+            text = item.title
+            toolTip = item.title
+            let type = model.typeDefinition(item.type)
+            icon.isHidden = false
+            icon.image = NSImage(systemSymbolName: item.isDone ? "checkmark.circle.fill" : type.icon, accessibilityDescription: type.name)
+                ?? NSImage(systemSymbolName: "circle", accessibilityDescription: type.name)
+            icon.contentTintColor = .secondaryLabelColor
+            if item.isDone { attributes[.foregroundColor] = NSColor.secondaryLabelColor }
+            if let state = item.waiting {
+                waiting.isHidden = false
+                waiting.image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.label)
+                waiting.contentTintColor = state == .owner ? .systemOrange : .secondaryLabelColor
+                waiting.toolTip = state.label
+                description = "\(item.title)、\(state.label)"
+                if state == .owner {
+                    attributes[.font] = NSFont.boldSystemFont(ofSize: size)
+                } else {
+                    // 日本語のフォントには斜体がないので、文字を傾けて表す。
+                    attributes[.obliqueness] = 0.2
+                }
+            }
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        attributes[.paragraphStyle] = paragraph
+        label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
+        label.setAccessibilityLabel(description)
+    }
+}

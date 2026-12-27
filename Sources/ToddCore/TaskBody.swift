@@ -1,3 +1,5 @@
+import Foundation
+
 /// 本文の固定項目。宣言の順が、本文での並び順になる。
 public enum FixedSection: String, CaseIterable, Codable, Sendable {
     case background = "背景"
@@ -34,6 +36,34 @@ public struct TaskBody: Equatable, Sendable {
         return Self.trimmed(lines[(separator + 1)...])
     }
 
+    /// 固定項目とメモを分ける行の直後までの長さ(UTF-16)。区切りの後に改行がなければ `nil` を返す。
+    public var fixedPartLength: Int? {
+        let lines = Self.lines(text)
+        guard let separator = Structure(lines).separator, separator + 1 < lines.count else { return nil }
+        return lines[...separator].reduce(0) { $0 + $1.utf16.count + 1 }
+    }
+
+    mutating func setMemo(_ memo: String) {
+        let lines = Self.lines(text)
+        guard let separator = Structure(lines).separator else { return }
+        text = lines[...separator].joined(separator: "\n") + "\n\n" + memo + (memo.isEmpty ? "" : "\n")
+    }
+
+    /// 同じ `base` から別々に変えた2つの本文を、項目ごとに合わせる。同じ項目を両方で変えていれば `self` を残す。
+    public func merging(_ theirs: TaskBody, base: TaskBody) -> TaskBody {
+        if theirs == base || theirs == self { return self }
+        if self == base { return theirs }
+        var result = self
+        for section in FixedSection.allCases {
+            let original = base.section(section), other = theirs.section(section)
+            guard self.section(section) == original, let other, other != original else { continue }
+            // 区切りを壊す内容が外部で書かれていたら、その項目は合わせない。
+            try? result.setSection(section, to: other)
+        }
+        if memo == base.memo, theirs.memo != base.memo { result.setMemo(theirs.memo) }
+        return result
+    }
+
     public mutating func setSection(_ section: FixedSection, to content: String) throws {
         let content = Self.trimmed(Self.lines(content)[...])
         try Self.validate(content, for: section)
@@ -61,6 +91,35 @@ public struct TaskBody: Equatable, Sendable {
     /// `[[ID|表示名]]` の形で書かれた、ほかのタスクへのリンク。
     public var linkedTaskIDs: Set<String> {
         Set(text.matches(of: /\[\[([0-9a-f-]{36})(?:\|[^\]\n]*)?\]\]/).map { String($0.1) }.filter(UUIDv7.isValid))
+    }
+
+    /// 別のタスクへのリンクの書式
+    public static func link(to id: String, title: String) -> String {
+        "[[\(id)|\(linkLabel(title))]]"
+    }
+
+    private static func linkLabel(_ title: String) -> String {
+        title.replacing(/[\[\]|\n]/, with: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// リンクの表示名を、リンク先の現在のタイトルに置き換える。リンク先が見つからなければ変えない。
+    public func updatingLinkLabels(_ title: (String) -> String?) -> TaskBody {
+        TaskBody(text.replacing(/\[\[([0-9a-f-]{36})(?:\|[^\]\n]*)?\]\]/) { match in
+            title(String(match.1)).map { Self.link(to: String(match.1), title: $0) } ?? String(match.0)
+        })
+    }
+
+    public struct ReferenceLink: Equatable, Sendable {
+        public let title: String
+        public let url: URL
+    }
+
+    /// 参考リンクの項目にあるMarkdownのリンク
+    public var referenceLinks: [ReferenceLink] {
+        (section(.links) ?? "").matches(of: /\[((?:\\.|[^\]\\])*)\]\(([^\s()]+)\)/).compactMap { match in
+            guard let url = URL(string: String(match.2)), url.scheme != nil else { return nil }
+            return ReferenceLink(title: String(match.1).replacing(/\\([\[\]])/) { String($0.1) }, url: url)
+        }
     }
 
     /// 書き込むと本文の区切りが変わってしまう内容を拒否する。

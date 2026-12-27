@@ -24,6 +24,7 @@
   index.sqlite            Markdownから作る索引
   state.sqlite            タイムラインなどの記録
   locks/                  ロックファイル
+  recovered/              保存できなかった編集内容
   tmp/                    書き込み途中のファイル
   plugins/                追加したプラグイン
 ```
