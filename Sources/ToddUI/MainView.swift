@@ -6,6 +6,7 @@ public struct MainView: View {
     @Bindable var model: AppModel
 
     @State private var columns = NavigationSplitViewVisibility.all
+    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     public init(model: AppModel) {
         self.model = model
@@ -19,10 +20,14 @@ public struct MainView: View {
         } detail: {
             // タイトルバーの帯を出さず、詳細をウィンドウの上端から表示する。
             // サイドバーを隠している間は、左上のウィンドウボタンと重なるので帯の高さを空ける。
-            BottomPaneLayout {
-                DetailView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } bottom: {
-                ChatView(model: model)
+            SidePaneLayout(isPresented: showsTimeline) {
+                BottomPaneLayout {
+                    DetailView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } bottom: {
+                    ChatView(model: model)
+                }
+            } side: {
+                TimelineView(model: model) { showsTimeline = false }
             }
             .ignoresSafeArea(.container, edges: columns == .detailOnly ? [] : .top)
         }
@@ -46,6 +51,41 @@ public struct MainView: View {
         ) { _ in
             Button("OK") {}
         } message: { Text($0) }
+    }
+}
+
+enum TimelineVisibility { static let key = "showsTimeline" }
+
+/// 左右に分け、右の幅を覚えておく。ウィンドウの大きさを変えたときは、左が伸び縮みする。
+private struct SidePaneLayout<Main: View, Side: View>: View {
+    let isPresented: Bool
+    @ViewBuilder let main: Main
+    @ViewBuilder let side: Side
+    @AppStorage("timelineWidth") private var width = 320.0
+    @State private var widthAtStart: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let limit = max(220, geometry.size.width - 300)
+            let current = min(max(width, 220), limit)
+            HStack(spacing: 0) {
+                main.frame(width: isPresented ? max(0, geometry.size.width - current) : geometry.size.width).clipped()
+                if isPresented {
+                    side.frame(width: current)
+                        .overlay(alignment: .leading) {
+                            Divider().overlay {
+                                Color.clear.frame(width: 9).contentShape(.rect)
+                                    .pointerStyle(.columnResize)
+                                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                                        let start = widthAtStart ?? current
+                                        widthAtStart = start
+                                        width = min(max(start - drag.translation.width, 220), limit)
+                                    }.onEnded { _ in widthAtStart = nil })
+                            }
+                        }
+                }
+            }
+        }
     }
 }
 
@@ -82,6 +122,7 @@ private struct BottomPaneLayout<Top: View, Bottom: View>: View {
 
 private struct SidebarView: View {
     let model: AppModel
+    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     var body: some View {
         TaskOutlineView(model: model, tree: model.tree, selection: model.selection, drafts: model.chat.draftStates)
@@ -95,6 +136,10 @@ private struct SidebarView: View {
                             .help("タスクの状態を再チェック")
                         Spacer()
                         if !model.problems.isEmpty { ProblemsButton(problems: model.problems) }
+                        if !showsTimeline {
+                            Button("タイムラインを表示", systemImage: "sidebar.right") { showsTimeline = true }
+                                .help("タイムラインを表示")
+                        }
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -282,8 +327,8 @@ private struct TaskActions: View {
                         .disabled(model.chat.unavailable != nil)
                 }
                 ForEach(Array(model.editor.referenceLinks.enumerated()), id: \.offset) { _, link in
-                    Button("Open \(link.title)", systemImage: "arrow.up.forward.square") { model.openLink(link.url) }
-                        .help(link.url.absoluteString)
+                    Button("Open \(model.timeline.catalog.label(for: link.url) ?? link.title)", systemImage: "arrow.up.forward.square") { model.openLink(link.url) }
+                        .help("\(link.title)\n\(link.url.absoluteString)")
                 }
             }
             .padding(12)
@@ -302,9 +347,12 @@ private struct NewTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(request.parent.map { "「\($0.title)」のサブタスクを追加" } ?? "タスクを追加").font(.headline)
+            Text(heading).font(.headline)
+            if let entry = request.entry, let url = entry.url {
+                Label(url, systemImage: "link").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
             TextField("タイトル(任意)", text: $title).onSubmit { if canCreate { create() } }
-            TextField("Prompt(任意)。書くと、AIがタスクの内容を作ります", text: $prompt, axis: .vertical)
+            TextField(request.entry == nil ? "Prompt(任意)。書くと、AIがタスクの内容を作ります" : "Prompt(任意)。AIが項目をもとにタスクの内容を作ります", text: $prompt, axis: .vertical)
                 .lineLimit(4...10)
                 .disabled(isChatUnavailable)
             HStack {
@@ -313,20 +361,27 @@ private struct NewTaskSheet: View {
                     .disabled(isChatUnavailable)
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isBlank(prompt) ? "作成" : "AIで作成", action: create).keyboardShortcut(.defaultAction).disabled(!canCreate)
+                Button(usesAI ? "AIで作成" : "作成", action: create).keyboardShortcut(.defaultAction).disabled(!canCreate)
             }
         }
         .padding(20)
         .frame(width: 480)
+        .onAppear { title = request.entry?.title ?? "" }
     }
 
     private var isChatUnavailable: Bool { model.chat.unavailable != nil }
-    private var canCreate: Bool { !isBlank(title) || !isBlank(prompt) }
+    private var heading: String {
+        if let parent = request.parent { return "「\(parent.title)」のサブタスクを追加" }
+        return request.entry == nil ? "タスクを追加" : "タイムライン項目からタスクを追加"
+    }
+    /// タイムライン項目からは、Promptがなくても、AIが項目をもとに内容を書く。
+    private var usesAI: Bool { !isBlank(prompt) || (request.entry != nil && !isChatUnavailable) }
+    private var canCreate: Bool { !isBlank(title) || !isBlank(prompt) || request.entry != nil }
     private func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
-    private func create() { add(isBlank(prompt) ? .none : .draft) }
+    private func create() { add(usesAI ? .draft : .none) }
 
     private func add(_ assist: AppModel.Assist) {
-        model.addTask(title: title, parent: request.parent?.id, request: prompt, assist: assist)
+        model.addTask(title: title, parent: request.parent?.id, from: request.entry, request: prompt, assist: assist)
         dismiss()
     }
 }
@@ -380,6 +435,7 @@ private struct NameSheet: View {
 
 public struct TaskMenu: Commands {
     let model: AppModel?
+    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     public init(model: AppModel?) {
         self.model = model
@@ -394,6 +450,10 @@ public struct TaskMenu: Commands {
             Button("新しいグループ…") { model?.groupName = GroupNameRequest() }
         }
         SidebarCommands()
+        CommandGroup(after: .sidebar) {
+            Button(showsTimeline ? "タイムラインを隠す" : "タイムラインを表示") { showsTimeline.toggle() }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+        }
         CommandMenu("タスク") {
             Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする") { model?.toggleSelectedTask() }
                 .keyboardShortcut(.return, modifiers: .command)

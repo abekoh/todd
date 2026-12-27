@@ -1,0 +1,20 @@
+id: gmail
+name: Gmail
+version: 0.1.0
+protocolVersion: 1
+icon: envelope
+executable: ./gmail-plugin
+requires: [gws]
+fetchInterval: 300
+settings:
+  - key: query
+    label: 検索条件
+    type: string
+    default: "in:inbox"
+  - key: account
+    label: ブラウザーで開くときのアカウントの番号
+    type: number
+    default: 0
+links:
+  - pattern: "https://mail.google.com/*"
+    label: Gmail

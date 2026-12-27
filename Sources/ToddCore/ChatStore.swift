@@ -305,7 +305,7 @@ public final class ChatStore: Sendable {
 public final class AppClaim: Sendable {
     private let descriptor: Int32
 
-    fileprivate init?(_ file: URL) throws {
+    init?(_ file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         // 子プロセスのAIに引き継がれると、アプリの終了後もロックが残る。
         descriptor = Darwin.open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
@@ -347,6 +347,35 @@ enum StateDatabase {
                 for flag in ["hasStarted", "hasConversation", "isFinished", "hasFailed", "needsPermission", "wantsFocus", "wantsClose"] {
                     table.column(flag, .boolean).notNull().defaults(to: false)
                 }
+            }
+        }
+        migrator.registerMigration("timeline") { db in
+            try db.create(table: "timeline_items") { table in
+                table.primaryKey("id", .text)
+                table.column("plugin", .text).notNull()
+                table.column("externalId", .text).notNull()
+                table.column("occurredAt", .datetime).notNull().indexed()
+                table.column("title", .text).notNull()
+                table.column("summary", .text).notNull()
+                table.column("author", .text)
+                table.column("url", .text)
+                table.column("updatedAt", .datetime).notNull()
+                table.uniqueKey(["plugin", "externalId"])
+            }
+            // 再取得で上書きされないように、オーナーの操作は項目と分ける。
+            try db.create(table: "timeline_marks") { table in
+                table.primaryKey("item", .text)
+                table.column("isFavorite", .boolean).notNull().defaults(to: false)
+                table.column("task", .text)
+                table.column("updatedAt", .datetime).notNull()
+            }
+            try db.create(table: "plugin_cursors") { table in
+                table.primaryKey("plugin", .text)
+                table.column("cursor", .text)
+                table.column("attemptedAt", .datetime)
+                table.column("fetchedAt", .datetime)
+                table.column("failures", .integer).notNull().defaults(to: 0)
+                table.column("error", .text)
             }
         }
         return migrator

@@ -39,8 +39,9 @@
 | `todd group list\|add\|rename\|move\|delete` | グループの操作 |
 | `todd type list\|add\|delete` | タスクの種類の操作 |
 | `todd daily show\|edit [DATE]` | Daily Note |
-| `todd timeline list [--plugin P] [--favorite]` | タイムラインの一覧 |
+| `todd timeline list [--plugin P] [--favorite] [--limit N]` | タイムラインの一覧。既定は100件まで |
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
+| `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
 | `todd workspace start\|open\|clean <task>` | 作業場の作成、表示、片付け |
 | `todd grill start\|finish <task>` | Grillの開始と終了宣言 |
@@ -50,7 +51,9 @@
 | `todd chat new [--agent claude\|codex]` | 手動のタブを開く |
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
 | `todd hook` | チャットのAIのhookから呼ばれる内部用のコマンド |
-| `todd plugin list\|enable\|disable` | プラグインの操作 |
+| `todd plugin list` | プラグインの一覧、設定、最後のエラー |
+| `todd plugin enable\|disable <id>` | 有効にする、無効にする |
+| `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |
 | `todd config get\|set` | 設定 |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 

@@ -56,11 +56,26 @@ final class ChatTerminalView: LocalProcessTerminalView {
         font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         applyColors()
         relay.view = self
+        registerForDraggedTypes([.toddTimeline])
         terminalDelegate = relay
         setAccessibilityLabel("チャット")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.string(forType: .toddTimeline) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let id = sender.draggingPasteboard.string(forType: .toddTimeline), UUIDv7.isValid(id) else { return false }
+        insertReference(to: id)
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    /// 入力欄に書くだけで、送信はしない。件名は第三者が書いた文なので、IDだけを渡す。
+    func insertReference(to id: String) { send(txt: "タイムライン項目 \(id) ") }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

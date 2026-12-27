@@ -36,7 +36,7 @@ final class ChatController {
 
     init(
         paths: ToddPaths, cli: String = ChatController.bundledCLI, startupLimit: Duration = .seconds(10),
-        loadEnvironment: @escaping @Sendable () async -> [String: String] = { await AgentEnvironment.load() }
+        loadEnvironment: @escaping @Sendable () async -> [String: String] = { await AgentEnvironment.shared.value }
     ) throws {
         self.paths = paths
         self.cli = cli

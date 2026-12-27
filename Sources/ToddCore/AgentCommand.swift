@@ -51,7 +51,7 @@ public struct AgentCommand: Equatable, Sendable {
         let request = tab.request.map { "\n\nオーナーの依頼:\n\($0)" } ?? ""
         return switch tab.kind {
         case .draft: "todd-draft スキルに従って、タスク \(task) の内容を書いてください。\(request)"
-        case .grill: "todd-grill スキルに従って、タスク \(task) のGrillを始めてください。\(request)"
+        case .grill: "todd-grill スキルに従って、タスク \(task) のGrillを始めてください。\(tab.agent == .claude ? "質問には必ずAskUserQuestionツールを使ってください。" : "")\(request)"
         case .resident, .manual: nil
         }
     }
@@ -59,9 +59,9 @@ public struct AgentCommand: Equatable, Sendable {
     private static func claudeSettings(hook: String) -> String {
         struct Settings: Encodable {
             // hookはTODDへの通知なので、AIがコマンドとして実行することは許さない。
-            // 設定の変更はオーナーに確認する。
+            // 設定の変更と、外部のサービスからの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
-                let allow = ["Bash(todd:*)"], ask = ["Bash(todd config set:*)"], deny = ["Bash(todd hook:*)"]
+                let allow = ["Bash(todd:*)"], ask = ["Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin set:*)"], deny = ["Bash(todd hook:*)"]
             }
             struct Matcher: Encodable { let hooks: [Hook] }
             struct Hook: Encodable { let type = "command", command: String }
@@ -87,6 +87,9 @@ public struct AgentCommand: Equatable, Sendable {
 
 /// 外部コマンドに渡す環境変数。
 public enum AgentEnvironment {
+    /// アプリで1度だけ読み込んだ環境変数。チャットとプラグインで共有する。
+    public static let shared = Task { await load() }
+
     /// Finderから起動したアプリにはシェルの設定が渡らないので、ログインシェルに尋ねる。
     /// 答えが得られなければ、アプリの環境変数をそのまま使う。
     public static func load(timeout: TimeInterval = 10) async -> [String: String] {

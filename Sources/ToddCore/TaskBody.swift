@@ -98,6 +98,17 @@ public struct TaskBody: Equatable, Sendable {
         "[[\(id)|\(linkLabel(title))]]"
     }
 
+    /// 外部のURLへのリンク。括弧や角括弧がそのままだと途中で終わってしまうので、置き換える。
+    public static func link(url: String, title: String) -> String {
+        let label = title.components(separatedBy: .newlines).joined(separator: " ")
+            .replacing("\\", with: "\\\\").replacing("[", with: "\\[").replacing("]", with: "\\]")
+        return "[\(label)](\(linkDestination(url)))"
+    }
+
+    static func linkDestination(_ url: String) -> String {
+        url.replacing("(", with: "%28").replacing(")", with: "%29")
+    }
+
     private static func linkLabel(_ title: String) -> String {
         title.replacing(/[\[\]|\n]/, with: " ").trimmingCharacters(in: .whitespaces)
     }
@@ -118,7 +129,7 @@ public struct TaskBody: Equatable, Sendable {
     public var referenceLinks: [ReferenceLink] {
         (section(.links) ?? "").matches(of: /\[((?:\\.|[^\]\\])*)\]\(([^\s()]+)\)/).compactMap { match in
             guard let url = URL(string: String(match.2)), url.scheme != nil else { return nil }
-            return ReferenceLink(title: String(match.1).replacing(/\\([\[\]])/) { String($0.1) }, url: url)
+            return ReferenceLink(title: String(match.1).replacing(/\\([\[\]\\])/) { String($0.1) }, url: url)
         }
     }
 

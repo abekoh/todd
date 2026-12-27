@@ -24,6 +24,16 @@ public struct ToddPaths: Sendable {
         localRoot.deletingLastPathComponent()
             .appending(path: "\(localRoot.lastPathComponent)-claude-plugin", directoryHint: .isDirectory)
     }
+    /// AIに書き換えられては困る、このMacの設定。
+    static func protectedSettings(_ localRoot: URL) -> URL {
+        localRoot.deletingLastPathComponent()
+            .appending(path: "\(localRoot.lastPathComponent)-settings", directoryHint: .isDirectory)
+    }
+    /// 追加したプラグイン。実行ファイルなので、AIが確認なしで書き込める場所には置かない。
+    public var plugins: URL {
+        localRoot.deletingLastPathComponent()
+            .appending(path: "\(localRoot.lastPathComponent)-plugins", directoryHint: .isDirectory)
+    }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }
@@ -96,10 +106,7 @@ struct DataLocation {
     struct Content: Codable { var dataRoot: String? }
 
     let localRoot: URL
-    private var folder: URL {
-        localRoot.deletingLastPathComponent()
-            .appending(path: "\(localRoot.lastPathComponent)-settings", directoryHint: .isDirectory)
-    }
+    private var folder: URL { ToddPaths.protectedSettings(localRoot) }
     private var url: URL { folder.appending(path: "location.json") }
 
     func read() throws -> Content {

@@ -18,10 +18,10 @@ struct ToddApp: App {
                     )
                 }
             }
-            .frame(minWidth: 720, minHeight: 420)
+            .frame(minWidth: 860, minHeight: 420)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1200, height: 860)
+        .defaultSize(width: 1400, height: 860)
         .commands { TaskMenu(model: delegate.model) }
     }
 }
