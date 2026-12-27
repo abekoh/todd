@@ -11,13 +11,14 @@ final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate 
 
     init(
         executable: String, arguments: [String], environment: [String: String], folder: URL,
-        openLink: @escaping (URL) -> Void, typed: @escaping () -> Void, ended: @escaping (Int32?) -> Void
+        openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void, ended: @escaping (Int32?) -> Void
     ) {
         // 表示する前に起動するタブもあるので、行と桁が決まる大きさにしておく。
         view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
         self.ended = ended
         super.init()
         view.openLink = openLink
+        view.reference = reference
         view.typed = typed
         view.processDelegate = self
         view.startProcess(
@@ -48,6 +49,8 @@ final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate 
 
 final class ChatTerminalView: LocalProcessTerminalView {
     fileprivate var openLink: (URL) -> Void = { _ in }
+    /// タイムライン項目のIDから、入力欄に書く文字列を作る。
+    fileprivate var reference: (String) -> String? = { _ in nil }
     fileprivate var typed: () -> Void = {}
     private let relay = TerminalRelay()
 
@@ -56,11 +59,24 @@ final class ChatTerminalView: LocalProcessTerminalView {
         font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         applyColors()
         relay.view = self
+        registerForDraggedTypes([.toddTimeline])
         terminalDelegate = relay
         setAccessibilityLabel("チャット")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.string(forType: .toddTimeline) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let id = sender.draggingPasteboard.string(forType: .toddTimeline), let text = reference(id) else { return false }
+        // 入力欄に書くだけで、送信はしない。
+        send(txt: text + " ")
+        window?.makeFirstResponder(self)
+        return true
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

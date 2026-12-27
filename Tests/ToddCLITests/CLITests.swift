@@ -83,6 +83,34 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "x").status != 0)
     }
 
+    @Test func chatsCannotApprovePlugins() throws {
+        let todd = CommandLineTool()
+        let folder = todd.root.appending(path: "local-plugins/sample"), settings = todd.root.appending(path: "local-settings")
+        for url in [folder, settings] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        try """
+            {id: sample, name: 見本, version: 0.1.0, protocolVersion: 1, icon: star, executable: ./run,
+             settings: [{key: query, label: 条件, type: string, default: a}, {key: other, label: 別, type: string, default: b}]}
+            """.write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        #expect(FileManager.default.createFile(atPath: folder.appending(path: "run").path, contents: Data(), attributes: [.posixPermissions: 0o755]))
+        func sample() throws -> [String: Any] {
+            try #require(try todd.run("plugin", "list", "--json").array().first { $0["id"] as? String == "sample" })
+        }
+        #expect(try todd.run("plugin", "enable", "sample", input: "y\n", tab: "x").status != 0)
+        #expect(try todd.run("plugin", "enable", "sample", input: "y\n").status != 0)
+        #expect(try sample()["enabled"] as? Bool == false)
+
+        // オーナーが有効にしたことにする。
+        try #"{"sample":{}}"#.write(to: settings.appending(path: "plugins.json"), atomically: true, encoding: .utf8)
+        #expect(try todd.run("plugin", "set", "sample", "query", "c").status == 0)
+        #expect(try sample()["enabled"] as? Bool == true)
+        #expect(try todd.run("plugin", "set", "sample", "query", String(repeating: "x", count: 501)).status == 2)
+        #expect(try todd.run("plugin", "set", "sample", "query", "d", tab: "x").status == 0)
+        #expect(try sample()["enabled"] as? Bool == false && sample()["needsApproval"] as? Bool == true)
+        // 確認を待っている間は、オーナーが別の設定を変えても、AIの変更は承認されない。
+        #expect(try todd.run("plugin", "set", "sample", "other", "e").status == 0)
+        #expect(try sample()["needsApproval"] as? Bool == true)
+    }
+
     @Test func exitCodes() throws {
         let todd = CommandLineTool()
         #expect(try todd.run("--help").status == 0)

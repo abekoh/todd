@@ -51,7 +51,8 @@ import Testing
         let path = "\(bin.path):/usr/bin:/bin"
         model = try AppModel(
             store: scratch.store, defaults: scratch.defaults,
-            chat: ChatController(paths: scratch.store.paths, cli: cli, startupLimit: .milliseconds(300), loadEnvironment: { ["PATH": path] })
+            chat: ChatController(paths: scratch.store.paths, cli: cli, startupLimit: .milliseconds(300), loadEnvironment: { ["PATH": path] }),
+            timeline: TimelineController(paths: scratch.store.paths, loadEnvironment: { [:] })
         )
     }
 

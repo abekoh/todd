@@ -75,7 +75,7 @@ final class OutlineCoordinator: NSObject {
         outline.delegate = self
         outline.target = self
         outline.action = #selector(toggleClickedGroup)
-        outline.registerForDraggedTypes([.toddTask])
+        outline.registerForDraggedTypes([.toddTask, .toddTimeline])
         outline.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         outline.setAccessibilityLabel("タスク")
@@ -220,6 +220,19 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         return pasteboardItem
     }
 
+    private func timelineEntry(_ info: any NSDraggingInfo) -> TimelineEntry? {
+        info.draggingPasteboard.string(forType: .toddTimeline).flatMap(model.timeline.entry)
+    }
+
+    private func linkTarget(_ item: Any?, _ index: Int) -> TaskItem? {
+        guard index == NSOutlineViewDropOnItemIndex, case .task(let task) = (item as? OutlineRow)?.content else { return nil }
+        return task
+    }
+
+    func drop(_ entry: TimelineEntry, on task: TaskItem?) {
+        if let task { model.addLink(entry, to: task.id) } else { model.newTask = NewTaskRequest(entry: entry) }
+    }
+
     private func plan(_ info: any NSDraggingInfo, _ item: Any?, _ index: Int) -> (id: String, plan: DropPlan)? {
         guard let id = info.draggingPasteboard.string(forType: .toddTask), let snapshot = model.snapshot,
               let row = item as? OutlineRow, let tree,
@@ -234,12 +247,21 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineView(
         _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int
     ) -> NSDragOperation {
-        plan(info, item, index) == nil ? [] : .move
+        if let entry = timelineEntry(info) {
+            // タスクの上ならリンクを加え、それ以外なら、ツリー全体を落とす先として新しいタスクを作る。
+            if linkTarget(item, index) == nil { outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex) }
+            return entry.url == nil && linkTarget(item, index) != nil ? [] : .copy
+        }
+        return plan(info, item, index) == nil ? [] : .move
     }
 
     func outlineView(
         _ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int
     ) -> Bool {
+        if let entry = timelineEntry(info) {
+            drop(entry, on: linkTarget(item, index))
+            return true
+        }
         guard let (id, plan) = plan(info, item, index) else { return false }
         model.perform(plan, moving: id)
         return true
@@ -308,7 +330,7 @@ extension OutlineCoordinator: NSMenuDelegate {
 }
 
 /// クロージャを実行するメニュー項目
-private final class ActionItem: NSMenuItem {
+final class ActionItem: NSMenuItem {
     private let handler: @MainActor () -> Void
 
     init(_ title: String, handler: @escaping @MainActor () -> Void) {

@@ -12,11 +12,16 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 swift build -c "$configuration" --product ToddApp
 swift build -c "$configuration" --product todd
+swift build -c "$configuration" --product gmail-plugin
 binaries=$(swift build -c "$configuration" --show-bin-path)
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
 cp -f "$binaries/ToddApp" "$app/Contents/MacOS/ToddApp"
 cp -f "$binaries/todd" "$app/Contents/Helpers/todd"
+rm -rf "$app/Contents/Resources/plugins"
+mkdir -p "$app/Contents/Resources/plugins"
+cp -R Plugins/gmail "$app/Contents/Resources/plugins/gmail"
+cp -f "$binaries/gmail-plugin" "$app/Contents/Resources/plugins/gmail/gmail-plugin"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,5 +41,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --sign - "$app/Contents/Helpers/todd"
+codesign --force --sign - "$app/Contents/Resources/plugins/gmail/gmail-plugin"
 codesign --force --sign - "$app"
 echo "$app"

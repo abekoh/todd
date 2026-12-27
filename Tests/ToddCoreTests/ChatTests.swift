@@ -102,6 +102,10 @@ import Testing
         let hooks = try #require(settings["hooks"] as? [String: [[String: [[String: String]]]]])
         #expect(hooks["Stop"]?.first?["hooks"]?.first?["command"] == #"'/Applications/It'\''s TODD.app/todd' hook"#)
 
+        // 裏で進む作成タブには、内容を書くためのコマンドだけを許す。
+        let allowed = try #require((settings["permissions"] as? [String: [String]])?["allow"])
+        #expect(allowed.contains("Bash(todd task section:*)") && !allowed.contains("Bash(todd:*)"))
+
         tab.hasConversation = true
         arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
         #expect(arguments.suffix(2) == ["--resume", tab.session!])
@@ -171,7 +175,7 @@ import Testing
         try "todd-managed: 999 新しい版".write(to: newer, atomically: true, encoding: .utf8)
         #expect(try AssistantGuide.install(paths) == ["AGENTS.md"])
         #expect(!FileManager.default.fileExists(atPath: planted.path))
-        #expect(try String(contentsOf: skill, encoding: .utf8).contains("Grill"))
+        #expect(try String(contentsOf: skill, encoding: .utf8).contains("必ずAskUserQuestionツールを使う"))
         #expect(try String(contentsOf: agents, encoding: .utf8) == "自分で書いた指示")
         #expect(try String(contentsOf: newer, encoding: .utf8).contains("999"))
     }

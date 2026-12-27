@@ -138,14 +138,10 @@ public final class TaskStore: Sendable {
         guard let parsed = URL(string: url), parsed.scheme != nil, !url.contains(where: \.isWhitespace) else {
             throw ToddError(.invalidInput, "URLの形式が正しくありません: \(url)")
         }
-        // 括弧や角括弧がそのままだと、Markdownのリンクが途中で終わってしまう。
-        let destination = url.replacing("(", with: "%28").replacing(")", with: "%29")
-        let label = (title ?? url)
-            .components(separatedBy: .newlines).joined(separator: " ")
-            .replacing("[", with: "\\[").replacing("]", with: "\\]")
+        let destination = TaskBody.linkDestination(url)
         return try update(id) { file, _ in
             if file.body.section(.links)?.contains("](\(destination))") == true { return }
-            try file.body.appendToSection(.links, "- [\(label)](\(destination))")
+            try file.body.appendToSection(.links, "- " + TaskBody.link(url: url, title: title ?? url))
         }
     }
 

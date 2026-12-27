@@ -58,6 +58,14 @@ public struct TypeDefinition: Codable, Equatable, Sendable {
     ]
 }
 
+/// プラグインの設定。値は文字列で持ち、型はマニフェストに従って解釈する。
+/// 有効かどうかは、AIや別の端末が書き換えられるここではなく、`PluginApprovals` に記録する。
+public struct PluginConfiguration: Equatable, Sendable {
+    public var settings: [String: String]
+
+    public init(settings: [String: String] = [:]) { self.settings = settings }
+}
+
 /// Mac間で共有する設定(`config.yaml`)。
 public struct Configuration: Equatable, Sendable {
     public var dayStartHour = 4
@@ -67,6 +75,9 @@ public struct Configuration: Equatable, Sendable {
     public var groups = BuiltInGroup.allCases.map { GroupDefinition(id: .builtIn($0), name: $0.displayName) }
     /// 追加した種類。組み込みの種類は含まない。
     public var customTypes: [TypeDefinition] = []
+
+    /// 設定を書いたプラグイン。キーはプラグインのID。
+    public var plugins: [String: PluginConfiguration] = [:]
 
     public init() {}
 
@@ -90,6 +101,18 @@ public struct Configuration: Equatable, Sendable {
                 throw ToddError(.failed, "config.yamlの agent は claude か codex で指定してください: \(agent)")
             }
             self.agent = value
+        }
+        if let plugins = yaml[node: "plugins"] {
+            for entry in try Self.entries(plugins, key: "plugins") {
+                guard let id = entry["id"] else { throw ToddError(.failed, "config.yamlの plugins に id がありません") }
+                var plugin = PluginConfiguration()
+                if case .mapping(let settings)? = entry[node: "settings"] {
+                    for (key, value) in settings {
+                        if let key = key.string, case .scalar(let value) = value { plugin.settings[key] = value.string }
+                    }
+                }
+                self.plugins[id] = plugin
+            }
         }
         if let groups = yaml[node: "groups"] {
             self.groups = try Self.readGroups(groups)
@@ -119,6 +142,16 @@ public struct Configuration: Equatable, Sendable {
                 case .custom(let id): [("id", id), ("name", group.name)]
                 }
             })
+        }
+        if plugins != old.plugins {
+            yaml[node: "plugins"] = .sequence(Node.Sequence(plugins.sorted { $0.key < $1.key }.map { id, plugin in
+                var entry = [(Node("id"), YAMLMapping.scalar(id))]
+                if !plugin.settings.isEmpty {
+                    let settings = plugin.settings.sorted { $0.key < $1.key }.map { (Node($0.key), YAMLMapping.scalar($0.value)) }
+                    entry.append((Node("settings"), .mapping(Node.Mapping(settings, Tag(.map), .block))))
+                }
+                return .mapping(Node.Mapping(entry, Tag(.map), .block))
+            }, Tag(.seq), .block))
         }
         if customTypes != old.customTypes {
             yaml[node: "types"] = Self.sequence(customTypes.map {

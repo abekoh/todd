@@ -95,7 +95,7 @@ private struct TabButton: View {
     }
 
     private var help: String {
-        if tab.needsPermission { return "許可を待っています" }
+        if tab.needsPermission { return "許可か回答を待っています" }
         if model.chat.isWaitingToStart(tab) { return "起動時の確認を待っている可能性があります" }
         return tab.hasFailed ? "作成に失敗しました" : title
     }

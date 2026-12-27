@@ -30,13 +30,12 @@ Swift Packageとして構成する。
 
 | モジュール | 役割 |
 |---|---|
-| ToddCore | タスクの操作、ファイル形式、索引、同期。UIに依存しない |
+| ToddCore | タスクの操作、ファイル形式、索引、同期、タイムライン、プラグインの検出と実行。UIに依存しない |
 | ToddHerdr | herdrのCLIとソケットAPIの呼び出し |
-| ToddPluginHost | プラグインの検出と実行 |
 | ToddCLI | `todd` コマンド |
 | ToddUI | SwiftUIとAppKitによるGUIの部品。テストから使えるように、アプリ本体と分ける |
 | ToddApp | アプリの起動と終了。`scripts/build-app.sh` が `TODD.app` にまとめ、`todd` コマンドも同梱する |
-| GmailPlugin | 同梱するGmailプラグイン |
+| GmailPlugin | 同梱するGmailプラグイン。外部プロセスとして動くため、ToddCoreに依存しない |
 
 外部ライブラリは次を使う。
 
@@ -49,11 +48,12 @@ Swift Packageとして構成する。
 
 ## GUIの部品
 
-ウィンドウ、ツールバー、設定、タイムラインはSwiftUIで作る。次の3つはAppKitを使う。
+ウィンドウ、ツールバー、設定はSwiftUIで作る。次の4つはAppKitを使う。
 
 | 部品 | 実装 | 理由 |
 |---|---|---|
 | タスクツリー | `NSOutlineView` | 階層をまたぐ並べ替えと、外部からのドロップを細かく制御する |
+| タイムラインの一覧 | `NSTableView` | ツリー、編集欄、端末へのドラッグで、落とす先ごとに渡す内容を分ける |
 | Markdown編集 | `NSTextView`(TextKit 2) | 日本語入力を保ったまま、装飾と固定項目の開閉を実現する |
 | 端末 | SwiftTermの `LocalProcessTerminalView` | Claude CodeやCodexを子プロセスとして動かす |
 

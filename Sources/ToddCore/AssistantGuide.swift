@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 1
+    static let version = 4
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -95,10 +95,13 @@ public enum AssistantGuide {
         EOF
         todd task move <ID> --group today --json
         todd task link <ID> --url "https://example.com" --title "仕様" --json
+        todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
+        todd timeline show <項目のID> --json
         ```
 
         - オーナーが「このタスク」と言ったら、`todd current` で調べる。会話の途中で選択が変わることがあるので、そのたびに調べ直す。
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
+        - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
 
         ## 本文の書き方
 
@@ -139,7 +142,10 @@ public enum AssistantGuide {
             オーナーに質問を繰り返し、タスクの方針と完了条件を2人で合意できるまで詰める。
 
             1. `todd task show <ID> --json` で本文を読み、参考リンクも確認する。調べれば分かることは質問せずに調べる。
-            2. 質問を始める。答えによって次の質問が変わるものから、1度に1問ずつ聞く。質問には、自分の推奨する答えとその理由を添える。
+            2. 質問を始める。答えによって次の質問が変わるものから、1度に1問ずつ聞く。
+               - Claude Codeでは、質問に必ずAskUserQuestionツールを使う。応答の文章に質問を書いて終えない。手順4の合意、手順6のグループ、途中でやめるときの確認も同じである。ツールが見つからなければ、ToolSearchで `select:AskUserQuestion` を読み込む。
+               - 推奨する答えを最初の選択肢にして「(推奨)」と付け、理由を説明に書く。自由に答えてもらう質問でも、考えられる答えを選択肢にする。当てはまらなければ、オーナーは「Other」に書ける。
+               - AskUserQuestionがないAIでは、同じ役割のツールがあればそれを使い、なければ文章で聞く。
             3. 次のことが決まるまで続ける。
                - 何ができたら完了とするか
                - やらないこと
