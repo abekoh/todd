@@ -1,0 +1,55 @@
+# CLI設計
+
+`todd` は、GUIでできる操作をすべて提供する。
+
+## 共通の規則
+
+- `--json` を付けるとJSONで出力する。AI向けの指示では、常に付けるよう求める。
+- タスクはIDの全体か、一意に決まる末尾4文字以上で指定する。`current` と書くと、GUIで選択中のタスクになる。
+- 長い本文は `--body-file -` で標準入力から渡す。
+- 対話的な確認は出さない。確認が必要な操作は、オプションがなければエラーにする。
+
+| 終了コード | 意味 |
+|---|---|
+| 0 | 成功 |
+| 1 | 実行時のエラー |
+| 2 | 引数の誤り |
+| 3 | 対象が見つからない |
+| 4 | 明示的な指定が必要(未完了のサブタスクがあるなど) |
+
+## コマンド
+
+| コマンド | 内容 |
+|---|---|
+| `todd current` | 選択中のタスク |
+| `todd select <task>` | GUIの選択を変える |
+| `todd task list [--group G] [--waiting W] [--done-on DATE]` | 一覧 |
+| `todd task show <task>` | メタ情報と本文 |
+| `todd task add --title T [--group G] [--parent P] [--type Y] [--body-file F]` | 作成。グループの既定はDraft |
+| `todd task edit <task> [--title T] [--type Y] [--repository PATH] [--body-file F]` | 変更 |
+| `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する |
+| `todd task move <task> --group G [--before T \| --after T]` | 移動と並べ替え |
+| `todd task move <task> --parent P` | サブタスクにする |
+| `todd task done <task> [--with-subtasks]` | 完了 |
+| `todd task reopen <task>` | 完了の取り消し |
+| `todd task wait <task> ai\|others\|owner\|none` | 待ち状態の変更 |
+| `todd task link <task> --url U [--title T]` | 参考リンクの追加 |
+| `todd task delete <task>`、`todd task restore <task>` | ゴミ箱への移動と復元 |
+| `todd refresh [<task>]` | 状態の再チェック。ファイルを読み直し、herdrに作業場の状態を問い合わせる |
+| `todd group list\|add\|rename\|move\|delete` | グループの操作 |
+| `todd daily show\|edit [DATE]` | Daily Note |
+| `todd timeline list [--plugin P] [--favorite]` | タイムラインの一覧 |
+| `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
+| `todd timeline fetch [--plugin P]` | すぐに取得する |
+| `todd workspace start\|open\|clean <task>` | 作業場の作成、表示、片付け |
+| `todd grill start\|finish <task>` | Grillの開始と終了宣言 |
+| `todd draft start\|finish <task>` | AIによる内容作成の開始と終了宣言 |
+| `todd chat list\|new\|focus\|close` | チャットタブの操作 |
+| `todd hook stop\|notification` | チャットのAIのhookから呼ばれる内部用のコマンド |
+| `todd plugin list\|enable\|disable` | プラグインの操作 |
+| `todd config get\|set` | 設定 |
+| `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
+
+`--group` には `draft`、`today`、`tomorrow`、`later`、カスタムグループの名前かIDを指定する。`today` と `tomorrow` は予定日に変換して保存する。
+
+`task section` があるのは、AIが状況だけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたメモを消すおそれがある。
