@@ -21,7 +21,7 @@
 各Macのフォルダは `~/Library/Application Support/TODD` とする。
 
 ```text
-  local.json              machineId、同期フォルダの場所、選択中のタスク、ウィンドウの状態
+  local.json              machineId、選択中のタスク、ウィンドウの状態
   index.sqlite            Markdownから作る索引
   state.sqlite            タイムラインなどの記録
   locks/                  ロックファイル
@@ -29,7 +29,7 @@
   tmp/                    書き込み途中のファイル
 ```
 
-AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。追加したプラグインの場所は、4段階目で決める。
+AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインの場所は、4段階目で決める。
 
 worktreeはherdrが管理する場所に作られ、同期フォルダには入らない。
 

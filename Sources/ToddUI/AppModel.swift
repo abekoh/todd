@@ -43,7 +43,7 @@ public final class AppModel {
     @ObservationIgnored private var pendingRecords = 0
 
     public convenience init() throws {
-        let paths = try ToddPaths.resolve()
+        let paths = try ToddPaths.resolveForApp()
         try self.init(store: TaskStore(paths: paths), defaults: .standard, chat: ChatController(paths: paths))
     }
 

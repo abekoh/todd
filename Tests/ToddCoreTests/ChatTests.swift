@@ -126,6 +126,32 @@ import Testing
         #expect(host == ["HOME": "/h"])
     }
 
+    @Test func agentsCannotMoveTheDataFolder() throws {
+        let environment = ["TODD_LOCAL_DIR": paths.localRoot.path]
+        let folders = try ["old", "new", "evil"].map { name in
+            let url = paths.localRoot.deletingLastPathComponent().appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url.standardizedFileURL.path
+        }
+        func current() throws -> String { try ToddPaths.resolve(environment: environment).dataRoot.path }
+
+        // 以前の版の設定は、アプリの起動時に引き継ぐ。
+        try LocalStateFile(localRoot: paths.localRoot).update { $0.dataRoot = folders[0] }
+        #expect(try ToddPaths.resolveForApp(environment: environment).dataRoot.path == folders[0])
+        // そのあとは、AIが書き込めるlocal.jsonを変えても動かない。
+        try LocalStateFile(localRoot: paths.localRoot).update { $0.dataRoot = folders[2] }
+        #expect(try ToddPaths.resolveForApp(environment: environment).dataRoot.path == folders[0])
+        try ToddPaths.setDataRoot(folders[1], environment: environment)
+        #expect(try current() == folders[1])
+    }
+
+    @Test func ignoresTheOldSettingWhenTheDefaultFolderIsUsed() throws {
+        let environment = ["TODD_LOCAL_DIR": paths.localRoot.path]
+        let standard = try ToddPaths.resolveForApp(environment: environment).dataRoot
+        try LocalStateFile(localRoot: paths.localRoot).update { $0.dataRoot = "/" }
+        #expect(try ToddPaths.resolveForApp(environment: environment).dataRoot == standard)
+    }
+
     @Test func installsTheGuideWithoutTouchingTheOwnersFiles() throws {
         #expect(try AssistantGuide.install(paths).isEmpty)
         let skill = paths.dataRoot.appending(path: ".claude/skills/todd-grill/SKILL.md")
