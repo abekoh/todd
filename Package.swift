@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "ToddCore", targets: ["ToddCore"]),
         .executable(name: "todd", targets: ["ToddCLI"]),
+        .executable(name: "ToddApp", targets: ["ToddApp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
@@ -28,6 +29,9 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
+        .target(name: "ToddUI", dependencies: ["ToddCore"]),
+        .executableTarget(name: "ToddApp", dependencies: ["ToddUI"]),
+        .testTarget(name: "ToddUITests", dependencies: ["ToddUI"]),
         .testTarget(name: "ToddCoreTests", dependencies: ["ToddCore"]),
         .testTarget(name: "ToddCLITests", dependencies: ["ToddCLI"]),
     ]

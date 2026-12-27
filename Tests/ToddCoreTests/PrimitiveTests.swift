@@ -147,6 +147,43 @@ struct SeededGenerator: RandomNumberGenerator {
         #expect(body == .template)
     }
 
+    @Test func mergesChangesToDifferentParts() throws {
+        var base = TaskBody.template
+        try base.setSection(.goal, to: "元")
+        var mine = base, theirs = base
+        mine.setMemo("自分のメモ")
+        try mine.setSection(.goal, to: "自分")
+        try theirs.setSection(.goal, to: "相手")
+        try theirs.setSection(.situation, to: "AIが更新")
+        let merged = mine.merging(theirs, base: base)
+        #expect(merged.memo == "自分のメモ")
+        #expect(merged.section(.goal) == "自分")
+        #expect(merged.section(.situation) == "AIが更新")
+        #expect(base.merging(theirs, base: base) == theirs)
+        #expect(mine.merging(base, base: base) == mine)
+    }
+
+    @Test func fixedPartEndsAfterSeparator() throws {
+        #expect(TaskBody.template.fixedPartLength == TaskBody.template.text.utf16.count - 1)
+        #expect(TaskBody("本文だけ").fixedPartLength == nil)
+        #expect(TaskBody("## ログ\n---").fixedPartLength == nil)
+        #expect(TaskBody("## ログ\n🎉\n---\nメモ").fixedPartLength == 13)
+    }
+
+    @Test func linkLabelsFollowTitles() {
+        let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
+        let body = TaskBody("[[\(id)|古い]] [[\(id)]] [[メモ]]")
+        #expect(body.updatingLinkLabels { _ in "新[1]" }.text == "[[\(id)|新 1]] [[\(id)|新 1]] [[メモ]]")
+        #expect(body.updatingLinkLabels { _ in nil } == body)
+    }
+
+    @Test func readsReferenceLinks() throws {
+        var body = TaskBody.template
+        try body.setSection(.links, to: "- [資料\\[1\\]](https://example.com/a_%28b%29)\n- 文字だけ\n- [相対](a.md)")
+        #expect(body.referenceLinks.map(\.title) == ["資料[1]"])
+        #expect(body.referenceLinks.map(\.url.absoluteString) == ["https://example.com/a_%28b%29"])
+    }
+
     @Test func findsTaskLinks() {
         let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
         #expect(TaskBody("[[\(id)|UI]] と [[\(id)]] と [[メモ]]").linkedTaskIDs == [id])

@@ -1,0 +1,95 @@
+import AppKit
+import ToddCore
+
+/// 記法の文字を残したまま、Markdownに装飾を付ける。
+@MainActor
+enum MarkdownStyler {
+    static let taskLinkScheme = "todd-task"
+
+    static let baseAttributes: [NSAttributedString.Key: Any] = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+        return [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    }()
+
+    private static let heading = expression("^(#{1,6})[ \\t]+.*$")
+    private static let marker = expression("^[ \\t]*([-*+]|\\d+[.)])[ \\t]+(\\[[ xX]\\][ \\t])?")
+    private static let quote = expression("^[ \\t]*>.*$")
+    private static let rule = expression("^---[ \\t]*$")
+    private static let comment = expression("<!--[\\s\\S]*?-->")
+    private static let bold = expression("(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1")
+    private static let inlineCode = expression("(`+)[^`\\n]+?\\1")
+    private static let link = expression("\\[((?:\\\\.|[^\\]\\\\\\n])*)\\]\\(([^\\s()]+)\\)")
+    private static let bareURL = expression("(?<![(\\w])https?://[^\\s<>()「」、。]+")
+    private static let taskLink = expression("\\[\\[([0-9a-f-]{36})\\|([^\\]\\n]*)\\]\\]")
+    private static let fence = expression("^ {0,3}(```+|~~~+)[^\\n]*\\n[\\s\\S]*?(?:^ {0,3}\\1[ \\t]*$|\\z)")
+
+    /// 装飾を付け直し、見えなくした範囲(タスクのリンクのID)を返す。
+    @discardableResult
+    static func apply(to storage: NSTextStorage) -> [NSRange] {
+        let text = storage.string
+        let all = NSRange(location: 0, length: storage.length)
+        var concealed: [NSRange] = []
+
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        storage.setAttributes(baseAttributes, range: all)
+
+        func each(_ expression: NSRegularExpression, _ body: (NSTextCheckingResult) -> Void) {
+            expression.enumerateMatches(in: text, range: all) { match, _, _ in match.map(body) }
+        }
+        func dim(_ range: NSRange) {
+            storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: range)
+        }
+
+        each(heading) { match in
+            let size: CGFloat = [20, 16, 15][min(match.range(at: 1).length, 3) - 1]
+            storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: size), range: match.range)
+            dim(match.range(at: 1))
+        }
+        each(marker) { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: $0.range) }
+        each(quote) { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: $0.range) }
+        each(rule) { dim($0.range) }
+        each(bold) { match in
+            storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 14), range: match.range(at: 2))
+        }
+        each(link) { match in
+            guard let url = URL(string: (text as NSString).substring(with: match.range(at: 2))), url.scheme != nil else { return }
+            dim(match.range)
+            storage.addAttribute(.link, value: url, range: match.range(at: 1))
+        }
+        each(bareURL) { match in
+            guard let url = URL(string: (text as NSString).substring(with: match.range)) else { return }
+            storage.addAttribute(.link, value: url, range: match.range)
+        }
+        each(taskLink) { match in
+            let id = (text as NSString).substring(with: match.range(at: 1))
+            let label = match.range(at: 2)
+            guard label.length > 0, let url = URL(string: "\(taskLinkScheme):\(id)") else { return }
+            let opening = NSRange(location: match.range.location, length: label.location - match.range.location)
+            let closing = NSRange(location: NSMaxRange(label), length: 2)
+            for range in [opening, closing] {
+                storage.addAttributes([.font: NSFont.systemFont(ofSize: 0.01), .foregroundColor: NSColor.clear], range: range)
+                concealed.append(range)
+            }
+            storage.addAttribute(.link, value: url, range: label)
+        }
+        let code: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+            .foregroundColor: NSColor.labelColor, .backgroundColor: NSColor.quaternarySystemFill,
+        ]
+        for expression in [inlineCode, fence] {
+            each(expression) { match in
+                storage.removeAttribute(.link, range: match.range)
+                storage.addAttributes(code, range: match.range)
+                concealed.removeAll { NSIntersectionRange($0, match.range).length > 0 }
+            }
+        }
+        each(comment) { dim($0.range) }
+        return concealed
+    }
+
+    private static func expression(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+    }
+}

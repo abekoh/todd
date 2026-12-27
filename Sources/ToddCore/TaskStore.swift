@@ -44,6 +44,12 @@ public final class TaskStore: Sendable {
         index = try TaskIndex(file: paths.index, folder: paths.tasks)
     }
 
+    /// 保存先のフォルダを作る。ファイルの監視を始める前に呼ぶ。
+    public func prepare() throws {
+        try FileManager.default.createDirectory(at: paths.tasks, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: paths.daily, withIntermediateDirectories: true)
+    }
+
     // MARK: 読み取り
 
     public func snapshot() throws -> TaskSnapshot {
@@ -96,6 +102,23 @@ public final class TaskStore: Sendable {
             if let repository = edit.repository { file.item.repository = repository.isEmpty ? nil : repository }
             if let body = edit.body { file.body = TaskBody(body) }
         }
+    }
+
+    /// 編集画面の内容を保存する。`base` は編集を始めたときの本文で、その後にほかで変わった項目は残す。
+    public func saveBody(_ id: String, _ mine: TaskBody, base: TaskBody) throws -> TaskBody {
+        var saved = mine
+        _ = try update(id) { file, _ in
+            saved = mine.merging(file.body, base: base)
+            file.body = saved
+        }
+        return saved
+    }
+
+    /// 保存できなかった編集内容を、このMacのフォルダに残す。
+    public func rescue(_ text: String) throws -> URL {
+        let url = paths.localRoot.appending(path: "recovered/\(UUIDv7.generate(at: now())).md")
+        try Files.write(Data(text.utf8), to: url, temporary: paths.temporary)
+        return url
     }
 
     @discardableResult

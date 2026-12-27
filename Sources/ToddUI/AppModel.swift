@@ -1,0 +1,287 @@
+import AppKit
+import Observation
+import ToddCore
+
+struct NewTaskRequest: Identifiable {
+    let id = UUID()
+    /// サブタスクを作る場合の親
+    var parent: TaskItem?
+}
+
+struct GroupNameRequest: Identifiable {
+    let id = UUID()
+    /// 名前を変えるグループ。`nil` なら新しく作る。
+    var group: GroupDefinition?
+}
+
+@MainActor
+@Observable
+public final class AppModel {
+    private(set) var snapshot: TaskSnapshot?
+    private(set) var tree: [GroupNode] = []
+    private(set) var problems: [FileProblem] = []
+    private(set) var deletedTasks: [TaskItem] = []
+    private(set) var selection: OutlineKey?
+
+    var newTask: NewTaskRequest?
+    var groupName: GroupNameRequest?
+    /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
+    var pendingCompletion: TaskItem?
+    var errorMessage: String?
+
+    let editor: EditorController
+
+    @ObservationIgnored private let service: TaskService
+    @ObservationIgnored private var watcher: FolderWatcher?
+    @ObservationIgnored private var observer: StateChangeObserver?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var needsRefresh = false
+    /// `todd select` による変更と、自分が書いた値とを見分けるための記録
+    @ObservationIgnored private var recordedSelection: String?
+    @ObservationIgnored private var pendingRecords = 0
+
+    public convenience init() throws {
+        try self.init(store: TaskStore(paths: ToddPaths.resolve()), defaults: .standard)
+    }
+
+    init(store: TaskStore, defaults: UserDefaults) throws {
+        service = TaskService(store: store)
+        editor = EditorController(service: service, defaults: defaults)
+        try store.prepare()
+        recordedSelection = try store.selectedTask()
+
+        editor.openTask = { [weak self] id in self?.select(.task(id)) }
+        editor.openLink = { [weak self] url in self?.openLink(url) }
+        editor.titleOfTask = { [weak self] id in self?.snapshot?[id]?.title }
+        editor.reportError = { [weak self] error in self?.report(error) }
+        watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in self?.setNeedsRefresh() }
+        observer = StateChangeObserver { [weak self] in self?.readSelection() }
+        // 日付の切り替えと、スリープからの復帰に気付くために、定期的に読み直す。
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setNeedsRefresh() }
+        }
+    }
+
+    public func start() async {
+        await refresh()
+        if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
+        await loadDeletedTasks()
+    }
+
+    public func prepareToQuit() async {
+        await editor.prepareToQuit()
+    }
+
+    // MARK: 読み込み
+
+    private func setNeedsRefresh() {
+        Task { await refresh() }
+    }
+
+    /// 重なった要求はまとめ、最後の要求より後の状態を必ず読む。
+    func refresh() async {
+        needsRefresh = true
+        if let refreshing { return await refreshing.value }
+        let task = Task { @MainActor in
+            while needsRefresh {
+                needsRefresh = false
+                await load()
+            }
+            refreshing = nil
+        }
+        refreshing = task
+        await task.value
+    }
+
+    private func load() async {
+        do {
+            let (snapshot, problems) = try await service.perform { (try $0.snapshot(), try $0.problems()) }
+            let tree = snapshot.tree()
+            self.snapshot = snapshot
+            if tree != self.tree { self.tree = tree }
+            if problems != self.problems { self.problems = problems }
+        } catch {
+            report(error)
+            return
+        }
+        if case .task(let id) = selection, snapshot?[id] == nil { selection = nil }
+        await editor.open(document(for: selection))
+        await editor.reloadIfChanged()
+    }
+
+    private func loadDeletedTasks() async {
+        deletedTasks = (try? await service.perform { try $0.deletedTasks() }) ?? []
+    }
+
+    // MARK: 選択
+
+    var selectedTask: TaskItem? {
+        guard case .task(let id) = selection else { return nil }
+        return snapshot?[id]
+    }
+
+    /// 選んだ行で開く文書。日付のない見出しでは `nil` を返す。
+    func document(for key: OutlineKey?) -> EditorDocument? {
+        switch key {
+        case .task(let id): .task(id)
+        case .day(let date): .daily(date)
+        case .group(let group): snapshot?.date(of: group).map(EditorDocument.daily)
+        case nil: nil
+        }
+    }
+
+    func select(_ key: OutlineKey?) {
+        if case .task(let id) = key, snapshot?[id] == nil {
+            errorMessage = "リンク先のタスクが見つかりません"
+            return
+        }
+        guard key != selection else { return }
+        selection = key
+        let id: String? = if case .task(let id) = key { id } else { nil }
+        pendingRecords += 1
+        recordedSelection = id
+        Task {
+            defer { pendingRecords -= 1 }
+            await editor.open(document(for: key))
+            await attempt { try $0.selectTask(id) }
+        }
+    }
+
+    private func readSelection() {
+        guard pendingRecords == 0 else { return }
+        Task {
+            guard let id = try? await service.perform({ try $0.selectedTask() }),
+                  pendingRecords == 0, id != recordedSelection else { return }
+            await refresh()
+            guard snapshot?[id] != nil else { return }
+            select(.task(id))
+        }
+    }
+
+    // MARK: 操作
+
+    func addTask(title: String, parent: String?) {
+        run { store in
+            let item = try store.add(title: title, to: parent.map { .parent($0) } ?? .group(.builtIn(.draft)))
+            return .task(item.id)
+        }
+    }
+
+    func rename(_ id: String, to title: String) { run { _ = try $0.edit(id, .init(title: title)) } }
+    func setType(_ id: String, _ type: String) { run { _ = try $0.edit(id, .init(type: type)) } }
+    func setWaiting(_ id: String, _ waiting: WaitingState?) { run { _ = try $0.setWaiting(id, waiting) } }
+    func reopen(_ id: String) { run { _ = try $0.reopen(id) } }
+
+    func complete(_ item: TaskItem) {
+        if snapshot?.subtasks(of: item.id).contains(where: { !$0.isDone }) == true {
+            pendingCompletion = item
+        } else {
+            complete(item.id, includingSubtasks: false)
+        }
+    }
+
+    func complete(_ id: String, includingSubtasks: Bool) {
+        run { _ = try $0.complete(id, includingSubtasks: includingSubtasks) }
+    }
+
+    func toggleSelectedTask() {
+        guard let item = selectedTask else { return }
+        item.isDone ? reopen(item.id) : complete(item)
+    }
+
+    /// 詳細のボタンで送れるグループ。Draftのタスクだけが対象になる。
+    ///
+    /// サブタスクは親と同じグループに表示され、単独で送ると親から外れるため、含めない。
+    func sendTargets(for item: TaskItem) -> [GroupDefinition] {
+        guard let snapshot, !item.isDone, item.parent == nil, snapshot.group(of: item) == .builtIn(.draft) else { return [] }
+        return [BuiltInGroup.today, .tomorrow, .later].compactMap { target in
+            snapshot.configuration.groups.first { $0.id == .builtIn(target) }
+        }
+    }
+
+    func send(_ id: String, to group: GroupID) { run { _ = try $0.move(id, to: .group(group)) } }
+
+    func perform(_ plan: DropPlan, moving id: String) {
+        let destination: TaskStore.Destination = switch plan.destination {
+        case .group(let group): .group(group)
+        case .parent(let parent): .parent(parent)
+        }
+        let position: TaskStore.Position = switch plan.position {
+        case .last: .last
+        case .before(let target): .before(target)
+        }
+        run { _ = try $0.move(id, to: destination, at: position) }
+    }
+
+    func delete(_ id: String) {
+        Task {
+            // 編集中の内容も一緒にゴミ箱へ入るように、先に保存する。
+            await editor.flush()
+            await attempt { try $0.delete(id) }
+            await refresh()
+            await loadDeletedTasks()
+        }
+    }
+
+    func restore(_ id: String) {
+        Task {
+            await attempt { _ = try $0.restore(id) }
+            await refresh()
+            await loadDeletedTasks()
+            if snapshot?[id] != nil { select(.task(id)) }
+        }
+    }
+
+    func saveGroup(_ group: GroupDefinition?, name: String) {
+        run { store in
+            if let group { try store.renameGroup(group.id, to: name) } else { try store.addGroup(name: name) }
+        }
+    }
+
+    func deleteGroup(_ id: GroupID) { run { try $0.deleteGroup(id) } }
+
+    func typeDefinition(_ id: String) -> TypeDefinition {
+        let types = snapshot?.configuration.types ?? TypeDefinition.builtIn
+        return types.first { $0.id == id } ?? types.first { $0.id == TypeDefinition.other }!
+    }
+
+    private func run(_ work: @escaping @Sendable (TaskStore) throws -> Void) {
+        Task {
+            await attempt(work)
+            await refresh()
+        }
+    }
+
+    /// 実行し、返された行を選ぶ。
+    private func run(_ work: @escaping @Sendable (TaskStore) throws -> OutlineKey) {
+        Task {
+            let key = await attempt(work)
+            await refresh()
+            if let key { select(key) }
+        }
+    }
+
+    @discardableResult
+    private func attempt<Value: Sendable>(_ work: @escaping @Sendable (TaskStore) throws -> Value) async -> Value? {
+        do {
+            return try await service.perform(work)
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    private func report(_ error: any Error) {
+        errorMessage = (error as? ToddError)?.message ?? error.localizedDescription
+    }
+
+    /// 本文のリンクを開く。外部のURLを開く処理は、必ずここを通す。
+    func openLink(_ url: URL) {
+        guard ExternalLink.isAllowed(url) else {
+            errorMessage = "安全のため、この種類のリンクは開きません: \(url.absoluteString)"
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+}
