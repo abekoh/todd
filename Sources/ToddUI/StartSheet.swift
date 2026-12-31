@@ -4,8 +4,10 @@ import ToddCore
 
 struct StartRequest: Identifiable {
     let item: TaskItem
-    /// 最初に入れておくリポジトリ。タスクの設定か、親タスクの設定
+    /// 最初に入れておくリポジトリ。タスクか親タスクに書かれていて、オーナーがこのMacで使ったことのある場所
     let repository: String?
+    /// タスクに書かれているが、このMacではまだ使っていない場所。AIや別の端末が書いた可能性があるので、欄には入れない。
+    var suggestion: String?
     /// すでにある作業場。場所は選び直せない。
     var workspace: Workspace?
     var id: String { item.id }
@@ -61,6 +63,16 @@ struct StartSheet: View {
             HStack {
                 TextField("リポジトリの場所", text: $path)
                 Button("選択…", action: choose)
+            }
+            if let suggestion = request.suggestion, path != suggestion {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("タスクに書かれている場所は、このMacではまだ使っていません", systemImage: "hand.raised.fill")
+                    HStack {
+                        Text(Plugin.visible(suggestion)).font(.callout.monospaced()).textSelection(.enabled).lineLimit(3)
+                        Button("この場所を使う") { path = suggestion }.controlSize(.small)
+                    }
+                }
+                .font(.callout)
             }
             if !path.isEmpty, !isRepository {
                 Label("Gitリポジトリが見つかりません", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)

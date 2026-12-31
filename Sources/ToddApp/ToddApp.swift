@@ -23,6 +23,8 @@ struct ToddApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 860)
         .commands { TaskMenu(model: delegate.model) }
+
+        Settings { if let model = delegate.model { SettingsView(model: model) } }
     }
 }
 

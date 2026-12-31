@@ -292,20 +292,8 @@ struct PluginCommand: ParsableCommand {
 
         func run() throws {
             try PluginCommand.update(plugin, output) { timeline, plugin in
-                guard let setting = plugin.manifest.settings?.first(where: { $0.key == key }) else {
-                    let known = (plugin.manifest.settings ?? []).map(\.key).joined(separator: "、")
-                    throw ToddError(.notFound, "設定が見つかりません: \(key)(\(known))")
-                }
-                let text = try value.map { try setting.parse($0).text }
-                let store = timeline.context.store
-                let state = PluginApprovals.state(plugin.id, try timeline.approvals.read(), try store.configuration().plugins)
-                try store.updateConfiguration { $0.plugins[plugin.id, default: PluginConfiguration()].settings[key] = text }
-                // 有効なまま自分で変えた設定は、あらためて確認しない。チャットのAIが変えたときは、オーナーの確認を待つ。
-                // 同時にほかから変えられた設定まで認めないように、承認済みの設定に、この変更だけを加える。
-                guard plugin.manifest.type == .timeline, state == .enabled, ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil,
-                    var approved = try timeline.approvals.read()[plugin.id] else { return }
-                approved[key] = text
-                try timeline.approvals.approve(plugin.id, PluginConfiguration(settings: approved))
+                let isOwner = ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil
+                try timeline.approvals.change(plugin, key, to: value, in: timeline.context.store, isOwner: isOwner)
             }
         }
     }

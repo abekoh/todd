@@ -326,7 +326,8 @@ extension Scratch {
         await model.start()
         defer { chat.stop() }
         model.requestStart(child)
-        #expect(model.startRequest?.repository == repository.path)
+        // 書かれているだけの場所は、欄に入れずに示す。
+        #expect(model.startRequest?.repository == nil && model.startRequest?.suggestion == repository.path)
         // 記録だけを書き換えても、認めていないリポジトリでは始まらない。
         chat.startWork(parent.id, agent: .claude, model: nil, effort: nil)
         #expect(await eventually { tab(.work).flatMap { chat.stopped[$0.id] }?.contains("確認していないリポジトリ") == true })

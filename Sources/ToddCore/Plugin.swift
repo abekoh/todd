@@ -55,6 +55,9 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         let `default`: PluginValue?
         public let choices: [String]?
 
+        /// いまの値。設定になければ既定の値で、それもなければ空にする。
+        public func text(in configuration: PluginConfiguration) -> String { configuration.settings[key] ?? `default`?.text ?? "" }
+
         /// 設定に書かれた文字列を、型に合わせて解釈する。
         public func parse(_ text: String) throws -> PluginValue {
             let value: PluginValue? = switch type {

@@ -416,6 +416,22 @@ enum StateDatabase {
                 table.add(column: "verdict", .text)
             }
         }
+        migrator.registerMigration("sync") { db in
+            // ほかのMacの記録と、お気に入りとタスクを別々に比べるための時刻
+            try db.alter(table: "timeline_marks") { table in
+                table.add(column: "favoriteAt", .datetime)
+                table.add(column: "taskAt", .datetime)
+            }
+            try db.execute(sql: "UPDATE timeline_marks SET favoriteAt = updatedAt, taskAt = CASE WHEN task IS NULL THEN NULL ELSE updatedAt END")
+            try db.create(table: "sync_state") { table in
+                table.primaryKey("machine", .text)
+                table.column("fingerprint", .text).notNull()
+                table.column("name", .text)
+                table.column("exportedAt", .datetime)
+                table.column("syncedAt", .datetime).notNull()
+                table.column("error", .text)
+            }
+        }
         return migrator
     }
 }

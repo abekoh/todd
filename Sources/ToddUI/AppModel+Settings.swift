@@ -1,0 +1,79 @@
+import AppKit
+import ToddCore
+
+/// 設定画面の操作
+extension AppModel {
+    /// TODDが使う外部のコマンドと、その場所
+    struct RequiredCommand: Identifiable, Equatable {
+        let name: String
+        let purpose: String
+        /// 見つからなければ `nil`
+        let path: String?
+        var id: String { name }
+    }
+
+    var configuration: Configuration { snapshot?.configuration ?? Configuration() }
+    var appearance: AppearanceConfiguration { configuration.appearance }
+
+    func configure(_ change: @escaping @Sendable (inout Configuration) -> Void) { run { try $0.updateConfiguration(change) } }
+
+    /// 一覧で並べ替えた結果を保存する。
+    func moveGroups(from source: IndexSet, to destination: Int) {
+        let groups = configuration.groups
+        guard let index = source.first, groups.indices.contains(index), destination != index, destination != index + 1 else { return }
+        let id = groups[index].id, target = groups.indices.contains(destination) ? groups[destination].id : nil
+        run { try $0.moveGroup(id, before: target) }
+    }
+
+    func saveType(_ type: TypeDefinition, isNew: Bool) { run { try isNew ? $0.addType(type) : $0.updateType(type) } }
+    func deleteType(_ id: String) { run { try $0.deleteType(id) } }
+
+    /// プラグインの設定を変える。`text` が `nil` なら既定に戻す。
+    func setPlugin(_ plugin: Plugin, _ key: String, to text: String?) {
+        let approvals = PluginApprovals(paths: paths)
+        Task {
+            await attempt { try approvals.change(plugin, key, to: text, in: $0, isOwner: true) }
+            // 承認の記録を先に読み、変更の確認を求める表示が一瞬出ないようにする。
+            await timeline.reload()
+            await refresh()
+        }
+    }
+
+    func requiredCommands(in environment: [String: String]) -> [RequiredCommand] {
+        var commands = [("claude", "Claude Codeのチャットと作業"), ("codex", "Codexのチャットと作業"), ("git", "リポジトリでの作業")]
+        for plugin in timeline.catalog.timeline + chat.terminalPlugins {
+            for name in plugin.manifest.requires ?? [] where !commands.contains(where: { $0.0 == name }) {
+                commands.append((name, "\(plugin.name)プラグイン"))
+            }
+        }
+        return commands.map { RequiredCommand(name: $0.0, purpose: $0.1, path: AgentEnvironment.locate($0.0, in: environment)) }
+    }
+
+    /// 環境変数で保存先を決めているときは、記録を変えても使われない。
+    var canChangeDataRoot: Bool { ProcessInfo.processInfo.environment["TODD_DATA_DIR"] == nil }
+
+    /// 保存先を変え、新しい保存先で開き直す。
+    func changeDataRoot(to folder: URL) {
+        do {
+            try ToddPaths.setDataRoot(folder.path)
+            try Self.relaunchAfterQuitting()
+        } catch {
+            return report(error)
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// 2つのアプリが同時に動かないように、終了を待ってから開く。
+    private static func relaunchAfterQuitting() throws {
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = [
+            "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"",
+            "sh", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath,
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+}

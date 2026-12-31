@@ -17,6 +17,7 @@ final class ChatController {
         let configuration: PluginConfiguration?
         /// 止めることになるAI。いまのプラグインに尋ねられなければ `nil`。
         let running: [String]?
+        let isFromSettings: Bool
     }
 
     private(set) var tabs: [ChatTab] = []
@@ -56,7 +57,7 @@ final class ChatController {
     @ObservationIgnored private var environment: [String: String]?
     @ObservationIgnored private var isConnecting = false
     /// 最後に接続を試みたときに選ばれていたプラグイン
-    @ObservationIgnored private var choice: TerminalSelection.Choice?
+    private var choice: TerminalSelection.Choice?
     @ObservationIgnored private var nextArrange = Date.distantPast
     @ObservationIgnored private var arranged: [String: String] = [:]
     @ObservationIgnored private var lastFailure: String?
@@ -352,12 +353,12 @@ final class ChatController {
     }
 
     /// 切り替えてよいかを、動いているAIを示して確かめる。
-    func requestSwitch(to plugin: Plugin, _ configuration: PluginConfiguration?) {
+    func requestSwitch(to plugin: Plugin, _ configuration: PluginConfiguration?, fromSettings: Bool = false) {
         guard let environment else { return }
         let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
         Task {
             let running = try? await background { try runtime.runningNames() }
-            switchRequest = SwitchRequest(plugin: plugin, configuration: configuration, running: running)
+            switchRequest = SwitchRequest(plugin: plugin, configuration: configuration, running: running, isFromSettings: fromSettings)
         }
     }
 
@@ -417,8 +418,12 @@ final class ChatController {
 
     /// このMacで使える端末のプラグイン
     @ObservationIgnored private(set) lazy var terminalPlugins = PluginCatalog(paths: paths).terminals
-    /// 使っている端末のプラグイン
-    var terminalPlugin: String? { (try? TerminalSelection(paths: paths).read())?.plugin }
+    /// 使うと決めたプラグインと、そのときの設定
+    var terminalChoice: TerminalSelection.Choice? {
+        _ = choice // 切り替わったときに、表示を更新するため
+        return try? TerminalSelection(paths: paths).read()
+    }
+    var terminalPlugin: String? { terminalChoice?.plugin }
 
     var selectedTab: ChatTab? { tabs.first { $0.id == selection } }
 

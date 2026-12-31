@@ -6,6 +6,7 @@ public struct MainView: View {
     @Bindable var model: AppModel
 
     @State private var columns = NavigationSplitViewVisibility.all
+    @Environment(\.controlActiveState) private var activeState
     @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     public init(model: AppModel) {
@@ -23,6 +24,8 @@ public struct MainView: View {
             SidePaneLayout(isPresented: showsTimeline) {
                 BottomPaneLayout {
                     DetailView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(model.appearance.textStyle)
+                        .background(Color(nsColor: model.appearance.background))
                 } bottom: {
                     ChatView(model: model)
                 }
@@ -45,9 +48,22 @@ public struct MainView: View {
         } message: { item in
             Text("「\(item.title)」のサブタスクも、すべて完了にしますか？")
         }
-        .alert(
+        .errorAlert(model, inSettings: false)
+        .tint(model.appearance.accentColor.map(Color.init(nsColor:)))
+        .onChange(of: model.appearance, initial: true) {
+            NSApp?.appearance = model.appearance.systemAppearance
+            model.editor.appearance = model.appearance
+        }
+        .onChange(of: activeState, initial: true) { if activeState == .key { model.isSettingsActive = false } }
+    }
+}
+
+extension View {
+    /// 操作の失敗を、操作したウィンドウに出す。
+    func errorAlert(_ model: AppModel, inSettings: Bool) -> some View {
+        alert(
             "操作を完了できませんでした",
-            isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }),
+            isPresented: Binding { model.errorMessage != nil && model.showsErrorInSettings == inSettings } set: { if !$0 { model.errorMessage = nil } },
             presenting: model.errorMessage
         ) { _ in
             Button("OK") {}
@@ -126,7 +142,8 @@ private struct SidebarView: View {
     @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, selection: model.selection, drafts: model.chat.draftStates)
+        TaskOutlineView(model: model, tree: model.tree, selection: model.selection, drafts: model.chat.draftStates, appearance: model.appearance)
+            .background { if let sidebar { sidebar.ignoresSafeArea() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Divider()
@@ -146,9 +163,11 @@ private struct SidebarView: View {
                     .buttonStyle(.borderless)
                     .padding(10)
                 }
-                .background(.bar)
+                .background(sidebar.map(AnyShapeStyle.init) ?? AnyShapeStyle(.bar))
             }
     }
+
+    private var sidebar: Color? { model.appearance.sidebar.map(Color.init(nsColor:)) }
 }
 
 private struct ProblemsButton: View {
@@ -206,14 +225,14 @@ private struct DraftStatus: View {
             switch state {
             case .running:
                 if let tab = model.chat.draftTab(of: item.id), tab.needsPermission || model.chat.isWaitingToStart(tab) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                    Image(systemName: "hand.raised.fill").foregroundStyle(Color(nsColor: model.appearance.attention))
                     Text("AIが確認を待っています")
                 } else {
                     ProgressView().controlSize(.small)
                     Text("AIが作成中")
                 }
             case .failed:
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: model.appearance.attention))
                 Text("AIによる作成に失敗しました")
                 Button("やり直す") { model.chat.startDraft(item.id, agent: model.agent) }
             }
@@ -411,7 +430,7 @@ private struct NewTaskSheet: View {
     }
 }
 
-private struct GroupNameSheet: View {
+struct GroupNameSheet: View {
     let model: AppModel
     let request: GroupNameRequest
     @State private var name = ""

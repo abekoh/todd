@@ -41,6 +41,24 @@ public struct PluginApprovals: Sendable {
         try update { $0[id] = configuration?.settings ?? [:] }
     }
 
+    /// 設定を変える。`text` が `nil` なら既定に戻す。
+    ///
+    /// 有効なままオーナーが変えた設定は、あらためて確認しない。チャットのAIが変えたときは、オーナーの確認を待つ。
+    /// 端末のプラグインでは、切り替えの操作をするまで反映しない。
+    public func change(_ plugin: Plugin, _ key: String, to text: String?, in store: TaskStore, isOwner: Bool) throws {
+        guard let setting = plugin.manifest.settings?.first(where: { $0.key == key }) else {
+            let known = (plugin.manifest.settings ?? []).map(\.key).joined(separator: "、")
+            throw ToddError(.notFound, "設定が見つかりません: \(key)(\(known))")
+        }
+        let text = try text.map { try setting.parse($0).text }
+        let state = Self.state(plugin.id, try read(), try store.configuration().plugins)
+        try store.updateConfiguration { $0.plugins[plugin.id, default: PluginConfiguration()].settings[key] = text }
+        // 同時にほかから変えられた設定まで認めないように、承認済みの設定に、この変更だけを加える。
+        guard plugin.manifest.type == .timeline, state == .enabled, isOwner, var approved = try read()[plugin.id] else { return }
+        approved[key] = text
+        try approve(plugin.id, PluginConfiguration(settings: approved))
+    }
+
     public func revoke(_ id: String) throws { try update { $0[id] = nil } }
 
     private func update(_ change: (inout [String: [String: String]]) -> Void) throws {

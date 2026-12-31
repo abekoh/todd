@@ -6,22 +6,30 @@ import Foundation
 /// worktreeを作るとリポジトリのhookが動き、AIもその中の設定を読むので、オーナーが選んだ場所だけを使う。
 public struct RepositoryApprovals: Sendable {
     private let folder: URL
+    private let shared: [URL]
     private var url: URL { folder.appending(path: "repositories.json") }
 
-    public init(paths: ToddPaths) { folder = ToddPaths.protectedSettings(paths.localRoot) }
+    public init(paths: ToddPaths) {
+        folder = ToddPaths.protectedSettings(paths.localRoot)
+        shared = [paths.dataRoot, paths.localRoot]
+    }
 
     /// 認めたリポジトリの、このMacでの場所。
+    /// 認めたあとでリンクに差し替えられた場所は、認めていないものとして扱う。
     public func path(of repository: String) throws -> String? {
-        guard let path = try read()[repository], Self.isRepository(path) else { return nil }
+        guard let path = try read()[repository], Self.isRepository(path), Self.canonical(path) == path, !isShared(path) else { return nil }
         return path
     }
 
-    /// オーナーが認めた場所か。
-    func isApproved(path: String) throws -> Bool { try read().values.contains(path) && Self.isRepository(path) }
-
+    /// リンクの先があとで変わっても別の場所を使わないように、たどった先の場所を記録する。
     public func approve(_ repository: String, at path: String) throws {
-        let path = Self.expand(path)
-        guard Self.isRepository(path) else { throw ToddError(.invalidInput, "Gitリポジトリではありません: \(path)") }
+        let expanded = Self.expand(path)
+        guard Self.isRepository(expanded), let path = Self.canonical(expanded) else {
+            throw ToddError(.invalidInput, "Gitリポジトリではありません: \(expanded)")
+        }
+        guard !isShared(path) else {
+            throw ToddError(.invalidInput, "TODDのデータのフォルダにあるリポジトリは使えません: \(path)")
+        }
         try FileLock.withLock(at: folder.appending(path: "repositories.lock")) {
             var content = try read()
             content[repository] = path
@@ -29,6 +37,22 @@ public struct RepositoryApprovals: Sendable {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             try Files.write(encoder.encode(content), to: url, temporary: folder)
         }
+    }
+
+    /// AIや別の端末も書き込める場所か。hookなどを後から差し替えられるので、`.git` がリンクなら、その先も調べる。
+    private func isShared(_ path: String) -> Bool {
+        let targets = [path, path + "/.git"].compactMap(Self.canonical)
+        return shared.compactMap { Self.canonical($0.path) }.contains { folder in
+            targets.contains { ($0 + "/").hasPrefix(folder + "/") }
+        }
+    }
+
+    /// リンクをたどり、大文字と小文字も実際の名前にそろえた場所。なければ `nil`。
+    static func canonical(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        let path = String(cString: resolved)
+        return (try? URL(filePath: path).resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath ?? path
     }
 
     private func read() throws -> [String: String] {

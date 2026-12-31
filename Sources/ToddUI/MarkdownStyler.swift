@@ -6,11 +6,11 @@ import ToddCore
 enum MarkdownStyler {
     static let taskLinkScheme = "todd-task"
 
-    static let baseAttributes: [NSAttributedString.Key: Any] = {
+    static func baseAttributes(_ appearance: AppearanceConfiguration) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
-        return [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
-    }()
+        return [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: appearance.text, .paragraphStyle: paragraph]
+    }
 
     private static let heading = expression("^(#{1,6})[ \\t]+.*$")
     private static let marker = expression("^[ \\t]*([-*+]|\\d+[.)])[ \\t]+(\\[[ xX]\\][ \\t])?")
@@ -26,20 +26,20 @@ enum MarkdownStyler {
 
     /// 装飾を付け直し、見えなくした範囲(タスクのリンクのID)を返す。
     @discardableResult
-    static func apply(to storage: NSTextStorage) -> [NSRange] {
+    static func apply(to storage: NSTextStorage, _ appearance: AppearanceConfiguration) -> [NSRange] {
         let text = storage.string
         let all = NSRange(location: 0, length: storage.length)
         var concealed: [NSRange] = []
 
         storage.beginEditing()
         defer { storage.endEditing() }
-        storage.setAttributes(baseAttributes, range: all)
+        storage.setAttributes(baseAttributes(appearance), range: all)
 
         func each(_ expression: NSRegularExpression, _ body: (NSTextCheckingResult) -> Void) {
             expression.enumerateMatches(in: text, range: all) { match, _, _ in match.map(body) }
         }
         func dim(_ range: NSRange) {
-            storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: range)
+            storage.addAttribute(.foregroundColor, value: appearance.tertiaryText, range: range)
         }
 
         each(heading) { match in
@@ -47,8 +47,8 @@ enum MarkdownStyler {
             storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: size), range: match.range)
             dim(match.range(at: 1))
         }
-        each(marker) { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: $0.range) }
-        each(quote) { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: $0.range) }
+        each(marker) { storage.addAttribute(.foregroundColor, value: appearance.secondaryText, range: $0.range) }
+        each(quote) { storage.addAttribute(.foregroundColor, value: appearance.secondaryText, range: $0.range) }
         each(rule) { dim($0.range) }
         each(bold) { match in
             storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 14), range: match.range(at: 2))
@@ -76,7 +76,7 @@ enum MarkdownStyler {
         }
         let code: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-            .foregroundColor: NSColor.labelColor, .backgroundColor: NSColor.quaternarySystemFill,
+            .foregroundColor: appearance.text, .backgroundColor: NSColor.quaternarySystemFill,
         ]
         for expression in [inlineCode, fence] {
             each(expression) { match in

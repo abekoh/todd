@@ -55,6 +55,7 @@ final class ChatTerminalView: LocalProcessTerminalView {
     /// タイムライン項目のIDから、入力欄に書く文字列を作る。
     fileprivate var reference: (String) -> String? = { _ in nil }
     fileprivate var typed: () -> Void = {}
+    var appearanceConfiguration = AppearanceConfiguration() { didSet { if appearanceConfiguration != oldValue { applyColors() } } }
     private let relay = TerminalRelay()
 
     override init(frame: CGRect) {
@@ -90,8 +91,8 @@ final class ChatTerminalView: LocalProcessTerminalView {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             func fixed(_ color: NSColor) -> NSColor { color.usingColorSpace(.deviceRGB) ?? color }
-            nativeForegroundColor = fixed(.textColor)
-            nativeBackgroundColor = fixed(.textBackgroundColor)
+            nativeForegroundColor = fixed(appearanceConfiguration.palette == nil ? .textColor : appearanceConfiguration.text)
+            nativeBackgroundColor = fixed(appearanceConfiguration.background)
         }
     }
 

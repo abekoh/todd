@@ -101,6 +101,8 @@ public struct ToddPaths: Sendable {
 /// このMacだけの状態。
 public struct LocalState: Codable, Equatable, Sendable {
     public var machineId: String?
+    /// `machineId` を作ったMacの機体のID
+    var host: String?
     /// 以前の版が使っていた保存先。いまは `DataLocation` に書く。
     var dataRoot: String?
     public var selectedTask: String?
@@ -155,11 +157,28 @@ struct LocalStateFile {
         }
     }
 
+    /// DBの複製の名前に使う、このMacのID。
+    ///
+    /// 移行アシスタントなどで別のMacに写されたら、同じ複製に書き込まないように作り直す。
+    /// ファイル名になるので、AIにも書き換えられるこのファイルの値は、形を確かめてから使う。
+    func machine(host: String) throws -> String {
+        func current(_ state: LocalState) -> String? {
+            guard let id = state.machineId, UUID(uuidString: id) != nil, state.host == nil || state.host == host else { return nil }
+            return id.lowercased()
+        }
+        if let state = try? read(), state.host != nil, let id = current(state) { return id }
+        var id = ""
+        try update { state in
+            id = current(state) ?? UUIDv7.generate()
+            (state.machineId, state.host) = (id, host)
+        }
+        return id
+    }
+
     func update(_ change: (inout LocalState) throws -> Void) throws {
         try FileLock.withLock(at: localRoot.appending(path: "locks/local.lock")) {
             var state = try read()
             try change(&state)
-            if state.machineId == nil { state.machineId = UUIDv7.generate() }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             try Files.write(encoder.encode(state), to: url, temporary: localRoot.appending(path: "tmp"))

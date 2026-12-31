@@ -44,7 +44,8 @@ struct TimelineView: View {
             }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .foregroundStyle(model.appearance.textStyle)
+        .background(Color(nsColor: model.appearance.background))
     }
 
     private func settings(_ configuration: PluginConfiguration, _ plugin: Plugin) -> some View {
@@ -94,7 +95,7 @@ struct TimelineView: View {
 
     @ViewBuilder private var content: some View {
         if !timeline.visible.isEmpty {
-            TimelineTable(model: model, entries: timeline.visible)
+            TimelineTable(model: model, entries: timeline.visible, appearance: model.appearance)
         } else if timeline.enabledPlugins.isEmpty, timeline.changedPlugins.isEmpty {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
@@ -123,10 +124,14 @@ struct TimelineView: View {
 struct TimelineTable: NSViewRepresentable {
     let model: AppModel
     let entries: [TimelineEntry]
+    let appearance: AppearanceConfiguration
 
     func makeCoordinator() -> TimelineCoordinator { TimelineCoordinator(model: model) }
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
-    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.update(entries) }
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.appearance = appearance
+        context.coordinator.update(entries)
+    }
 }
 
 final class TimelineTableView: NSTableView {
@@ -140,6 +145,7 @@ final class TimelineTableView: NSTableView {
 final class TimelineCoordinator: NSObject {
     let scrollView = NSScrollView()
     let table = TimelineTableView()
+    var appearance = AppearanceConfiguration() { didSet { if appearance != oldValue { AccentRowView.apply(appearance, to: table) } } }
     private let model: AppModel
     private var entries: [TimelineEntry] = []
     /// 縦に広げて、詳細を見せている項目
@@ -273,11 +279,14 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
         if let row = expanded.flatMap(row(of:)) { resize([row]) }
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { AccentRowView(accent: appearance.selection) }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let identifier = NSUserInterfaceItemIdentifier("entry")
         let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? TimelineCell ?? TimelineCell()
         cell.identifier = identifier
         let entry = entries[row]
+        cell.appearanceConfiguration = appearance
         cell.show(entry, isExpanded: entry.id == expanded)
         cell.configure(entry, icon: model.timeline.catalog[entry.plugin]?.manifest.icon ?? "tray") { [model] in
             model.timeline.toggleFavorite(entry)
@@ -316,7 +325,11 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
 }
 
 /// 件名、送信者と時刻、抜粋を3行で並べた行。広げると、省略せずに見せる。
-final class TimelineCell: NSTableCellView {
+final class TimelineCell: NSTableCellView, ThemedCell {
+    var appearanceConfiguration = AppearanceConfiguration() { didSet { if appearanceConfiguration != oldValue { applyColors() } } }
+    override var backgroundStyle: NSView.BackgroundStyle { didSet { if backgroundStyle != oldValue { applyColors() } } }
+    private var isExpanded = false
+    private var isFavorite = false
     private static let padding: CGFloat = 7
     private let texts = NSStackView()
     private let icon = NSImageView()
@@ -331,12 +344,9 @@ final class TimelineCell: NSTableCellView {
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         summary.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        detail.textColor = .secondaryLabelColor
-        summary.textColor = .secondaryLabelColor
         for label in [title, detail, summary] {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        icon.contentTintColor = .secondaryLabelColor
         star.isBordered = false
         star.imagePosition = .imageOnly
         star.target = self
@@ -364,7 +374,17 @@ final class TimelineCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
+    private func applyColors() {
+        title.textColor = textColor
+        detail.textColor = secondaryTextColor
+        summary.textColor = isExpanded ? textColor : secondaryTextColor
+        tint(icon, secondaryTextColor)
+        star.contentTintColor = isFavorite ? .systemYellow : appearanceConfiguration.palette == nil ? .tertiaryLabelColor : secondaryTextColor
+    }
+
     func show(_ entry: TimelineEntry, isExpanded: Bool) {
+        (self.isExpanded, isFavorite) = (isExpanded, entry.isFavorite)
+        applyColors()
         for label in [title, detail, summary] {
             label.maximumNumberOfLines = isExpanded ? 0 : 1
             label.lineBreakMode = isExpanded ? .byWordWrapping : .byTruncatingTail
@@ -373,7 +393,6 @@ final class TimelineCell: NSTableCellView {
         let time = isExpanded ? entry.occurredAt.formatted(date: .long, time: .shortened) : Self.time(entry.occurredAt)
         detail.stringValue = [entry.task == nil ? nil : "✓ タスクにした", entry.author, time].compactMap(\.self).joined(separator: " ・ ")
         summary.stringValue = isExpanded ? entry.summary : entry.summary.replacing("\n", with: " ")
-        summary.textColor = isExpanded ? .labelColor : .secondaryLabelColor
         summary.isHidden = isExpanded && entry.summary.isEmpty
         texts.spacing = isExpanded ? 5 : 2
         toolTip = isExpanded ? nil : [entry.title, entry.summary].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -392,7 +411,6 @@ final class TimelineCell: NSTableCellView {
             ?? NSImage(systemSymbolName: "tray", accessibilityDescription: entry.plugin)
         let label = entry.isFavorite ? "お気に入りを外す" : "お気に入りにする"
         star.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: label)
-        star.contentTintColor = entry.isFavorite ? .systemYellow : .tertiaryLabelColor
         star.toolTip = label
     }
 

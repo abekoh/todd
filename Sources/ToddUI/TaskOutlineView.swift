@@ -30,12 +30,14 @@ struct TaskOutlineView: NSViewRepresentable {
     let tree: [GroupNode]
     let selection: OutlineKey?
     var drafts: [String: ChatController.DraftState] = [:]
+    var appearance = AppearanceConfiguration()
 
     func makeCoordinator() -> OutlineCoordinator { OutlineCoordinator(model: model) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.appearance = appearance
         context.coordinator.update(tree: tree, selection: selection, drafts: drafts)
     }
 }
@@ -46,6 +48,7 @@ final class OutlineCoordinator: NSObject {
 
     let scrollView = NSScrollView()
     let outline = NSOutlineView()
+    var appearance = AppearanceConfiguration() { didSet { if appearance != oldValue { AccentRowView.apply(appearance, to: outline) } } }
     private let model: AppModel
     private let defaults: UserDefaults
     private var tree: [GroupNode]?
@@ -189,11 +192,14 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         (item as? OutlineRow)?.children.isEmpty == false
     }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { AccentRowView(accent: appearance.selection) }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let row = item as? OutlineRow else { return nil }
         let identifier = NSUserInterfaceItemIdentifier("row")
         let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineCell ?? OutlineCell()
         cell.identifier = identifier
+        cell.appearanceConfiguration = appearance
         cell.show(row.content, model: model, drafts: drafts)
         return cell
     }
@@ -366,7 +372,11 @@ extension WaitingState {
 }
 
 /// 種類のアイコン、名前、待ち状態のアイコンを並べた行
-final class OutlineCell: NSTableCellView {
+final class OutlineCell: NSTableCellView, ThemedCell {
+    var appearanceConfiguration = AppearanceConfiguration() { didSet { if appearanceConfiguration != oldValue { draw() } } }
+    override var backgroundStyle: NSView.BackgroundStyle { didSet { if backgroundStyle != oldValue { draw() } } }
+    /// いまの内容を、色を決め直して描く。
+    private var draw: () -> Void = {}
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
     private let waiting = NSImageView()
@@ -393,8 +403,13 @@ final class OutlineCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
     func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState]) {
+        draw = { [weak self, weak model] in if let self, let model { update(content, model, drafts) } }
+        draw()
+    }
+
+    private func update(_ content: OutlineRow.Content, _ model: AppModel, _ drafts: [String: ChatController.DraftState]) {
         let size = NSFont.systemFontSize
-        var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size)]
+        var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor]
         var text: String
         var description: String?
         icon.isHidden = true
@@ -405,10 +420,10 @@ final class OutlineCell: NSTableCellView {
         case .group(let group, let date):
             text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
             attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
-            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+            attributes[.foregroundColor] = secondaryTextColor
         case .day(let date):
             text = date.description
-            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+            attributes[.foregroundColor] = secondaryTextColor
         case .task(let item):
             text = item.title
             toolTip = item.title
@@ -416,12 +431,12 @@ final class OutlineCell: NSTableCellView {
             icon.isHidden = false
             icon.image = NSImage(systemSymbolName: item.isDone ? "checkmark.circle.fill" : type.icon, accessibilityDescription: type.name)
                 ?? NSImage(systemSymbolName: "circle", accessibilityDescription: type.name)
-            icon.contentTintColor = .secondaryLabelColor
-            if item.isDone { attributes[.foregroundColor] = NSColor.secondaryLabelColor }
+            tint(icon, secondaryTextColor)
+            if item.isDone { attributes[.foregroundColor] = secondaryTextColor }
             if let state = item.waiting {
                 waiting.isHidden = false
                 waiting.image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.label)
-                waiting.contentTintColor = state == .owner ? .systemOrange : .secondaryLabelColor
+                tint(waiting, state == .owner ? attentionColor : secondaryTextColor)
                 waiting.toolTip = state.label
                 description = "\(item.title)、\(state.label)"
                 if state == .owner {
@@ -440,7 +455,7 @@ final class OutlineCell: NSTableCellView {
             let (symbol, text) = draft == .running ? ("pencil.line", "AIが作成中") : ("exclamationmark.triangle.fill", "AIによる作成に失敗")
             waiting.isHidden = false
             waiting.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
-            waiting.contentTintColor = draft == .running ? .secondaryLabelColor : .systemOrange
+            tint(waiting, draft == .running ? secondaryTextColor : attentionColor)
             waiting.toolTip = text
             description = "\(item.title)、\(text)"
         }

@@ -30,23 +30,9 @@ struct ChatView: View {
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .textBackgroundColor))
-        .alert(
-            "\(chat.switchRequest?.plugin.name ?? "")に切り替えますか?",
-            isPresented: Binding { chat.switchRequest != nil } set: { if !$0 { chat.switchRequest = nil } },
-            presenting: chat.switchRequest
-        ) { request in
-            Button("切り替える", role: request.running == [] ? nil : .destructive) { chat.confirmSwitch(request) }
-            Button("キャンセル", role: .cancel) {}
-        } message: { request in
-            let effect = switch request.running {
-            case nil: "いまのツールに問い合わせられないため、動いているAIが残る可能性があります。"
-            case []?: "動いているAIはありません。"
-            case let names?: "次のAIを止めます。会話は、切り替えたあとで再開できます。\n\(names.joined(separator: "\n"))"
-            }
-            let settings = request.plugin.describe(request.configuration)
-            Text("AIの起動コマンドと環境変数を、このツールに渡します。\n\(effect)\(settings.isEmpty ? "" : "\n\n設定:\n\(settings)")")
-        }
+        .foregroundStyle(model.appearance.textStyle)
+        .background(Color(nsColor: model.appearance.background))
+        .terminalSwitchAlert(chat, inSettings: false)
     }
 
     private var terminalMenu: some View {
@@ -74,12 +60,34 @@ struct ChatView: View {
             if let reason = chat.stopped[tab.id] {
                 StoppedView(model: model, tab: tab, reason: reason)
             } else if let terminal = chat.terminal(tab.id) {
-                TerminalContainer(terminal: terminal).padding(.leading, 8).padding(.top, 4)
+                TerminalContainer(terminal: terminal, appearance: model.appearance).padding(.leading, 8).padding(.top, 4)
             } else {
                 ProgressView(tab.kind == .work ? "作業場を準備しています" : "AIを起動しています").controlSize(.small)
             }
         } else {
             ProgressView().controlSize(.small)
+        }
+    }
+}
+
+extension View {
+    /// AIの端末のツールを切り替える前の確認。操作したウィンドウに出す。
+    func terminalSwitchAlert(_ chat: ChatController, inSettings: Bool) -> some View {
+        alert(
+            "\(chat.switchRequest?.plugin.name ?? "")に切り替えますか?",
+            isPresented: Binding { chat.switchRequest?.isFromSettings == inSettings } set: { if !$0 { chat.switchRequest = nil } },
+            presenting: chat.switchRequest
+        ) { request in
+            Button("切り替える", role: request.running == [] ? nil : .destructive) { chat.confirmSwitch(request) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { request in
+            let effect = switch request.running {
+            case nil: "いまのツールに問い合わせられないため、動いているAIが残る可能性があります。"
+            case []?: "動いているAIはありません。"
+            case let names?: "次のAIを止めます。会話は、切り替えたあとで再開できます。\n\(names.joined(separator: "\n"))"
+            }
+            let settings = request.plugin.describe(request.configuration)
+            Text("AIの起動コマンドと環境変数を、このツールに渡します。\n\(effect)\(settings.isEmpty ? "" : "\n\n設定:\n\(settings)")")
         }
     }
 }
@@ -92,7 +100,7 @@ private struct TabButton: View {
     var body: some View {
         let isSelected = model.chat.selection == tab.id
         HStack(spacing: 5) {
-            Image(systemName: symbol).foregroundStyle(needsAttention ? .orange : .secondary)
+            Image(systemName: symbol).foregroundStyle(needsAttention ? AnyShapeStyle(Color(nsColor: model.appearance.attention)) : AnyShapeStyle(.secondary))
             Text(title).lineLimit(1).frame(maxWidth: 180)
             if tab.kind != .resident {
                 Button("閉じる", systemImage: "xmark", action: close)
@@ -189,11 +197,13 @@ private struct StoppedView: View {
 /// タブを切り替えても端末を作り直さないように、いまの端末を差し込むだけの枠。
 private struct TerminalContainer: NSViewRepresentable {
     let terminal: ChatTerminal
+    let appearance: AppearanceConfiguration
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ container: NSView, context: Context) {
         let view = terminal.view
+        view.appearanceConfiguration = appearance
         guard view.superview !== container else { return }
         for old in container.subviews { old.removeFromSuperview() }
         view.frame = container.bounds

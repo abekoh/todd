@@ -41,7 +41,7 @@ import Testing
 
         try RepositoryApprovals(paths: tasks.paths).approve("~/repo", at: repository)
         let workspace = try workspaces.prepare(item)
-        #expect(workspace.repository == repository)
+        #expect(workspace.repository == RepositoryApprovals.canonical(repository))
         #expect(try git("-C", workspace.path, "branch", "--show-current") == "todd/\(item.id.suffix(8))\n")
         #expect(try workspaces.prepare(item) == workspace)
         // 記録もworktreeも、Codexのチャットが書き込める場所には置かない。

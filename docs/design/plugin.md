@@ -46,7 +46,7 @@ links:
 
 - `kind` は、省くと `timeline` になる。
 - `icon` はSF Symbolsの名前で、タイムラインのタブと項目に使う。
-- `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。
+- `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。設定画面でオーナーが変えた値は、有効なプラグインにはすぐに反映する。端末のプラグインには、切り替えを確認してから反映する。
 - `executable` には、プラグインのフォルダの中にある実行ファイルだけを指定できる。
 - `requires` のコマンドが見つからなければ、実行せずに失敗とする。`setup` に導入の方法を書いておくと、失敗の理由に添える。
 - `fetchInterval` の単位は秒で、最短は60秒とする。
