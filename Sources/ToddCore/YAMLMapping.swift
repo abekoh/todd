@@ -42,6 +42,8 @@ struct YAMLMapping {
         }
     }
 
+    var keys: [String] { node.keys.compactMap(\.string) }
+
     subscript(node key: String) -> Node? {
         get { node[Node(key)] }
         set { node[Node(key)] = newValue }

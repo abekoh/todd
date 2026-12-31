@@ -200,8 +200,7 @@ private struct DetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 TaskHeader(model: model, item: item).id(item.id)
                 if let state = model.chat.draftStates[item.id] { DraftStatus(model: model, item: item, state: state) }
-                if model.editor.canFold { FoldingButton(editor: model.editor) }
-                EditorView(editor: model.editor)
+                TaskDetailView(model: model, item: item).padding(.top, 10)
                 WorkspaceList(model: model, item: item)
                 Divider()
                 TaskActions(model: model, item: item)
@@ -209,7 +208,7 @@ private struct DetailView: View {
         } else if case .daily(let date) = model.document(for: model.selection) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daily Note \(date.description)").font(.title2.bold()).padding([.horizontal, .top], 20)
-                EditorView(editor: model.editor)
+                ScrollingPane(pane: model.editor.daily)
             }
         } else {
             ContentUnavailableView("タスクを選択してください", systemImage: "checklist")
@@ -244,32 +243,8 @@ private struct DraftStatus: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
-    }
-}
-
-private struct EditorView: NSViewRepresentable {
-    let editor: EditorController
-
-    func makeNSView(context: Context) -> NSScrollView { editor.scrollView }
-    func updateNSView(_ view: NSScrollView, context: Context) {}
-}
-
-private struct FoldingButton: View {
-    @Bindable var editor: EditorController
-
-    var body: some View {
-        Button {
-            editor.isFolded.toggle()
-        } label: {
-            Label("固定項目", systemImage: editor.isFolded ? "chevron.right" : "chevron.down")
-                .font(.callout).foregroundStyle(.secondary)
-        }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .help(editor.isFolded ? "背景からログまでを表示" : "背景からログまでを隠す")
     }
 }
 
@@ -304,7 +279,7 @@ private struct TaskHeader: View {
                 Label(state.label, systemImage: state.symbol).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .padding(.top, 16)
         .onAppear { title = item.title }
         .onDisappear(perform: commit)
@@ -349,10 +324,6 @@ private struct TaskActions: View {
                         .disabled(model.chat.unavailable != nil)
                 }
                 workspaceButtons
-                ForEach(Array(model.editor.referenceLinks.enumerated()), id: \.offset) { _, link in
-                    Button("Open \(model.timeline.catalog.label(for: link.url) ?? link.title)", systemImage: "arrow.up.forward.square") { model.openLink(link.url) }
-                        .help("\(link.title)\n\(link.url.absoluteString)")
-                }
             }
             .padding(12)
         }
@@ -494,6 +465,7 @@ private struct NameSheet: View {
 public struct TaskMenu: Commands {
     let model: AppModel?
     @AppStorage(TimelineVisibility.key) private var showsTimeline = true
+    @AppStorage(SectionFolding.key) private var collapsed = SectionFolding.standard
 
     public init(model: AppModel?) {
         self.model = model
@@ -507,6 +479,9 @@ public struct TaskMenu: Commands {
                 .disabled(model?.chat.unavailable != nil)
             Button("新しいグループ…") { model?.groupName = GroupNameRequest() }
         }
+        CommandGroup(replacing: .saveItem) {
+            Button("保存") { Task { await model?.editor.flush() } }.keyboardShortcut("s")
+        }
         SidebarCommands()
         CommandGroup(after: .sidebar) {
             Button(showsTimeline ? "タイムラインを隠す" : "タイムラインを表示") { showsTimeline.toggle() }
@@ -516,9 +491,8 @@ public struct TaskMenu: Commands {
             Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする") { model?.toggleSelectedTask() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model?.selectedTask == nil)
-            Button("固定項目の開閉") { model?.editor.isFolded.toggle() }
+            Button("見出しをすべて開閉") { collapsed = SectionFolding.toggledAll(collapsed) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(model?.editor.canFold != true)
             Button("再チェック") { Task { await model?.recheck() } }.keyboardShortcut("r")
             Divider()
             Button(model?.repositories.isUpdating == true ? "リポジトリの索引を更新中…" : "リポジトリの索引を更新") {

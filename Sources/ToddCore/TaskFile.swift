@@ -44,6 +44,7 @@ public struct TaskFile {
             update("order", \.order) { YAMLMapping.scalar($0) }
             update("waiting", \.waiting) { $0.map { YAMLMapping.scalar($0.rawValue) } }
             update("workspaces", \.workspaces) { $0.isEmpty ? nil : Self.node($0, keeping: frontmatter[node: "workspaces"]) }
+            update("github", \.github) { $0.isEmpty ? nil : .sequence(Node.Sequence($0.map(YAMLMapping.scalar), Tag(.seq), .block)) }
             update("registeredAt", \.registeredAt) { YAMLMapping.plain(Timestamp.format($0)) }
             update("doneAt", \.doneAt) { $0.map { YAMLMapping.plain(Timestamp.format($0)) } }
             parsedItem = newValue
@@ -52,6 +53,52 @@ public struct TaskFile {
 
     func serialized() throws -> String {
         "---\n" + (try frontmatter.serialized()) + "---\n" + body.text
+    }
+
+    // MARK: frontmatterの編集
+
+    /// TODDが管理し、画面から直接は変えられない項目。書き換えると、タスクや作業場を見失う。
+    public static let managedKeys = ["id", "parent", "order", "workspaces", "registeredAt", "deletedAt"]
+
+    /// ファイルに書かれている、`---` で挟まれた部分。
+    static func frontmatterText(of text: String) -> String {
+        let lines = text.replacing("\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        guard let end = lines.dropFirst().firstIndex(of: "---") else { return "" }
+        return lines[1..<end].joined(separator: "\n")
+    }
+
+    /// 編集したfrontmatterのうち、`base` から変わった項目だけを取り込む。ほかで同時に変わった項目は残す。
+    mutating func applyFrontmatter(_ text: String, base: String) throws {
+        let mine = try YAMLMapping(parsing: text), base = try YAMLMapping(parsing: base)
+        let changed = (base.keys + mine.keys.filter { !base.keys.contains($0) }).filter { base[node: $0] != mine[node: $0] }
+        let managed = changed.filter(Self.managedKeys.contains)
+        guard managed.isEmpty else {
+            throw ToddError(.invalidInput, "TODDが管理する項目は変えられません: \(managed.joined(separator: "、"))")
+        }
+        var result = frontmatter
+        for key in changed { result[node: key] = mine[node: key] }
+        let item = try Self.readItem(result)
+        if changed.contains("github"), let invalid = item.github.first(where: { GitHubLink.normalized($0) == nil }) {
+            throw ToddError(.invalidInput, "githubには、IssueかPRのURLを書いてください: \(invalid)")
+        }
+        if item.group == StoredGroup.scheduled, item.scheduledOn == nil {
+            throw ToddError(.invalidInput, "groupがscheduledのときは、scheduledOnに日付が要ります")
+        }
+        if item.isDone, item.waiting != nil { throw ToddError(.invalidInput, "完了したタスクは待ち状態にできません") }
+        (frontmatter, parsedItem) = (result, item)
+    }
+
+    private static func readGitHub(_ yaml: YAMLMapping) throws -> [String] {
+        switch yaml[node: "github"] {
+        case nil: return []
+        case .scalar?: return yaml["github"].map { [$0] } ?? []
+        case .sequence(let sequence)?:
+            return try sequence.map {
+                guard case .scalar(let scalar) = $0 else { throw ToddError(.failed, "frontmatterの github の要素を読み取れません") }
+                return scalar.string
+            }
+        default: throw ToddError(.failed, "frontmatterの github はリストで指定してください")
+        }
     }
 
     private static func readWorkspaces(_ yaml: YAMLMapping) throws -> [TaskWorkspace] {
@@ -113,6 +160,7 @@ public struct TaskFile {
             order: yaml["order"] ?? "a0",
             waiting: try optional("waiting") { WaitingState(rawValue: $0) },
             workspaces: try readWorkspaces(yaml),
+            github: try readGitHub(yaml),
             registeredAt: registeredAt,
             doneAt: try optional("doneAt", Timestamp.parse)
         )

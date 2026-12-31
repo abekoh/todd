@@ -200,7 +200,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         return result
     }
 
-    /// 参考リンクの表示名。担当するリンクでなければ `nil`。
+    /// Linksでの表示名。担当するリンクでなければ `nil`。
     public func label(for url: URL) -> String? {
         manifest.links?.first { Self.matches(url.absoluteString, $0.pattern) }?.label
     }
@@ -256,5 +256,6 @@ public struct PluginCatalog: Sendable {
         return contents.lastPathComponent == "Contents" ? contents.appending(path: "Resources/plugins", directoryHint: .isDirectory) : nil
     }
 
-    public func label(for url: URL) -> String? { plugins.lazy.compactMap { $0.label(for: url) }.first }
+    /// リンクを担当するプラグイン
+    public func plugin(for url: URL) -> Plugin? { plugins.first { $0.label(for: url) != nil } }
 }

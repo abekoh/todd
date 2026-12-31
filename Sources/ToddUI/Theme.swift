@@ -85,6 +85,9 @@ extension AppearanceConfiguration {
         }
     }
 
+    /// 固定項目の欄の背景。文字を読みやすくするため、暗い配色では周りより暗くする。
+    var field: NSColor { sidebar ?? Self.color(light: 0xF6F6F6, dark: 0x161616) }
+
     var text: NSColor { palette?[.text].color ?? .labelColor }
     var secondaryText: NSColor { palette?[.text].color.withAlphaComponent(0.68) ?? .secondaryLabelColor }
     var tertiaryText: NSColor { palette?[.text].color.withAlphaComponent(0.42) ?? .tertiaryLabelColor }

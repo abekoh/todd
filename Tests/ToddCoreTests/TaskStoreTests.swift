@@ -52,7 +52,9 @@ final class Fixture {
         try store.add(title: "2つ目")
         #expect(try fixture.titles(.builtIn(.draft)) == ["1つ目", "2つ目"])
         #expect(UUIDv7.isValid(first.id))
-        #expect(try store.body(of: first.id) == .template)
+        let body = try store.body(of: first.id)
+        #expect(body.logs == [LogEntry(timestamp: "2026-12-12 10:00", from: "TODD", detail: "タスクを作成した")])
+        #expect(body.notes == [.first])
     }
 
     @Test func rejectsEmptyTitle() {
@@ -170,13 +172,83 @@ final class Fixture {
     @Test func sectionsLinksAndBacklinks() throws {
         let target = try store.add(title: "対象")
         let source = try store.add(title: "元")
-        try store.setSection(source.id, .background, to: "[[\(target.id)|対象]] の続き")
+        try store.setSection(source.id, .context, to: "[[\(target.id)|対象]] の続き")
         #expect(try store.backlinks(to: target.id) == [source.id])
 
         try store.addLink(source.id, url: "https://example.com/a_(b)", title: "資料[1]\n続き")
         try store.addLink(source.id, url: "https://example.com/a_(b)")
         #expect(try store.body(of: source.id).section(.links) == "- [資料\\[1\\] 続き](https://example.com/a_%28b%29)")
         #expect(throws: ToddError.self) { try store.addLink(source.id, url: "例") }
+    }
+
+    @Test func recordsOperationsInTheLog() throws {
+        let parent = try store.add(title: "親")
+        let child = try store.add(title: "子")
+        func details(_ id: String) throws -> [String] { try store.body(of: id).logs.dropFirst().map(\.detail) }
+        try store.move(parent.id, to: .group(.builtIn(.today)))
+        // 並べ替えや、題名と待ち状態の変更は書かない。
+        try store.move(parent.id)
+        try store.edit(parent.id, .init(title: "新しい親"))
+        try store.setWaiting(parent.id, .ai)
+        try store.move(child.id, to: .parent(parent.id))
+        try store.complete(parent.id, includingSubtasks: true)
+        try store.reopen(parent.id)
+        #expect(try details(parent.id) == ["Todayに移した", "完了にした", "完了を取り消した"])
+        #expect(try details(child.id) == ["「新しい親」のサブタスクにした", "完了にした"])
+        #expect(throws: ToddError.self) { try store.addLog(parent.id, from: "TODD", " \n") }
+    }
+
+    @Test func frontmatterEditsFollowTheSameRulesAsOperations() throws {
+        let parent = try store.add(title: "親"), child = try store.add(title: "子", to: .parent(parent.id))
+        func edit(_ id: String, _ old: String, _ new: String) throws {
+            let base = try store.content(of: id).frontmatter
+            #expect(base.contains(old))
+            try store.saveFrontmatter(id, base.replacing(old, with: new), base: base)
+        }
+        try edit(parent.id, "group: draft", "group: later")
+        #expect(try fixture.titles(.builtIn(.later)) == ["親"])
+        #expect(try store.body(of: parent.id).logs.last?.detail == "Laterに移した")
+        // 未完了のサブタスクを残したまま、親だけを完了にはできない。
+        #expect(throws: ToddError.self) { try edit(parent.id, "group: later", "group: later\ndoneAt: 2026-12-12T10:00:00+09:00") }
+        #expect(throws: ToddError.self) { try edit(child.id, "type: other", "type: other\ngroup: later") }
+        #expect(throws: ToddError.self) { try edit(parent.id, "title: 親", "title: ''") }
+        try store.complete(parent.id, includingSubtasks: true)
+        let base = try store.content(of: child.id).frontmatter
+        #expect(throws: ToddError.self) {
+            try store.saveFrontmatter(child.id, base.split(separator: "\n").filter { !$0.hasPrefix("doneAt") }.joined(separator: "\n"), base: base)
+        }
+    }
+
+    @Test func ownerAndAIWriteDifferentNotes() throws {
+        let id = try store.add(title: "a").id
+        func notes() throws -> [TaskNote] { try store.body(of: id).notes }
+        // 画面で書いている間にAIが先にNoteを足しても、互いに消さない。
+        try store.writeNote(id, title: "Plan", content: "1. 調べる")
+        #expect(try store.saveNote(id, "# Note\n\n自分", base: .first, at: 0) == 0)
+        try store.writeNote(id, title: "Plan", content: "1. 作る")
+        #expect(try notes().map(\.text) == ["# Note\n\n自分", "# Plan\n#ai-generated\n\n1. 作る"])
+
+        #expect(try store.addNote(id) == 2)
+        #expect(try notes().map(\.title) == ["Note", "Plan", "Note 2"])
+        // 「---」を書いたら、そこから次のNoteになる。
+        #expect(try store.saveNote(id, "# Note 2\n\n前\n\n---\n# 続き", base: notes()[2], at: 2) == 3)
+        #expect(try notes().map(\.title) == ["Note", "Plan", "Note 2", "続き"])
+        try store.moveNote(id, notes()[3], from: 3, to: 1)
+        #expect(try notes().map(\.title) == ["Note", "続き", "Plan", "Note 2"])
+        try store.deleteNote(id, notes()[1], at: 1)
+
+        #expect(throws: ToddError.self) { try store.deleteNote(id, notes()[0], at: 0) }
+        #expect(throws: ToddError.self) { try store.moveNote(id, notes()[1], from: 1, to: 0) }
+        #expect(throws: ToddError.self) { try store.deleteNote(id, .first, at: 1) }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "Plan", content: "a\n---\nb") }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "ない", content: "a", ownedByOwner: true) }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "\u{301}Plan", content: "a") }
+        #expect(throws: ToddError.self) { try store.deleteAINote(id, title: "Note") }
+        // AIが同じ題で書いても、オーナーのNoteは変わらない。
+        try store.writeNote(id, title: "Note", content: "AI")
+        #expect(try notes()[0].text == "# Note\n\n自分" && notes().count == 4)
+        try store.writeNote(id, title: "Note", content: "頼まれた", ownedByOwner: true)
+        #expect(try notes()[0].text == "# Note\n\n頼まれた")
     }
 
     @Test func groupsAreConfigurable() throws {
@@ -280,14 +352,14 @@ final class Fixture {
             for number in 0..<24 {
                 group.addTask {
                     let store = try Fixture.makeStore(paths, clock)
-                    try store.setSection(item.id, .log, to: "- \(number)", append: true)
+                    try store.addLog(item.id, from: "Herdr", "\(number)")
                     try store.add(title: "\(number)")
                 }
             }
             try await group.waitForAll()
         }
-        let log = try #require(try store.body(of: item.id).section(.log))
-        #expect(Set(log.split(separator: "\n")) == Set((0..<24).map { "- \($0)" }))
+        let logs = try store.body(of: item.id).logs.filter { $0.from == "Herdr" }
+        #expect(logs.count == 24 && Set(logs.map(\.detail)) == Set((0..<24).map(String.init)))
         let orders = try store.snapshot().openTasks(in: .builtIn(.draft)).map(\.order)
         #expect(orders.count == 25 && Set(orders).count == 25)
     }

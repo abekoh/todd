@@ -4,6 +4,9 @@ import Foundation
 struct Failure: Error { let message: String }
 
 struct Cursor: Codable {
+    /// 出来事を返す前の版の続きなら、最初から取り直して、それまでの出来事も返す。
+    static let currentVersion = 2
+    var version: Int?
     /// ホストか検索条件が変わったら、最初から取り直す。
     var host: String
     var query: String
@@ -27,7 +30,12 @@ struct Response: Encodable {
     struct Item: Encodable {
         let externalId: String, occurredAt: String, title: String, summary: String, author: String?, url: String
     }
+    /// IssueやPRの節目の出来事。TODDがタスクのログに書く。
+    struct Event: Encodable {
+        let id: String, subject: String, label: String, text: String, occurredAt: String, repository: String?, branch: String?
+    }
     let items: [Item]
+    let events: [Event]
     let cursor: Cursor
     let hasMore: Bool
 }
@@ -105,6 +113,48 @@ struct Subject: Decodable {
     let author: Actor?
     let repository: Repository
     let timelineItems: Events?
+    let createdAt: String?
+    let headRefName: String?
+    let headRepository: Repository?
+    let milestones: Milestones?
+    let reviews: Milestones?
+
+    struct Milestones: Decodable {
+        struct Milestone: Decodable {
+            let __typename: String, id: String, url: String?, createdAt: String?, submittedAt: String?, state: String?, actor: Actor?, author: Actor?
+        }
+        let nodes: [Milestone?]?
+    }
+
+    func events(host: String) -> [Response.Event] {
+        let isPullRequest = __typename == "PullRequest"
+        let name = repository.nameWithOwner.split(separator: "/").last.map(String.init) ?? repository.nameWithOwner
+        func event(_ id: String, _ text: String, at date: String, by person: Actor?) -> Response.Event {
+            Response.Event(
+                id: id, subject: url, label: "\(isPullRequest ? "PR" : "Issue") \(name)#\(number)", text: text + (person?.login.map { "(\($0))" } ?? ""),
+                occurredAt: date, repository: headRepository.map { "\(host)/\($0.nameWithOwner)" }, branch: headRefName
+            )
+        }
+        let milestones = ((milestones?.nodes ?? []) + (reviews?.nodes ?? [])).compactMap(\.self)
+        let merged = milestones.first { $0.__typename == "MergedEvent" }?.createdAt
+        let created = createdAt.map { [event("\(url)#created", "を作成した", at: $0, by: author)] } ?? []
+        return created + milestones.compactMap { milestone in
+            guard let date = milestone.createdAt ?? milestone.submittedAt else { return nil }
+            let text: String
+            switch (milestone.__typename, milestone.state) {
+            case ("MergedEvent", _): text = "をマージした"
+            // マージすると、続けてクローズも記録される。
+            case ("ClosedEvent", _):
+                if let merged, date >= merged { return nil }
+                text = "をクローズした"
+            case ("ReopenedEvent", _): text = "を再オープンした"
+            case ("PullRequestReview", "APPROVED"): text = "を承認した"
+            case ("PullRequestReview", "CHANGES_REQUESTED"): text = "に変更を依頼した"
+            default: return nil
+            }
+            return event(milestone.url ?? "\(url)#\(milestone.id)", text, at: date, by: milestone.actor ?? milestone.author)
+        }
+    }
 
     var item: Response.Item {
         // 自分の書きかけのレビューは、まだ起きていない出来事として扱う。
@@ -150,6 +200,7 @@ let document = """
           ... on Issue {
             number title url updatedAt bodyText author { login } repository { nameWithOwner }
             timelineItems(last: 3, itemTypes: [\(commonEvents)]) { nodes { __typename ...common } }
+            createdAt milestones: timelineItems(last: 20, itemTypes: [CLOSED_EVENT REOPENED_EVENT]) { nodes { __typename ...milestone } }
           }
           ... on PullRequest {
             number title url updatedAt bodyText author { login } repository { nameWithOwner }
@@ -168,9 +219,18 @@ let document = """
                 ... on ReviewRequestedEvent { actor { login } requestedReviewer { ... on User { login } } }
               }
             }
+            createdAt headRefName headRepository { nameWithOwner }
+            milestones: timelineItems(last: 20, itemTypes: [CLOSED_EVENT REOPENED_EVENT MERGED_EVENT]) {
+              nodes { __typename ...milestone ... on MergedEvent { id url createdAt actor { login } } }
+            }
+            reviews(last: 20, states: [APPROVED, CHANGES_REQUESTED]) { nodes { __typename id url state submittedAt author { login } } }
           }
         }
       }
+    }
+    fragment milestone on Node {
+      ... on ClosedEvent { id url createdAt actor { login } }
+      ... on ReopenedEvent { id createdAt actor { login } }
     }
     fragment common on Node {
       ... on IssueComment { bodyText author { login } }
@@ -224,8 +284,8 @@ func fetch(_ request: Request) throws -> Response {
     }
 
     let day: TimeInterval = 24 * 3600, now = Date()
-    var cursor = request.cursor.flatMap { $0.host == host && $0.query == query ? $0 : nil }
-        ?? Cursor(host: host, query: query, after: "", seen: [:])
+    var cursor = request.cursor.flatMap { $0.version == Cursor.currentVersion && $0.host == host && $0.query == query ? $0 : nil }
+        ?? Cursor(version: Cursor.currentVersion, host: host, query: query, after: "", seen: [:])
     // TODDは30日で項目を消すので、それより古い更新は調べない。日時はすべて同じ形のUTCなので、文字列のまま比べられる。
     if cursor.page == nil {
         cursor.after = max(cursor.after, now.addingTimeInterval(-30 * day).formatted(.iso8601))
@@ -245,7 +305,7 @@ func fetch(_ request: Request) throws -> Response {
         cursor.startedAt = nil
         cursor.seen = cursor.seen.filter { $0.value >= cursor.after }
     }
-    return Response(items: subjects.map(\.item), cursor: cursor, hasMore: cursor.page != nil)
+    return Response(items: subjects.map(\.item), events: subjects.flatMap { $0.events(host: host) }, cursor: cursor, hasMore: cursor.page != nil)
 }
 
 do {

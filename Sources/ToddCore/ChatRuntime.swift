@@ -65,6 +65,12 @@ public struct ChatRuntime: Sendable {
             throw ToddError(.failed, "\(tab.agent.rawValue) コマンドが見つかりません")
         }
         var tab = tab
+        // 会話を再開するときは、続きなので記録しない。
+        let beginning: String? = switch tab.kind {
+        case .grill where tab.stage == nil: "Grillを始めた"
+        case .work where !tab.hasConversation: "\(tab.agent.name)が作業を始めた"
+        default: nil
+        }
         if tab.kind == .grill, tab.stage == nil {
             // 調べられなければ、そのままGrillを始める。
             let needsLocating = !tab.hasConversation && tab.task.flatMap { try? workspaces.needsLocating($0) } == true
@@ -97,6 +103,12 @@ public struct ChatRuntime: Sendable {
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))
+        if let beginning, let task = tab.task {
+            let repositories = try tasks.snapshot()[task]?.workspaces.repositories ?? []
+            let place = tab.repository.map { " (\(TaskWorkspace.label(of: $0, among: repositories)))" } ?? ""
+            // 記録できなくても、起動したAIはそのまま使う。
+            _ = try? tasks.addLog(task, from: "TODD", beginning + place)
+        }
         var agent = RunningAgent(terminal, tab: tab)
         agent.notice = notice
         return agent
@@ -248,6 +260,7 @@ public struct ChatRuntime: Sendable {
             try terminate(tab.id)
         }
         try workspaces.remove(task)
+        _ = try? tasks.addLog(task, from: "TODD", "作業場を片付けた")
         try clearWaiting(tabs)
     }
 }

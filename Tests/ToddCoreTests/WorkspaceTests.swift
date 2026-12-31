@@ -369,7 +369,7 @@ import Testing
         func denies(_ tab: ChatTab) -> Bool { arguments(tab)[1].contains(#""Edit""#) }
         #expect(!denies(tab))
         #expect(denies(try chats.open(agent: .claude)))
-        #expect(!arguments(tab)[1].contains("Bash(todd:*)") && arguments(tab)[1].contains("Bash(todd task section task:*)"))
+        #expect(!arguments(tab)[1].contains("Bash(todd:*)") && ["section", "log", "note set", "github add"].allSatisfy { arguments(tab)[1].contains("Bash(todd task \($0) task:*)") })
 
         let codex = try chats.startWork("c", agent: .codex, model: "gpt-5", effort: "high")
         #expect(arguments(codex).starts(with: ["--no-daemon"]) && !arguments(codex).contains("--add-dir"))
@@ -384,8 +384,8 @@ import Testing
         // 複数のリポジトリがあれば、担当と、ほかのAIの分を消さない書き方を伝える。
         let shared = try chats.startWork("task", repository: name, agent: .claude)
         let prompt = try #require(AgentCommand.prompt(shared, [.init(repository: "example.com/me/web", path: "/w")]))
-        #expect(prompt.contains("--repository \(name)") && prompt.contains("example.com/me/web: /w") && !prompt.contains("Next Actionは1行"))
-        #expect(AgentCommand.prompt(shared)?.contains("Next Actionは1行") == true)
+        #expect(prompt.contains("--repository \(name)") && prompt.contains("example.com/me/web: /w") && !prompt.contains("Next Actionは3行以内") && prompt.contains("Plan: app"))
+        #expect(AgentCommand.prompt(shared)?.contains("Next Actionは3行以内") == true)
         // 同じ作業場の作業は1つにする。
         #expect(try chats.startWork("task", agent: .claude).id == tab.id)
     }

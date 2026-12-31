@@ -82,6 +82,8 @@ todd plugin enable github
 todd plugin set github query "involves:@me OR repo:example/app"
 ```
 
+タスクのブランチから作ったPRは自動でタスクに紐づき、承認やマージがLogsに残る。手で紐づけるには `todd task github add <タスク> --url <PRのURL>` を使う。
+
 接続先は1つだけ選べる。GitHub Enterpriseを使うなら、そのホストで認証してから切り替える。Enterpriseの実機では、まだ動作を確かめていない。
 
 ```sh
@@ -91,7 +93,7 @@ todd plugin set github host ghe.example.com
 
 ### 項目からタスクを作る
 
-項目をツリーに落とすとタスクになり、既存のタスクに落とすと参考リンクになる。
+項目をツリーに落とすとタスクになり、既存のタスクに落とすとLinksに加わる。
 
 ## データの保存先
 

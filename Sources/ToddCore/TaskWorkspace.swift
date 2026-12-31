@@ -45,6 +45,11 @@ public struct TaskWorkspace: Codable, Equatable, Hashable, Sendable {
         return isShared ? parts.suffix(2).joined(separator: "/") : name
     }
 
+    /// 手順を書くNoteの題。複数のAIが同時に動くタスクでは、リポジトリごとに分ける。
+    public static func planTitle(for repository: String, among others: [String]) -> String {
+        others.contains { $0 != repository } ? "Plan: \(label(of: repository, among: others))" : "Plan"
+    }
+
     static func validate(_ workspaces: [TaskWorkspace]) throws {
         let repositories = workspaces.compactMap(\.repository)
         for repository in repositories where !isValid(repository: repository) {

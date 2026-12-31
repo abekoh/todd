@@ -24,6 +24,8 @@ final class TimelineController {
     let catalog: PluginCatalog
     let store: TimelineStore
     private let approvals: PluginApprovals
+    /// 取得を終えたあとに、出来事をタスクに書くために呼ぶ。
+    @ObservationIgnored var didFetch: () async -> Void = {}
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored private let loadEnvironment: @Sendable () async -> [String: String]
     @ObservationIgnored private var environment: [String: String]?
@@ -145,7 +147,7 @@ final class TimelineController {
             let configuration = configurations[plugin.id]
             Task {
                 // 失敗の理由は記録され、一覧の上に表示される。定期実行のたびに警告は出さない。
-                _ = try? await perform { try $0.fetch(plugin, configuration, environment: environment, force: force) }
+                if (try? await perform { try $0.fetch(plugin, configuration, environment: environment, force: force) }) == true { await didFetch() }
                 fetching.remove(plugin.id)
                 await reload()
             }

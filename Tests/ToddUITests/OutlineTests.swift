@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 @testable import ToddCore
 @testable import ToddUI
@@ -97,8 +98,8 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(await eventually { model.snapshot?[item.id] != nil })
         try scratch.store.selectTask(item.id)
         #expect(await eventually { model.selection == .task(item.id) && model.editor.document == .task(item.id) })
-        try scratch.store.setSection(item.id, .situation, to: "AIが更新")
-        #expect(await eventually { model.editor.textView.string.contains("AIが更新") })
+        try scratch.store.setSection(item.id, .status, to: "AIが更新")
+        #expect(await eventually { model.editor.sections[.status]?.text == "AIが更新" })
     }
 
     @Test func createsSelectsAndDeletes() async throws {
@@ -130,10 +131,10 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let today = try #require(model.snapshot?.today)
         model.select(.group(.builtIn(.today)))
         #expect(await eventually { model.editor.document == .daily(today) })
-        model.editor.textView.insertText("今日のメモ", replacementRange: NSRange(location: 0, length: 0))
+        model.editor.daily.textView.insertText("今日のNote", replacementRange: NSRange(location: 0, length: 0))
         model.select(.group(.builtIn(.draft)))
         #expect(await eventually { model.editor.document == nil })
-        #expect(try scratch.store.dailyNote(today) == "今日のメモ")
+        #expect(try scratch.store.dailyNote(today) == "今日のNote")
     }
 
     @Test func outlineKeepsExpansionAndSelection() async throws {
@@ -196,9 +197,55 @@ func eventually(_ condition: () -> Bool) async -> Bool {
             let url = try #require(URL(string: refused))
             #expect(!ExternalLink.isAllowed(url))
             model.errorMessage = nil
-            _ = model.editor.textView(model.editor.textView, clickedOnLink: url, at: 0)
+            _ = model.editor.note.textView(model.editor.note.textView, clickedOnLink: url, at: 0)
             #expect(model.errorMessage != nil)
         }
+    }
+
+    @Test func ownersLinksGetTheirTitlesFromThePage() async throws {
+        let item = try scratch.store.add(title: "a")
+        let html = Data("<html><head><title>\n 仕様 &amp; 設計 </title></head>".utf8)
+        let requests = Mutex<[String]>([])
+        let model = try AppModel(
+            store: scratch.store, defaults: scratch.defaults, chat: ChatController(tasks: scratch.store, loadEnvironment: { [:] }),
+            timeline: TimelineController(paths: scratch.store.paths, loadEnvironment: { [:] }),
+            sites: SiteInformation(folder: scratch.root.appending(path: "favicons")) { url, _ in
+                requests.withLock { $0.append(url.absoluteString) }
+                // ログイン画面に移されたページの題名は使わない。
+                let final = url.path == "/private" ? URL(string: "https://login.example.net/")! : url
+                return (html, HTTPURLResponse(url: final, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html; charset=utf-8"])!)
+            }
+        )
+        await model.start()
+        func links() -> [TaskBody.ReferenceLink] { try! scratch.store.body(of: item.id).referenceLinks }
+        model.addLink("example.com/a", title: "", to: item.id)
+        #expect(await eventually { links().map(\.title) == ["仕様 & 設計"] })
+        model.addLink("https://example.com/private", title: "", to: item.id)
+        #expect(await eventually { requests.withLock { $0.contains("https://example.com/private") } })
+        model.updateLink(links()[0], "https://example.com/b", title: "変えた", in: item.id)
+        #expect(await eventually { links().map(\.title) == ["変えた", "https://example.com/private"] })
+        model.deleteLink(links()[0], in: item.id)
+        #expect(await eventually { links().count == 1 })
+
+        // AIが加えたリンクでは、アイコンの場所だけに接続する。
+        requests.withLock { $0 = [] }
+        _ = model.sites.icon(for: URL(string: "https://evil.example.com/?secret=1")!)
+        #expect(await eventually { requests.withLock { $0 } == ["https://evil.example.com/favicon.ico"] })
+        requests.withLock { $0 = [] }
+        for local in ["http://localhost:8080/", "http://192.168.1.1/", "http://127.1/", "http://[::1]/", "http://nas.local/", "http://intranet/", "http://2130706433/", "http://nas.loc%61l/"] {
+            #expect(SiteInformation.isLocal(URL(string: local)!))
+            _ = model.sites.icon(for: URL(string: local)!)
+        }
+        #expect(!SiteInformation.isLocal(URL(string: "https://example.com/")!))
+        for (from, to, allowed) in [
+            ("https://example.com/", "https://cdn.example.net/", true), ("http://localhost/", "http://localhost/login", true),
+            ("https://example.com/", "http://192.168.1.1/", false), ("http://a_b.example.com/", "http://192.168.1.1/", false),
+        ] {
+            #expect(SiteInformation.canRedirect(from: URL(string: from)!, to: URL(string: to)!) == allowed)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(requests.withLock { $0.isEmpty })
+        for refused in ["", "a b", "file:///etc/hosts", "word"] { #expect(AppModel.completedURL(refused) == nil) }
     }
 
     @Test func sendsDraftsToScheduledGroups() async throws {

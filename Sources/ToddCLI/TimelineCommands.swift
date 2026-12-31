@@ -52,6 +52,12 @@ struct TimelineCommand: ParsableCommand {
         subcommands: [List.self, Show.self, Favorite.self, Unfavorite.self, AddTask.self, Fetch.self]
     )
 
+    /// 取得済みの出来事を、関係するタスクのLogsに書く。
+    static func recordEvents(_ context: Context) throws {
+        let catalog = PluginCatalog(paths: context.store.paths)
+        try TimelineStore(paths: context.store.paths).recordEvents(in: context.store) { catalog[$0]?.name }
+    }
+
     static func write(_ entry: TimelineEntry, _ output: OutputOptions) throws {
         let details = [entry.line, "ID: \(entry.id)", entry.url, entry.summary.isEmpty ? nil : "\n\(entry.summary)"]
         try output.write(entry, text: details.compactMap(\.self).joined(separator: "\n"))
@@ -151,6 +157,7 @@ struct TimelineCommand: ParsableCommand {
                     failures.append("\(plugin.name): \((error as? ToddError)?.message ?? "\(error)")")
                 }
             }
+            try TimelineCommand.recordEvents(timeline.context)
             if !failures.isEmpty { throw ToddError(.failed, failures.joined(separator: "\n")) }
             struct Result: Encodable { let items: Int }
             let count = try timeline.store.entries().count

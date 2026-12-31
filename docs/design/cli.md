@@ -27,14 +27,20 @@
 | `todd task show <task>` | メタ情報と本文 |
 | `todd task add --title T [--group G] [--parent P] [--type Y] [--repository R]... [--body-file F]` | 作成。グループの既定はDraft |
 | `todd task edit <task> [--title T] [--type Y] [--body-file F]` | 変更 |
-| `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する |
-| `todd task section <task> 状況 --repository R --body-file F` | 状況のうち、リポジトリRの1行だけを置き換える |
+| `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する。項目は `Context`、`Goal`、`Links`、`Status`、`Next Action` |
+| `todd task section <task> Status --repository R --body-file F` | Statusのうち、リポジトリRの1行だけを置き換える |
+| `todd task log <task> --body-file F` | Logsに1行加える。日時と場所はTODDが付ける |
+| `todd task note list <task>` | Noteの一覧 |
+| `todd task note set <task> --title T [--owner] --body-file F` | 同じ題名のAIのNoteを書き換える。なければ作る。`--owner` を付けると、オーナーのNoteを書き換える |
+| `todd task note remove <task> --title T` | AIのNoteを消す |
+| `todd task github add <task> --url U` | タスクで進めるIssueかPRの登録。取得済みの出来事は、すぐLogsに書く |
+| `todd task github remove <task> --url U` | 登録を外す。Logsに書いたものは残る |
 | `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
 | `todd task move <task> --parent P` | サブタスクにする |
 | `todd task done <task> [--with-subtasks]` | 完了 |
 | `todd task reopen <task>` | 完了の取り消し |
 | `todd task wait <task> ai\|others\|owner\|none` | 待ち状態の変更 |
-| `todd task link <task> --url U [--title T]` | 参考リンクの追加 |
+| `todd task link <task> --url U [--title T]` | Linksへの追加 |
 | `todd task delete <task>`、`todd task restore <task>` | ゴミ箱への移動と復元 |
 | `todd refresh [<task>]` | 状態の再チェック。ファイルを読み直し、作業のAIの状態を端末プラグインに問い合わせる |
 | `todd group list\|add\|rename\|move\|delete` | グループの操作 |
@@ -74,4 +80,4 @@
 
 AIはアプリが起動するため、`grill start`、`draft start`、`workspace start`、`workspace open`、`chat new`、`chat focus`、`chat close` は、アプリが起動していなければエラーになる。
 
-`task section` があるのは、AIが状況だけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたメモを消すおそれがある。
+`task section` と `task note` があるのは、AIがStatusやPlanだけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたNoteを消すおそれがある。

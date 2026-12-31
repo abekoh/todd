@@ -140,7 +140,7 @@ import Testing
         #expect(a.title == "a ]52;c;x b c](https://evil.example) \\")
         #expect(b.title == "(件名なし)" && b.url == nil)
 
-        // 件名に記号があっても、参考リンクは元の項目を指す。
+        // 件名に記号があっても、リンクは元の項目を指す。
         let tasks = try TaskStore(paths: paths)
         let task = try store.addTask(from: a, to: tasks)
         #expect(try store.resolve(a.id).task == task.id)
@@ -163,8 +163,8 @@ import Testing
         let catalog = PluginCatalog(folders: [paths.plugins])
         #expect(catalog.plugins == [good])
         #expect(catalog.problems.count == 2)
-        #expect(catalog.label(for: URL(string: "https://mail.example.com/1")!) == "Mail")
-        #expect(catalog.label(for: URL(string: "https://example.com/https://mail.example.com/")!) == nil)
+        #expect(catalog.plugin(for: URL(string: "https://mail.example.com/1")!)?.label(for: URL(string: "https://mail.example.com/1")!) == "Mail")
+        #expect(catalog.plugin(for: URL(string: "https://example.com/https://mail.example.com/")!) == nil)
         #expect(try good.settings(PluginConfiguration(settings: ["mode": "b"])) == ["mode": .string("b")])
         #expect(throws: ToddError.self) { try good.settings(PluginConfiguration(settings: ["mode": "c"])) }
     }
@@ -405,6 +405,78 @@ import Testing
         #expect(entries["件名 4"]?.summary == "o/r#4(Issue) コメント\nこんにちは" && entries["件名 4"]?.author == nil)
         #expect(entries["件名 5"]?.summary == "o/r#5(Issue) 作成\n本文" && entries["件名 5"]?.author == "author")
         #expect(entries["件名 5"]?.url == "https://github.com/o/r/issues/5")
+    }
+
+    /// 節目の出来事を加えたPR
+    private func pullRequest(_ number: Int, _ milestones: String = "", reviews: String = "", branch: String = "feature", head: String = "o/r", created: Date) -> String {
+        let extra = """
+            ,"createdAt":"\(created.formatted(.iso8601))","headRefName":"\(branch)","headRepository":{"nameWithOwner":"\(head)"},
+            "milestones":{"nodes":[\(milestones)]},"reviews":{"nodes":[\(reviews)]}}
+            """
+        return String(subject(number).trimmingCharacters(in: .whitespacesAndNewlines).dropLast()).replacing("/issues/", with: "/pull/") + extra
+    }
+
+    @Test func writesMilestonesToTheLogsOfRelatedTasks() throws {
+        let tasks = try TaskStore(paths: ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local")))
+        let workspace = [TaskWorkspace(repository: "github.com/O/r", branch: "feature")]
+        let made = try tasks.add(title: "ブランチが一致", workspaces: workspace).id
+        let linked = try tasks.add(title: "登録した").id
+        let other = try tasks.add(title: "無関係", workspaces: [TaskWorkspace(repository: "github.com/o/r", branch: "other")]).id
+        func record() throws { try store.recordEvents(in: tasks) { _ in "GitHub" } }
+        func logs(_ id: String) throws -> [LogEntry] { try tasks.body(of: id).logs.filter { $0.from == "GitHub" } }
+        func texts(_ id: String) throws -> [String] { try logs(id).map { $0.detail.replacing(/\(https[^)]*\)/, with: "") } }
+
+        // 2件目は、同じ名前のブランチを前に使った終わったPR。3件目は、他人のforkにある同じ名前のブランチ。
+        let now = Date().addingTimeInterval(5), at = now.formatted(.iso8601), old = now.addingTimeInterval(-10 * 24 * 3600)
+        let url = "https://github.com/o/r/pull/1"
+        let milestones = """
+            {"__typename":"MergedEvent","id":"m","url":"\(url)#event-2","createdAt":"\(at)","actor":{"login":"me"}},
+            {"__typename":"ClosedEvent","id":"c","url":"\(url)#event-3","createdAt":"\(at)","actor":{"login":"me"}}
+            """
+        let review = #"{"__typename":"PullRequestReview","id":"r","url":"\#(url)#pullrequestreview-1","state":"APPROVED","submittedAt":"\#(at)","author":{"login":"bob"}}"#
+        try setPages([[
+            pullRequest(1, milestones, reviews: review, created: now), pullRequest(2, created: old), pullRequest(3, head: "x/r", created: now),
+            // このブランチから、他人のforkに出されたPR
+            pullRequest(4, created: now).replacing("github.com/o/r/pull", with: "github.com/x/r/pull"),
+        ]])
+        try fetch()
+        try record()
+        #expect(try tasks.snapshot()[made]?.github == [url])
+        #expect(try Set(texts(made)) == ["[PR r#1] を作成した(author)", "[PR r#1] を承認した(bob)", "[PR r#1] をマージした(me)"])
+        #expect(try logs(linked).isEmpty && logs(other).isEmpty && tasks.snapshot()[other]?.github == [])
+
+        // 取得し直しても、ほかのMacのように記録がなくても、二重には書かない。
+        let before = try tasks.body(of: made)
+        try record()
+        let second = try TimelineStore(paths: ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local2")))
+        try second.fetch(plugin, nil, environment: environment, force: true)
+        try second.recordEvents(in: tasks) { _ in "GitHub" }
+        #expect(try tasks.body(of: made) == before)
+
+        // あとから登録しても、それまでの出来事を日時の順に書く。
+        try tasks.addGitHub(linked, url: "https://github.com/o/r/pull/2/files")
+        try tasks.addGitHub(linked, url: "https://github.com/O/R/pull/2")
+        try record()
+        #expect(try tasks.snapshot()[linked]?.github == ["https://github.com/o/r/pull/2"])
+        #expect(try tasks.body(of: linked).logs.map(\.from) == ["GitHub", "TODD"])
+
+        // オーナーが登録を外したら、ブランチが一致していても戻さない。
+        try tasks.removeGitHub(made, url: url)
+        try record()
+        #expect(try tasks.snapshot()[made]?.github == [])
+        #expect(throws: ToddError.self) { try tasks.addGitHub(made, url: "https://github.com/o/r") }
+    }
+
+    @Test func ignoresEventsThatCannotBeTraced() {
+        func event(_ id: String, _ subject: String = "https://github.com/o/r/pull/1", text: String = "をマージした") -> ExternalEvent? {
+            ExternalEvent(id: id, subject: subject, label: "PR r#1", text: text, occurredAt: Date(), repository: nil, branch: nil).cleaned
+        }
+        #expect(event("https://github.com/o/r/pull/1#event-1") != nil)
+        #expect(event("https://github.com/o/r/pull/1#a) [x](https://evil.example.com") == nil)
+        #expect(event("https://github.com/o/r/pull/12#event-1") == nil)
+        #expect(event("javascript:x#1", "javascript:x") == nil)
+        #expect(event("https://github.com/o/r/pull/1#e", text: "\n") == nil)
+        #expect(event("https://github.com/o/r/pull/1#e", text: "a\n---\nb")?.text == "a --- b")
     }
 
     @Test func movesUpdatedOnesToTheTop() throws {

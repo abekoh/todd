@@ -86,33 +86,47 @@ struct SeededGenerator: RandomNumberGenerator {
 
 @Suite struct TaskBodyTests {
     let text = """
-        ## 背景
+        ## Context
         経緯
-        ## ゴール
-        ## ログ
-        - 着手
+        ## Goal
+        ## Logs
+        | Timestamp | From | Detail |
+        |---|---|---|
+        | 2026-12-12 10:00 | TODD | 着手 |
 
         ---
 
-        メモ
+        # Note
+        Note
         ---
-        ## 背景
-        メモの中の見出し
+        # Plan
+        #ai-generated
+
+        ## Context
+        Noteの中の見出し
         """
 
-    @Test func readsSectionsAndMemo() {
+    @Test func readsSectionsAndNotes() {
         let body = TaskBody(text)
-        #expect(body.section(.background) == "経緯")
+        #expect(body.section(.context) == "経緯")
         #expect(body.section(.goal) == "")
         #expect(body.section(.links) == nil)
-        #expect(body.section(.log) == "- 着手")
-        #expect(body.memo == "メモ\n---\n## 背景\nメモの中の見出し")
+        #expect(body.logs == [LogEntry(timestamp: "2026-12-12 10:00", from: "TODD", detail: "着手")])
+        #expect(body.notes.map(\.title) == ["Note", "Plan"])
+        #expect(body.notes.map(\.isAIGenerated) == [false, true])
+        #expect(body.notes[1].text.hasSuffix("## Context\nNoteの中の見出し"))
+    }
+
+    @Test func templateMatchesTheDocumentedFormat() {
+        #expect(TaskBody.template.text == "## Context\n## Goal\n## Links\n## Status\n## Next Action\n## Logs\n\n---\n# Note\n")
+        #expect(TaskBody.template.notes == [.first] && !TaskNote.first.hasContent)
+        #expect(TaskBody("## Goal\n").completeNotes == [.first])
     }
 
     @Test func replacingSectionKeepsEverythingElse() throws {
         var body = TaskBody(text)
         try body.setSection(.goal, to: "動く\n")
-        #expect(body.text == text.replacing("## ゴール\n", with: "## ゴール\n動く\n\n"))
+        #expect(body.text == text.replacing("## Goal\n", with: "## Goal\n動く\n\n"))
     }
 
     @Test func insertsMissingSectionInOrder() throws {
@@ -120,73 +134,84 @@ struct SeededGenerator: RandomNumberGenerator {
         try body.setSection(.links, to: "- https://example.com")
         #expect(body.section(.links) == "- https://example.com")
         #expect(body.section(.goal) == "")
-        #expect(body.text.contains("- https://example.com\n\n## ログ"))
-        #expect(body.memo == TaskBody(text).memo)
+        #expect(body.text.contains("- https://example.com\n\n## Logs"))
+        #expect(body.notes == TaskBody(text).notes)
     }
 
-    @Test func appendsToSection() throws {
+    @Test func appendsLogsAsATable() throws {
         var body = TaskBody.template
-        try body.appendToSection(.log, "- 1")
-        try body.appendToSection(.log, "- 2")
-        #expect(body.section(.log) == "- 1\n- 2")
-        #expect(body.memo == "")
+        let entries = [
+            LogEntry(timestamp: "2026-12-31 15:47", from: "TODD", detail: "a | b \\ c"),
+            LogEntry(timestamp: "2026-12-31 15:48", from: "GitHub", detail: "1行目\n2行目"),
+        ]
+        for entry in entries { try body.appendLog(entry) }
+        #expect(body.section(.logs)?.hasPrefix("| Timestamp | From | Detail |\n|---|---|---|\n| 2026-12-31 15:47 | TODD | a \\| b") == true)
+        #expect(body.logs.map(\.detail) == ["a | b \\ c", "1行目 2行目"])
+        #expect(body.notes == [.first])
     }
 
     @Test func ignoresMarkersInsideCodeBlocks() throws {
         var body = TaskBody.template
-        try body.setSection(.log, to: "```yaml\n---\n## ゴール\n```\n終わり")
-        #expect(body.section(.log) == "```yaml\n---\n## ゴール\n```\n終わり")
+        try body.setSection(.context, to: "```yaml\n---\n## Goal\n```\n終わり")
+        #expect(body.section(.context) == "```yaml\n---\n## Goal\n```\n終わり")
         #expect(body.section(.goal) == "")
-        #expect(body.memo == "")
+        body.setNotes([TaskNote("# Note\n~~~\n---\n~~~")])
+        #expect(body.notes.count == 1)
     }
 
-    @Test(arguments: ["前\n---\n後", "## ゴール\n上書き", "```\n閉じない"])
+    @Test(arguments: ["前\n---\n後", "## Goal\n上書き", "```\n閉じない"])
     func rejectsContentThatBreaksStructure(content: String) {
         var body = TaskBody.template
-        #expect(throws: ToddError.self) { try body.setSection(.log, to: content) }
+        #expect(throws: ToddError.self) { try body.setSection(.context, to: content) }
+        #expect(throws: ToddError.self) { try body.setSection(.goal, to: "1行目\n2行目") }
         #expect(body == .template)
     }
 
-    @Test func mergesChangesToDifferentParts() throws {
-        var base = TaskBody.template
-        try base.setSection(.goal, to: "元")
-        var mine = base, theirs = base
-        mine.setMemo("自分のメモ")
-        try mine.setSection(.goal, to: "自分")
-        try theirs.setSection(.goal, to: "相手")
-        try theirs.setSection(.situation, to: "AIが更新")
-        let merged = mine.merging(theirs, base: base)
-        #expect(merged.memo == "自分のメモ")
-        #expect(merged.section(.goal) == "自分")
-        #expect(merged.section(.situation) == "AIが更新")
-        #expect(base.merging(theirs, base: base) == theirs)
-        #expect(mine.merging(base, base: base) == mine)
+    /// 検査したときと、ファイルを読み直したときで、区切りの数が変わらない。
+    @Test(arguments: ["\r", "\r\n", "\r\r\n"])
+    func carriageReturnsCannotHideSeparators(newline: String) throws {
+        let content = ["前", "---", "# 偽"].joined(separator: newline)
+        var body = TaskBody.template
+        #expect(throws: ToddError.self) { try body.setSection(.context, to: content) }
+        #expect(try TaskBody.notes(in: content).count == 2)
+        body.setNotes([TaskNote(content)])
+        #expect(!body.text.unicodeScalars.contains("\r"))
     }
 
-    @Test func fixedPartEndsAfterSeparator() throws {
-        #expect(TaskBody.template.fixedPartLength == TaskBody.template.text.utf16.count - 1)
-        #expect(TaskBody("本文だけ").fixedPartLength == nil)
-        #expect(TaskBody("## ログ\n---").fixedPartLength == nil)
-        #expect(TaskBody("## ログ\n🎉\n---\nメモ").fixedPartLength == 13)
+    @Test func rewritingNotesKeepsTheFixedPart() {
+        var body = TaskBody(text)
+        body.setNotes([TaskNote("# Note\n\n変えた"), TaskNote(aiTitle: "Plan", content: "#ai-generated\n\n# Plan\n\n1. 書く")])
+        #expect(body.text == text.components(separatedBy: "---\n\n# Note")[0] + "---\n# Note\n\n変えた\n\n---\n# Plan\n#ai-generated\n\n1. 書く\n")
+        #expect(TaskNote(aiTitle: "Plan", content: "# Plan\n#ai-generated\n本文") == TaskNote(aiTitle: "Plan", content: "本文"))
+        // 印は、見出しのすぐ下にあるものだけを数える。
+        #expect(!TaskNote("# Note\n本文\n#ai-generated").isAIGenerated && !TaskNote("#ai-generated").isAIGenerated)
+        var plain = TaskBody("本文")
+        plain.setNotes([.first])
+        #expect(plain.text == "本文\n\n---\n# Note\n")
     }
 
     @Test func linkLabelsFollowTitles() {
         let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
-        let body = TaskBody("[[\(id)|古い]] [[\(id)]] [[メモ]]")
-        #expect(body.updatingLinkLabels { _ in "新[1]" }.text == "[[\(id)|新 1]] [[\(id)|新 1]] [[メモ]]")
+        let body = TaskBody("[[\(id)|古い]] [[\(id)]] [[Note]]")
+        #expect(body.updatingLinkLabels { _ in "新[1]" }.text == "[[\(id)|新 1]] [[\(id)|新 1]] [[Note]]")
         #expect(body.updatingLinkLabels { _ in nil } == body)
     }
 
-    @Test func readsReferenceLinks() throws {
+    @Test func readsAndEditsReferenceLinks() throws {
         var body = TaskBody.template
-        try body.setSection(.links, to: "- [資料\\[1\\]](https://example.com/a_%28b%29)\n- 文字だけ\n- [相対](a.md)")
-        #expect(body.referenceLinks.map(\.title) == ["資料[1]"])
-        #expect(body.referenceLinks.map(\.url.absoluteString) == ["https://example.com/a_%28b%29"])
+        try body.setSection(.links, to: "- [資料\\[1\\]](https://example.com/a_%28b%29)\n- 文字だけ\n- [相対](a.md)\n- https://example.com/b")
+        #expect(body.referenceLinks.map(\.title) == ["資料[1]", "https://example.com/b"])
+        #expect(body.referenceLinks.map(\.url.absoluteString) == ["https://example.com/a_%28b%29", "https://example.com/b"])
+        let links = body.referenceLinks
+        #expect(try body.replaceLink(links[1], with: "- [B](https://example.com/b)"))
+        #expect(try body.replaceLink(links[0], with: nil))
+        #expect(try !body.replaceLink(links[0], with: nil))
+        #expect(body.section(.links) == "- 文字だけ\n- [相対](a.md)\n- [B](https://example.com/b)")
     }
 
     @Test func findsTaskLinks() {
         let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
-        #expect(TaskBody("[[\(id)|UI]] と [[\(id)]] と [[メモ]]").linkedTaskIDs == [id])
+        #expect(TaskBody("[[\(id)|UI]] と [[\(id)]] と [[Note]]").linkedTaskIDs == [id])
     }
 }
 
@@ -203,7 +228,7 @@ struct SeededGenerator: RandomNumberGenerator {
         order: a0V
         registeredAt: 2026-12-11T10:30:00+09:00
         ---
-        ## 背景
+        ## Context
         本文
         """
 
@@ -218,7 +243,7 @@ struct SeededGenerator: RandomNumberGenerator {
         #expect(text.contains("nested:"))
         #expect(text.contains("registeredAt: 2026-12-11T10:30:00+09:00\n"))
         #expect(!text.contains("scheduledOn"))
-        #expect(text.hasSuffix("---\n## 背景\n本文"))
+        #expect(text.hasSuffix("---\n## Context\n本文"))
         #expect(try TaskFile(parsing: text).item == file.item)
     }
 
@@ -238,10 +263,34 @@ struct SeededGenerator: RandomNumberGenerator {
         #expect(try TaskFile(parsing: file.serialized()).item.title == title)
     }
 
+    @Test func appliesOnlyTheChangedFrontmatter() throws {
+        var file = try TaskFile(parsing: source)
+        let base = TaskFile.frontmatterText(of: source)
+        #expect(base.hasPrefix("id: ") && base.contains("nested: [1, 2]"))
+        // 編集している間に、ほかで待ち状態が変わった。
+        file.item.waiting = .ai
+        try file.applyFrontmatter(base.replacing("type: coding", with: "type: review\nnote: 追加"), base: base)
+        #expect(file.item.type == "review" && file.item.waiting == .ai && file.frontmatter["note"] == "追加")
+        let url = "https://github.com/o/r/pull/1"
+        try file.applyFrontmatter(base + "\ngithub:\n- \(url)", base: base)
+        #expect(file.item.github == [url])
+        file.item.github.append(url + "2")
+        #expect(try TaskFile(parsing: file.serialized()).item.github == [url, url + "2"])
+        let before = try file.serialized()
+        for (old, new) in [
+            ("type: coding", "github: [https://example.com/]"),
+            ("order: a0V", "order: a1"), ("id: 0193b2c4", "id: 0193b2c5"), ("registeredAt: 2026", "registeredAt: 2025"),
+            ("scheduledOn: 2026-12-12", "scheduledOn: 明日"), ("scheduledOn: 2026-12-12\n", ""), ("type: coding", "parent: x"), ("type: coding", "[")
+        ] {
+            #expect(throws: ToddError.self) { try file.applyFrontmatter(base.replacing(old, with: new), base: base) }
+        }
+        #expect(try file.serialized() == before)
+    }
+
     @Test func acceptsWindowsLineEndingsAndBOM() throws {
         let file = try TaskFile(parsing: "\u{FEFF}" + source.replacing("\n", with: "\r\n"))
         #expect(file.item.type == "coding")
-        #expect(file.body.section(.background) == "本文")
+        #expect(file.body.section(.context) == "本文")
     }
 
     @Test(arguments: ["本文だけ", "---\ntitle: x\n---\n", "---\nid: a\ntitle: x\n---\n", "---\n[\n---\n"])

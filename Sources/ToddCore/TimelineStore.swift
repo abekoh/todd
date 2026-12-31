@@ -86,6 +86,13 @@ public final class TimelineStore: Sendable {
         return entry
     }
 
+    /// 同じURLの項目の件名
+    public func title(of url: String) throws -> String? {
+        try queue.read {
+            try String.fetchOne($0, sql: "SELECT title FROM timeline_items WHERE url = ? ORDER BY occurredAt DESC LIMIT 1", arguments: [url])
+        }
+    }
+
     public func status(_ plugin: String) throws -> PluginStatus {
         try queue.read { try PluginStatus.fetchOne($0, key: plugin) } ?? PluginStatus(plugin: plugin)
     }
@@ -178,11 +185,43 @@ public final class TimelineStore: Sendable {
                         UUIDv7.generate(), plugin, item.externalId, item.occurredAt, text.title, text.summary, text.author, text.url, now,
                     ])
             }
+            for event in result.events.compactMap(\.cleaned) where event.occurredAt >= cutoff {
+                try db.execute(sql: "INSERT OR REPLACE INTO plugin_events (id, plugin, subject, label, text, occurredAt, repository, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", arguments: [
+                    event.id, plugin, event.subject, event.label, event.text, event.occurredAt, event.repository, event.branch,
+                ])
+            }
             var status = try PluginStatus.fetchOne(db, key: plugin) ?? PluginStatus(plugin: plugin)
             (status.cursor, status.attemptedAt, status.fetchedAt, status.failures, status.error) = (result.cursor, now, now, 0, nil)
             try status.save(db)
             try Self.removeExpired(db, now)
         }
+    }
+
+    /// 取得した出来事を、関係するタスクのLogsに書く。`name` は、プラグインのIDから名前を求める。
+    /// 1つのタスクに書けなくても、ほかのタスクには書く。
+    public func recordEvents(in tasks: TaskStore, name: (String) -> String?) throws {
+        let rows = try queue.read { try Row.fetchAll($0, sql: "SELECT * FROM plugin_events ORDER BY occurredAt") }
+        guard !rows.isEmpty else { return }
+        let events = rows.map { row in
+            (plugin: row["plugin"] as String, event: ExternalEvent(
+                id: row["id"], subject: row["subject"], label: row["label"], text: row["text"], occurredAt: row["occurredAt"],
+                repository: row["repository"], branch: row["branch"]
+            ))
+        }
+        let subjects = Dictionary(grouping: events, by: \.event.subject).sorted { $0.key < $1.key }
+        var failure: (any Error)?
+        for item in try tasks.snapshot().allItems {
+            for (subject, events) in subjects {
+                let events = (plugin: events[0].plugin, list: events.map(\.event))
+                guard item.github.contains(where: { GitHubLink.isSame($0, subject) }) || TaskStore.canRegister(events.list, to: item) else { continue }
+                do {
+                    try tasks.recordEvents(item.id, events.list, from: name(events.plugin) ?? events.plugin)
+                } catch {
+                    failure = failure ?? error
+                }
+            }
+        }
+        if let failure { throw failure }
     }
 
     /// 期限の過ぎた項目を消す。
@@ -195,6 +234,7 @@ public final class TimelineStore: Sendable {
             DELETE FROM timeline_items WHERE occurredAt < ?
                 AND id NOT IN (SELECT item FROM timeline_marks WHERE isFavorite OR updatedAt >= ?)
             """, arguments: [now.addingTimeInterval(-retention), now.addingTimeInterval(-markRetention)])
+        try db.execute(sql: "DELETE FROM plugin_events WHERE occurredAt < ?", arguments: [now.addingTimeInterval(-retention)])
         try db.execute(sql: "DELETE FROM timeline_marks WHERE item NOT IN (SELECT id FROM timeline_items)")
     }
 

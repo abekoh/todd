@@ -57,7 +57,11 @@ struct GrillCommand: ParsableCommand {
 
         func run() throws {
             let context = try Context()
-            try ChatStore(paths: context.store.paths).finish(.grill, tab: currentTab, task: context.id(task))
+            let chats = try ChatStore(paths: context.store.paths), id = try context.id(task)
+            // 場所を特定しただけなら、Grillはこのあと始まる。
+            let isLocating = try currentTab.flatMap(chats.tab)?.isLocating == true
+            try chats.finish(.grill, tab: currentTab, task: id)
+            if !isLocating { try context.store.addLog(id, from: "TODD", "Grillを終えた") }
         }
     }
 }
@@ -89,7 +93,9 @@ struct DraftCommand: ParsableCommand {
 
         func run() throws {
             let context = try Context()
-            try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: context.id(task))
+            let id = try context.id(task)
+            try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: id)
+            try context.store.addLog(id, from: "TODD", "AIが内容を書いた")
         }
     }
 }
