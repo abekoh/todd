@@ -10,6 +10,7 @@ app=.build/TODD.app
 # SwiftUIのマクロはXcodeに含まれるため、選択中の開発環境に関係なくXcodeを使う。
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
+scripts/build-ghostty.sh
 swift build -c "$configuration" --product ToddApp
 swift build -c "$configuration" --product todd
 for plugin in gmail github hc; do swift build -c "$configuration" --product "$plugin-plugin"; done
@@ -20,6 +21,8 @@ cp -f "$binaries/ToddApp" "$app/Contents/MacOS/ToddApp"
 cp -f "$binaries/todd" "$app/Contents/Helpers/todd"
 mkdir -p "$app/Contents/Resources"
 cp -f Resources/TODD.icns "$app/Contents/Resources/TODD.icns"
+cp -R Vendor/Ghostty/share/terminfo Vendor/Ghostty/share/ghostty "$app/Contents/Resources/"
+cp Resources/Ghostty-LICENSE "$app/Contents/Resources/"
 rm -rf "$app/Contents/Resources/plugins"
 mkdir -p "$app/Contents/Resources/plugins"
 for plugin in gmail github hc; do

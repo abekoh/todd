@@ -6,9 +6,14 @@
 
 ## インストール
 
-macOS 27とXcode 27が必要になる。
+Apple Silicon搭載のMacで、macOS 27とXcode 27を使う。初回はmiseでZig 0.17.1を入れ、Metal ToolchainとGhosttyKitを用意する。
 
 ```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+mise trust
+mise install
+xcodebuild -downloadComponent MetalToolchain
+scripts/build-ghostty.sh
 scripts/install.sh
 ```
 
@@ -30,8 +35,11 @@ todd --help
 
 ## 開発
 
+新しいworktreeでは、`swift build` や `swift test` の前に `scripts/build-ghostty.sh` を実行する。初回はGhostty v1.4.0をビルドする。ほかのworktreeでもビルド条件が同じなら、`~/Library/Caches/todd/ghostty` から成果物をコピーする。
+
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+scripts/build-ghostty.sh
 scripts/build-app.sh
 swift test
 ```
@@ -39,6 +47,8 @@ swift test
 1行目は、`xcode-select` でXcodeを選択していれば要らない。`.build/TODD.app` ができる。
 
 ## チャット
+
+埋め込み端末にはGhostty v1.4.0を使う。`~/.config/ghostty/config` があれば、フォント、Optionキーの扱い、Shift+Enterで送る文字列などを引き継ぐ。背景と文字色はTODDの配色に従う。端末からクリップボードを読み書きする要求は拒否する。選択した文字のコピーと貼り付けには⌘Cと⌘Vを使える。
 
 AIの端末は [herdr core](https://herdr.dev) の `hc` コマンドで動かすので、先にインストールしておく。TODDを終了しても、AIは動き続ける。
 

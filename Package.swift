@@ -16,9 +16,9 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.1"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.6"),
     ],
     targets: [
+        .binaryTarget(name: "GhosttyKit", path: "Vendor/Ghostty/GhosttyKit.xcframework"),
         .target(
             name: "ToddCore",
             dependencies: [
@@ -35,7 +35,8 @@ let package = Package(
         ),
         .target(
             name: "ToddUI",
-            dependencies: ["ToddCore", .product(name: "SwiftTerm", package: "SwiftTerm")]
+            dependencies: ["ToddCore", "GhosttyKit"],
+            linkerSettings: [.linkedFramework("Carbon"), .linkedLibrary("c++")]
         ),
         // 外部プロセスとして動くので、ToddCoreには依存しない。
         .executableTarget(name: "GmailPlugin"),
