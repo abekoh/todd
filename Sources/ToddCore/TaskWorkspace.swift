@@ -81,4 +81,10 @@ public enum LocalPath {
         let path = String(cString: resolved)
         return (try? URL(filePath: path).resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath ?? path
     }
+
+    /// リンクをたどった先が、フォルダそのものか、その中にあるか
+    static func isInside(_ path: String, _ folder: String) -> Bool {
+        guard let path = canonical(path), let folder = canonical(folder) else { return false }
+        return (path + "/").hasPrefix(folder + "/")
+    }
 }

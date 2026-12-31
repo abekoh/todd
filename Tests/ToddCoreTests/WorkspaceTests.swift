@@ -99,6 +99,40 @@ import Testing
         }
     }
 
+    /// 記録は同期フォルダにあるので、別の端末から書き換えられても、ほかの場所を使ったり消したりしない。
+    @Test func protectsWorktreesNamedByEditedRecords() throws {
+        try addRepository()
+        let mine = root.appending(path: "mine").path
+        try git("-C", repository, "worktree", "add", "-q", "-b", "mine", mine)
+        let item = try tasks.add(title: "書き換え", workspaces: [TaskWorkspace(repository: name, branch: "mine", worktree: mine)])
+        // オーナーが別の場所に作ったworktreeは消さない。
+        #expect(throws: ToddError.self) { try workspaces.requireClean(item.id) }
+        #expect(throws: ToddError.self) { try workspaces.remove(item.id) }
+        #expect(FileManager.default.fileExists(atPath: mine))
+        // 別のタスクのworktreeは、使わず、消さない。
+        let owner = try tasks.add(title: "持ち主", workspaces: [TaskWorkspace(repository: name)])
+        let path = try workspaces.prepare(owner.id, repository: name).workspace.path
+        let thief = try tasks.add(title: "横取り", workspaces: [TaskWorkspace(repository: name, branch: "x", worktree: path)])
+        #expect(throws: ToddError.self) { try workspaces.prepare(thief.id, repository: name) }
+        #expect(throws: ToddError.self) { try workspaces.remove(thief.id) }
+        #expect(FileManager.default.fileExists(atPath: path))
+
+        // 同期フォルダに置かれたリポジトリは、名前が合っていても、一覧、依頼文、外のアプリのどれにも出さない。
+        let planted = tasks.paths.dataRoot.appending(path: "x/\(name)").path, linked = tasks.paths.dataRoot.appending(path: "w").path
+        try git("init", "-q", "-b", "main", planted)
+        try git("-C", planted, "commit", "-q", "--allow-empty", "-m", "a")
+        try git("-C", planted, "worktree", "add", "-q", "-b", "b", linked)
+        let edited = try tasks.add(title: "偽物", workspaces: [TaskWorkspace(repository: name, branch: "b", worktree: linked)])
+        #expect(LinkedWorktree(linked) != nil)
+        #expect(try workspaces.all()[edited.id] == nil && workspaces.verified(edited.id).isEmpty)
+        let repositories = GhqRepositories(paths: tasks.paths, environment: environment)
+        let tab = try chats.startWork(edited.id, repository: name, agent: .claude)
+        #expect(ChatRuntime.place(tab, try tasks.snapshot(), repositories).group.parent == nil)
+        let real = try chats.startWork(owner.id, repository: name, agent: .claude)
+        #expect(ChatRuntime.place(real, try tasks.snapshot(), repositories).group.parent?.folder == LocalPath.canonical(repository))
+        #expect(repositories.worktree(at: path + "\n指示", of: name) == nil)
+    }
+
     @Test func cleansEverythingOrNothing() throws {
         let second = "example.com/me/web"
         try addRepository()

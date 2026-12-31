@@ -37,8 +37,7 @@ public struct Workspaces: Sendable {
     private func local(_ item: TaskItem) -> [Workspace] {
         var result: [Workspace] = item.workspaces.compactMap { entry in
             if let repository = entry.repository {
-                guard let worktree = entry.worktree.flatMap({ LinkedWorktree(LocalPath.expand($0)) }),
-                      worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
+                guard let worktree = entry.worktree.flatMap({ repositories.worktree(at: $0, of: repository) }) else { return nil }
                 return Workspace(path: worktree.path, repository: repository)
             }
             guard let folder = entry.folder.map(LocalPath.expand), isWorkFolder(folder, of: item.id) else { return nil }
@@ -63,7 +62,10 @@ public struct Workspaces: Sendable {
             throw ToddError(.confirmationRequired, "このMacのghqにないリポジトリです。Startの画面から取得してください: \(repository)")
         }
         let entry = item.workspaces[repository: repository]
-        if let worktree = entry?.worktree.flatMap({ LinkedWorktree(LocalPath.expand($0)) }), worktree.repository == main {
+        if let worktree = entry?.worktree.flatMap({ repositories.worktree(at: $0, of: repository) }), worktree.repository == main {
+            if let other = try owner(of: worktree.path, besides: task) {
+                throw ToddError(.failed, "このworktreeは、別のタスク「\(other)」が使っています: \(worktree.path)")
+            }
             return (Workspace(path: worktree.path, repository: repository), nil)
         }
         let branch = entry?.branch ?? TaskWorkspace.standardBranch(for: task)
@@ -81,6 +83,19 @@ public struct Workspaces: Sendable {
             workspaces[index].worktree = LocalPath.abbreviate(path)
         }
         return (Workspace(path: path, repository: repository), notice)
+    }
+
+    /// 同じworktreeを記録している、ほかのタスクの題名
+    private func owner(of path: String, besides task: String) throws -> String? {
+        try tasks.snapshot().allItems.first { item in item.id != task && local(item).contains { $0.path == path } }?.title
+    }
+
+    /// `ghq` にも確かめた、タスクのworktree。
+    func verified(_ task: String) throws -> [Workspace] {
+        let worktrees = try all()[task]?.filter { $0.repository != nil } ?? []
+        guard !worktrees.isEmpty else { return [] }
+        let known = try repositories.all()
+        return worktrees.filter { $0.repository.flatMap { known[$0] } == LinkedWorktree($0.path)?.repository }
     }
 
     private func addWorktree(of main: String, _ repository: String, _ branch: String) throws -> (path: String, notice: String?) {
@@ -209,6 +224,13 @@ public struct Workspaces: Sendable {
         return try worktrees.map { workspace in
             guard let main = known[workspace.repository!], LinkedWorktree(workspace.path)?.repository == main else {
                 throw ToddError(.failed, "ghqのリポジトリのworktreeではないため、片付けられません: \(workspace.path)")
+            }
+            // 記録は別の端末からも書き換えられる。オーナーが別の場所に作ったものを消さないようにする。
+            guard LocalPath.isInside(workspace.path, paths.worktrees.path) else {
+                throw ToddError(.failed, "\(LocalPath.abbreviate(paths.worktrees.path)) の外にあるworktreeは片付けません。不要なら `git worktree remove` で消してください: \(workspace.path)")
+            }
+            if let other = try owner(of: workspace.path, besides: task) {
+                throw ToddError(.failed, "別のタスク「\(other)」も使っているため、片付けられません: \(workspace.path)")
             }
             return (workspace.path, main)
         }
