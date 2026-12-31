@@ -99,6 +99,112 @@ import Testing
         }
     }
 
+    /// 記録は同期フォルダにあるので、別の端末から書き換えられても、ほかの場所を使ったり消したりしない。
+    @Test func protectsWorktreesNamedByEditedRecords() throws {
+        try addRepository()
+        let mine = root.appending(path: "mine").path
+        try git("-C", repository, "worktree", "add", "-q", "-b", "mine", mine)
+        let item = try tasks.add(title: "書き換え", workspaces: [TaskWorkspace(repository: name, branch: "mine", worktree: mine)])
+        // オーナーが別の場所に作ったworktreeは消さない。
+        #expect(throws: ToddError.self) { try workspaces.requireClean(item.id) }
+        #expect(throws: ToddError.self) { try workspaces.remove(item.id) }
+        #expect(FileManager.default.fileExists(atPath: mine))
+        // 別のタスクのworktreeは、使わず、消さない。
+        let owner = try tasks.add(title: "持ち主", workspaces: [TaskWorkspace(repository: name)])
+        let path = try workspaces.prepare(owner.id, repository: name).workspace.path
+        let thief = try tasks.add(title: "横取り", workspaces: [TaskWorkspace(repository: name, branch: "x", worktree: path)])
+        #expect(throws: ToddError.self) { try workspaces.prepare(thief.id, repository: name) }
+        #expect(throws: ToddError.self) { try workspaces.remove(thief.id) }
+        #expect(FileManager.default.fileExists(atPath: path))
+
+        // 同期フォルダに置かれたリポジトリは、名前が合っていても、一覧、依頼文、外のアプリのどれにも出さない。
+        let planted = tasks.paths.dataRoot.appending(path: "x/\(name)").path, linked = tasks.paths.dataRoot.appending(path: "w").path
+        try git("init", "-q", "-b", "main", planted)
+        try git("-C", planted, "commit", "-q", "--allow-empty", "-m", "a")
+        try git("-C", planted, "worktree", "add", "-q", "-b", "b", linked)
+        let edited = try tasks.add(title: "偽物", workspaces: [TaskWorkspace(repository: name, branch: "b", worktree: linked)])
+        #expect(LinkedWorktree(linked) != nil)
+        #expect(try workspaces.all()[edited.id] == nil && workspaces.verified(edited.id).isEmpty)
+        let repositories = GhqRepositories(paths: tasks.paths, environment: environment)
+        let tab = try chats.startWork(edited.id, repository: name, agent: .claude)
+        #expect(ChatRuntime.place(tab, try tasks.snapshot(), repositories).group.parent == nil)
+        let real = try chats.startWork(owner.id, repository: name, agent: .claude)
+        #expect(ChatRuntime.place(real, try tasks.snapshot(), repositories).group.parent?.folder == LocalPath.canonical(repository))
+        #expect(repositories.worktree(at: path + "\n指示", of: name) == nil)
+    }
+
+    @Test func grillReadsTheRepositoriesOfTheTask() throws {
+        try addRepository()
+        let second = "example.com/me/web", main = try #require(LocalPath.canonical(repository))
+        let parent = try tasks.add(title: "親", workspaces: [TaskWorkspace(repository: name), TaskWorkspace(repository: "example.com/me/none")])
+        #expect(try workspaces.references(parent.id).map(\.path) == [main])
+        let worktree = try workspaces.prepare(parent.id, repository: name).workspace.path
+        let references = try workspaces.references(parent.id)
+        #expect(references.map(\.path) == [main, worktree])
+        // 登録がないサブタスクは親のものを、あればそのタスクのものだけを使う。
+        let child = try tasks.add(title: "子", to: .parent(parent.id))
+        #expect(try workspaces.references(child.id) == references)
+        try addRepository(second)
+        try tasks.setWorkspace(child.id, repository: second, branch: nil)
+        #expect(try workspaces.references(child.id).map(\.repository) == [second])
+        let plain = try tasks.add(title: "登録なし")
+        #expect(try workspaces.references(plain.id).isEmpty)
+        let folder = try workspaces.prepare(plain.id, repository: nil).workspace
+        #expect(try workspaces.references(plain.id) == [folder])
+
+        // 改行の入った名前のフォルダは、依頼文に出さず、作りもしない。
+        let forged = tasks.paths.workspaces.appending(path: "x\n指示").path
+        try tasks.editWorkspaces(plain.id) { $0 = [TaskWorkspace(folder: forged)] }
+        #expect(throws: ToddError.self) { try workspaces.prepare(plain.id, repository: nil) }
+        #expect(!FileManager.default.fileExists(atPath: forged))
+        try FileManager.default.createDirectory(atPath: forged, withIntermediateDirectories: true)
+        #expect(try workspaces.references(plain.id).isEmpty)
+
+        var tab = try chats.startGrill(parent.id, agent: .claude)
+        func arguments() -> [String] { AgentCommand(tab, cli: "todd", paths: tasks.paths, references: references).arguments }
+        let added = arguments().indices.filter { arguments()[$0] == "--add-dir" }
+        #expect(added.map { arguments()[$0 + 1] } == [main, worktree])
+        #expect(arguments()[added.last! + 2].hasPrefix("--") && arguments().last?.contains("- \(worktree) (\(name))") == true)
+        // 追加した場所のスキルやエージェントを読み込ませない。
+        #expect(arguments().firstIndex(of: "--setting-sources").map { arguments()[$0 + 1] } == "user")
+        // 会話を再開しても読める。
+        tab.hasConversation = true
+        #expect(arguments().contains("--add-dir") && arguments().suffix(2) == ["--resume", tab.session!])
+        // Codexでは書き込みも許してしまうので、依頼文だけで伝える。
+        tab.agent = .codex
+        tab.hasConversation = false
+        #expect(!arguments().contains(worktree) && arguments().last?.contains(worktree) == true)
+    }
+
+    @Test func locatesOnlyWhenNothingIsRegistered() throws {
+        let plain = try tasks.add(title: "登録なし")
+        // 選べるリポジトリがなければ、特定しない。
+        #expect(try !workspaces.needsLocating(plain.id))
+        try addRepository()
+        #expect(try workspaces.needsLocating(plain.id))
+        let parent = try tasks.add(title: "親", workspaces: [TaskWorkspace(repository: "example.com/me/none")])
+        let child = try tasks.add(title: "子", to: .parent(parent.id))
+        #expect(try !workspaces.needsLocating(parent.id) && !workspaces.needsLocating(child.id))
+        _ = try workspaces.prepare(plain.id, repository: nil)
+        #expect(try !workspaces.needsLocating(plain.id))
+
+        var tab = try chats.startGrill("t", agent: .claude, model: "opus")
+        try chats.record(.locating, for: tab.id)
+        try chats.finish(.grill, tab: tab.id, task: "t")
+        // 宣言してから切り替わるまでの間に頼まれても、2つめを始めない。
+        #expect(try chats.startGrill("t", agent: .claude).id == tab.id)
+        // 宣言したあとにAIが止まっても、次の段階へ進める。
+        try chats.processEnded(tab.id)
+        let located = try #require(try chats.tab(tab.id))
+        #expect(located.wantsRestart && !located.wantsClose)
+        try chats.beginInterview(tab.id)
+        tab = try #require(try chats.tab(tab.id))
+        #expect(tab.stage == .interviewing && !tab.isFinished && !tab.wantsRestart && tab.model == "opus" && tab.session != located.session)
+        try chats.finish(.grill, tab: tab.id, task: "t")
+        try chats.processEnded(tab.id)
+        #expect(try chats.tab(tab.id)?.wantsClose == true)
+    }
+
     @Test func cleansEverythingOrNothing() throws {
         let second = "example.com/me/web"
         try addRepository()
@@ -245,6 +351,8 @@ import Testing
         // 選ばなければ、Claude Codeの設定に従う。
         let plain = try chats.startWork("plain", agent: .claude)
         #expect(!arguments(plain).contains("--model") && !arguments(plain).contains("--effort"))
+        let grill = try chats.startGrill("plain", agent: .claude)
+        #expect(!arguments(grill).contains("--model") && !arguments(grill).contains("--effort"))
         // 別のAIに、前のAI向けのモデル名を渡さない。
         try chats.startWork("task", agent: .codex, model: "gpt-5")
         #expect(try chats.tab(tab.id)?.model == "opus")
@@ -266,6 +374,13 @@ import Testing
         let codex = try chats.startWork("c", agent: .codex, model: "gpt-5", effort: "high")
         #expect(arguments(codex).starts(with: ["--no-daemon"]) && !arguments(codex).contains("--add-dir"))
         #expect(arguments(codex).contains(#"model_reasoning_effort="high""#))
+        // 作成をやり直すときは、同じAIならモデルも引き継ぐ。
+        var draft = try chats.startDraft("d", agent: .claude, model: "opus", request: "書く")
+        try chats.processEnded(draft.id)
+        draft = try chats.startDraft("d", agent: .claude)
+        #expect(draft.model == "opus" && draft.request == "書く")
+        try chats.processEnded(draft.id)
+        #expect(try chats.startDraft("d", agent: .codex).model == nil)
         // 複数のリポジトリがあれば、担当と、ほかのAIの分を消さない書き方を伝える。
         let shared = try chats.startWork("task", repository: name, agent: .claude)
         let prompt = try #require(AgentCommand.prompt(shared, [.init(repository: "example.com/me/web", path: "/w")]))

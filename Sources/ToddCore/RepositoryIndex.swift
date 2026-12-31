@@ -105,7 +105,7 @@ public struct RepositoryIndex: Sendable {
         var targets: [(name: String, git: Git, commit: String)] = []
         for (name, path) in repositories {
             let git = Git(folder: path, environment: environment)
-            let origin = git.ask("remote", "get-url", "origin").map(Self.withoutCredentials)
+            let origin = git.ask("remote", "get-url", "origin").flatMap(Self.withoutCredentials)
             if origin != known[name]?.origin || known[name] == nil { try save(name) { $0["origin"] = origin } }
             guard let commit = git.ask("rev-parse", "--verify", "--quiet", "HEAD") else { continue }
             if all || known[name]?.isStale(at: commit) != false { targets.append((name, git, commit)) }
@@ -206,6 +206,9 @@ public struct RepositoryIndex: Sendable {
         String(text.replacing(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/, with: " ").trimmingCharacters(in: .whitespaces).prefix(limit))
     }
 
-    /// URLに書かれたトークンを、同期フォルダに残さない。
-    static func withoutCredentials(_ url: String) -> String { url.replacing(/^(https?:\/\/)[^\/@]*@/) { String($0.1) } }
+    /// URLに書かれたトークンを、同期フォルダに残さない。決まった形のURLでなければ、どこに含まれるか分からないので記録しない。
+    static func withoutCredentials(_ url: String) -> String? {
+        let url = url.replacing(/^(https:\/\/)[^\/]*@/) { String($0.1) }
+        return GhqRepositories.name(ofURL: url) == nil ? nil : url
+    }
 }

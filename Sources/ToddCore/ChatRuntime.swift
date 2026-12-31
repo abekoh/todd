@@ -33,6 +33,7 @@ public struct ChatRuntime: Sendable {
     private let loaded: Result<TerminalPlugin, any Error>
     /// 起動したときに選ばれていたプラグイン
     public let choice: TerminalSelection.Choice?
+    private var repositories: GhqRepositories { GhqRepositories(paths: tasks.paths, environment: environment) }
     public var workspaces: Workspaces { Workspaces(tasks: tasks, environment: environment) }
 
     public init(tasks: TaskStore, chats: ChatStore, cli: String, environment: [String: String]) {
@@ -63,15 +64,24 @@ public struct ChatRuntime: Sendable {
         guard let executable = AgentEnvironment.locate(tab.agent.rawValue, in: environment) else {
             throw ToddError(.failed, "\(tab.agent.rawValue) コマンドが見つかりません")
         }
+        var tab = tab
+        if tab.kind == .grill, tab.stage == nil {
+            // 調べられなければ、そのままGrillを始める。
+            let needsLocating = !tab.hasConversation && tab.task.flatMap { try? workspaces.needsLocating($0) } == true
+            tab.stage = needsLocating ? .locating : .interviewing
+            try chats.record(tab.stage!, for: tab.id)
+        }
         var workspace: Workspace?, notice: String?, others: [AgentCommand.Peer] = []
         if tab.kind == .work {
             guard let task = tab.task else { throw ToddError(.notFound, "タスクが見つかりません") }
             (workspace, notice) = try workspaces.prepare(task, repository: tab.repository)
-            let local = try workspaces.all()[task] ?? []
+            let local = try workspaces.verified(task)
             others = (try tasks.snapshot()[task]?.workspaces.repositories ?? [])
                 .filter { $0 != tab.repository && TaskWorkspace.isValid(repository: $0) }
                 .map { name in .init(repository: name, path: local.first { $0.repository == name }?.path) }
         }
+        // 調べる場所を足せなくても、Grillは始められるようにする。
+        let references = tab.kind == .grill ? tab.task.flatMap { try? workspaces.references($0) } ?? [] : []
         let folder = workspace?.path ?? tasks.paths.dataRoot.path
         // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。同期フォルダには別の端末からも書き込める。
         if tab.agent == .codex, workspace?.repository == nil,
@@ -83,7 +93,7 @@ public struct ChatRuntime: Sendable {
         let placement = Self.place(tab, try tasks.snapshot())
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))
@@ -94,6 +104,12 @@ public struct ChatRuntime: Sendable {
 
     /// 端末を止めて、一覧からも消す。
     public func terminate(_ tab: String) throws { try plugin().stop(tab) }
+
+    /// 場所の特定に使った端末を止め、Grillを始められるようにする。
+    public func beginInterview(_ tab: String) throws {
+        try terminate(tab)
+        try chats.beginInterview(tab)
+    }
 
     /// タブのAIを止め、記録を消す。作業場は残すので、また作業を始めると、そこから続けられる。
     public func close(_ tab: ChatTab) throws {
@@ -120,39 +136,38 @@ public struct ChatRuntime: Sendable {
     /// 外のアプリでの場所。チャットは1つにまとめ、作業は作業場ごとに分ける。
     ///
     /// Herdr.appは、worktreeのまとまりを、もとのリポジトリの下に並べる。1つのまとまりに複数のリポジトリがあると、それができない。
-    static func place(_ tab: ChatTab, _ snapshot: TaskSnapshot) -> TerminalPlugin.Placement {
+    static func place(_ tab: ChatTab, _ snapshot: TaskSnapshot, _ repositories: GhqRepositories? = nil) -> TerminalPlugin.Placement {
         let task = String((tab.task.flatMap { snapshot[$0]?.title } ?? "").prefix(60))
         let group = tab.kind == .work
             ? TerminalPlugin.Group(
                 id: (["todd", tab.task ?? tab.id] + (tab.repository.map { [$0.replacing("/", with: "-")] } ?? [])).joined(separator: "-"),
-                name: task.isEmpty ? "作業" : task, parent: parent(of: tab, snapshot)
+                name: task.isEmpty ? "作業" : task, parent: repositories.flatMap { parent(of: tab, snapshot, $0) }
             ) : .init(id: "todd", name: "TODD")
         let title = switch tab.kind {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task)"
-        case .grill: "Grill: \(task)"
+        case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task)"
         case .work: tab.repository.map { TaskWorkspace.label(of: $0, among: snapshot[tab.task ?? ""]?.workspaces.repositories ?? []) } ?? "作業"
         }
         return .init(tab: tab.id, group: group, title: title)
     }
 
-    private static func parent(of tab: ChatTab, _ snapshot: TaskSnapshot) -> TerminalPlugin.Group.Parent? {
+    private static func parent(of tab: ChatTab, _ snapshot: TaskSnapshot, _ repositories: GhqRepositories) -> TerminalPlugin.Group.Parent? {
         guard let repository = tab.repository, let path = tab.task.flatMap({ snapshot[$0] })?.workspaces[repository: repository]?.worktree,
-              let worktree = LinkedWorktree(LocalPath.expand(path)),
-              worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
+              let worktree = repositories.worktree(at: path, of: repository) else { return nil }
         return .init(name: repository.split(separator: "/").suffix(2).joined(separator: "/"), folder: worktree.repository)
     }
 
     /// 動いているAIを、外のアプリにも名前を付けて並べる。まだできない分が残っていれば `false` を返す。
     public func arrange(_ agents: [String: RunningAgent]) throws -> Bool {
         let snapshot = try tasks.snapshot()
-        return try plugin().arrange(chats.tabs().filter { agents[$0.id]?.isLive == true }.map { Self.place($0, snapshot) })
+        return try plugin().arrange(chats.tabs().filter { agents[$0.id]?.isLive == true }.map { Self.place($0, snapshot, repositories) })
     }
 
     /// タブの端末を外のアプリで開く。
     public func open(_ tab: String) throws {
         guard let tab = try chats.tab(tab) else { throw ToddError(.notFound, "タブが見つかりません") }
-        try plugin().open(tab.id, in: Self.place(tab, tasks.snapshot()).group)
+        try plugin().open(tab.id, in: Self.place(tab, tasks.snapshot(), repositories).group)
     }
 
     // MARK: プラグインの切り替え

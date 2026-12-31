@@ -53,7 +53,7 @@ private struct GeneralSettings: View {
                     ForEach(0..<24, id: \.self) { Text("\($0):00").tag($0) }
                 }
             } footer: {
-                Note("次に始める会話と作業から使います。作業と、「+」で追加するチャットでは、始めるときに別のAIも選べます。")
+                Note("次に始める会話と作業から使います。作業、Grill、作成と、「+」で追加するチャットでは、始めるときに別のAIも選べます。")
             }
             Section("データの保存先") {
                 LabeledContent {

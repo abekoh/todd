@@ -18,6 +18,11 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
         case resident, draft, grill, manual, work
     }
 
+    /// Grillの段階。作業する場所が未登録なら、先に軽いAIで特定し、端末と会話を新しくしてから質問を始める。
+    public enum Stage: String, Codable, Sendable, DatabaseValueConvertible {
+        case locating, interviewing
+    }
+
     public static let databaseTableName = "chat_tabs"
 
     public let id: String
@@ -33,6 +38,8 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public let repository: String?
     /// オーナーが作成画面に書いた依頼。作成をやり直すときにも使う。
     public let request: String?
+    /// Grillのタブで、初めて起動するときに決まる。
+    public var stage: Stage?
     /// 起動したフォルダ。保存先を変えたときに、別の保存先のタブを開かないようにする。
     let folder: String
     /// AIの会話ID
@@ -55,6 +62,15 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var wantsFocus = false
     /// 閉じてよいか。アプリが端末を止めてから記録を消す。
     public var wantsClose = false
+    /// 場所の特定が終わり、Grillを始めてよいか。アプリが端末を止めてから、次の段階へ進める。
+    public var wantsRestart = false
+
+    public var isLocating: Bool { kind == .grill && stage == .locating }
+    /// まだ続くGrillか。特定の終わりは、Grillの終わりではない。
+    public var isOngoingGrill: Bool { kind == .grill && !wantsClose && (!isFinished || isLocating) }
+
+    /// 宣言どおりに終わったので、閉じるか、次の段階へ進める。
+    mutating func complete() { if isLocating { wantsRestart = true } else { wantsClose = true } }
 }
 
 /// AIのhookから届いた出来事。
@@ -133,31 +149,34 @@ public final class ChatStore: Sendable {
 
     /// Grillを始める。同じタスクのGrillが開いていれば、それを前面に出す。
     @discardableResult
-    public func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
-        try write { db in
-            if var tab = try find(.grill, task, db), !tab.isFinished {
+    public func startGrill(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
+        try AgentCommand.validate(model: model, effort: effort)
+        return try write { db in
+            if var tab = try find(.grill, task, db), tab.isOngoingGrill {
                 tab.wantsFocus = true
                 try tab.update(db)
                 return tab
             }
-            return try insert(.grill, agent: agent, task: task, request: request, focus: true, db)
+            return try insert(.grill, agent: agent, model: model, effort: effort, task: task, request: request, focus: true, db)
         }
     }
 
-    /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。
+    /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。モデルとeffortも、AIが同じなら引き継ぐ。
     @discardableResult
-    public func startDraft(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
-        try write { db in
-            var request = request
+    public func startDraft(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
+        try AgentCommand.validate(model: model, effort: effort)
+        return try write { db in
+            var (request, model, effort) = (request, model, effort)
             if var old = try find(.draft, task, db) {
                 guard old.hasFailed || old.isFinished else {
                     throw ToddError(.failed, "このタスクは、すでにAIが作成しています")
                 }
                 request = request ?? old.request
+                if old.agent == agent { (model, effort) = (model ?? old.model, effort ?? old.effort) }
                 old.wantsClose = true
                 try old.update(db)
             }
-            return try insert(.draft, agent: agent, task: task, request: request, focus: false, db)
+            return try insert(.draft, agent: agent, model: model, effort: effort, task: task, request: request, focus: false, db)
         }
     }
 
@@ -178,6 +197,15 @@ public final class ChatStore: Sendable {
     }
 
     func record(_ verdict: WaitingState?, for id: String) throws { try change(id) { $0.verdict = verdict } }
+    func record(_ stage: ChatTab.Stage, for id: String) throws { try change(id) { $0.stage = stage } }
+
+    /// 場所の特定を終えたタブで、Grillを新しい会話として始められるようにする。
+    func beginInterview(_ id: String) throws {
+        try change(id) { tab in
+            Self.clearConversation(&tab)
+            tab.stage = .interviewing
+        }
+    }
 
     /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。
     public func finish(_ kind: ChatTab.Kind, tab id: String?, task: String) throws {
@@ -219,13 +247,13 @@ public final class ChatStore: Sendable {
             case "Stop":
                 tab.needsPermission = false
                 if tab.isFinished {
-                    tab.wantsClose = true
+                    tab.complete()
                 } else if tab.kind == .draft, !event.hasBackgroundWork {
                     tab.hasFailed = true
                 }
             case "StopFailure":
                 tab.needsPermission = false
-                if tab.isFinished { tab.wantsClose = true } else if tab.kind == .draft { tab.hasFailed = true }
+                if tab.isFinished { tab.complete() } else if tab.kind == .draft { tab.hasFailed = true }
             default:
                 break
             }
@@ -238,7 +266,7 @@ public final class ChatStore: Sendable {
             tab.hasStarted = false
             tab.isWorking = false
             tab.needsPermission = false
-            if tab.isFinished { tab.wantsClose = true } else if tab.kind == .draft { tab.hasFailed = true }
+            if tab.isFinished { tab.complete() } else if tab.kind == .draft { tab.hasFailed = true }
         }
     }
 
@@ -256,14 +284,16 @@ public final class ChatStore: Sendable {
                 (tab.model, tab.effort) = (nil, nil)
             }
             tab.agent = agent
-            tab.hasStarted = false
-            tab.session = Self.initialSession(agent)
-            tab.hasConversation = false
-            tab.isFinished = false
-            tab.hasFailed = false
-            tab.isWorking = false
-            tab.needsPermission = false
+            Self.clearConversation(&tab)
+            // 場所が未登録のままなら、特定からやり直す。
+            tab.stage = nil
         }
+    }
+
+    private static func clearConversation(_ tab: inout ChatTab) {
+        tab.session = initialSession(tab.agent)
+        (tab.hasStarted, tab.hasConversation, tab.isFinished, tab.hasFailed) = (false, false, false, false)
+        (tab.isWorking, tab.needsPermission, tab.wantsRestart) = (false, false, false)
     }
 
     public func permissionAnswered(_ id: String) throws { try change(id) { $0.needsPermission = false } }
@@ -444,6 +474,12 @@ enum StateDatabase {
         }
         migrator.registerMigration("work_repositories") { db in
             try db.alter(table: "chat_tabs") { $0.add(column: "repository", .text) }
+        }
+        migrator.registerMigration("grill_stages") { db in
+            try db.alter(table: "chat_tabs") { table in
+                table.add(column: "stage", .text)
+                table.add(column: "wantsRestart", .boolean).notNull().defaults(to: false)
+            }
         }
         return migrator
     }

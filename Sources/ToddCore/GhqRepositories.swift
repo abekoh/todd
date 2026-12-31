@@ -73,12 +73,17 @@ public struct GhqRepositories: Sendable {
         return TaskWorkspace.isValid(repository: name) ? name : nil
     }
 
+    /// 記録されたworktreeが、使ってよい場所にある同じ名前のリポジトリのものなら返す。短い間隔で呼ぶので、`ghq` には尋ねない。
+    func worktree(at path: String, of repository: String) -> LinkedWorktree? {
+        guard LocalPath.isPlain(path), let worktree = LinkedWorktree(LocalPath.expand(path)), usable(worktree.repository) != nil,
+              worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
+        return worktree
+    }
+
     /// 使ってよい場所なら、リンクをたどった先を返す。`.git` がリンクなら、その先も調べる。
     private func usable(_ path: String) -> String? {
         guard let canonical = LocalPath.canonical(path), let git = LocalPath.canonical(canonical + "/.git") else { return nil }
-        let isShared = shared.compactMap { LocalPath.canonical($0.path) }.contains { folder in
-            [canonical, git].contains { ($0 + "/").hasPrefix(folder + "/") }
-        }
+        let isShared = shared.contains { folder in [canonical, git].contains { LocalPath.isInside($0, folder.path) } }
         return isShared ? nil : canonical
     }
 

@@ -32,14 +32,21 @@ struct GrillCommand: ParsableCommand {
     )
 
     struct Start: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "タスクのGrillを始める")
+        static let configuration = CommandConfiguration(abstract: "タスクのGrillを始める。途中のGrillがあれば、それを前面に出す")
         @Argument(help: "タスク") var task: String
+        @Option(help: "追加の依頼を書いたファイル。- なら標準入力") var promptFile: String?
+        @Option(help: "使うAI(claude、codex)。省略すると設定に従う") var agent: ChatAgent?
+        @Option(help: "モデル(sonnet、opusなど)。省略すると、AI自身の設定に従う") var model: String?
+        @Option(help: "考える量(\(AgentCommand.efforts.joined(separator: "、")))。省略すると、AI自身の設定に従う") var effort: String?
         @OptionGroup var output: OutputOptions
 
         func run() throws {
             let context = try Context()
             let id = try context.openTask(task)
-            let tab = TabOutput(try runningChats(context).startGrill(id, agent: context.store.configuration().agent))
+            let chats = try runningChats(context), request = try promptFile.map(readInput)
+            let tab = TabOutput(try chats.startGrill(
+                id, agent: agent ?? context.store.configuration().agent, model: model, effort: effort, request: request
+            ))
             try output.write(tab, text: tab.line)
         }
     }

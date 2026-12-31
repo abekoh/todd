@@ -31,10 +31,7 @@ struct StartSheet: View {
     let request: StartRequest
     @State private var usesFolder = false
     @State private var rows: [StartRequest.Row] = []
-    @State private var agent = ChatAgent.claude
-    /// `nil` なら、Claude Codeの設定に従う。
-    @State private var modelName: String?
-    @State private var effort: String?
+    @State private var options = AgentOptions()
     /// 取得してよいか確認しているリポジトリ
     @State private var cloning: String?
     @Environment(\.dismiss) private var dismiss
@@ -51,19 +48,18 @@ struct StartSheet: View {
             .labelsHidden()
             if usesFolder {
                 note(request.folder.map { "前のフォルダを使います: \(LocalPath.abbreviate($0))" }
-                    ?? "~/workspaces にタスク用のフォルダを作り、\(agent.name)に作業を依頼します。")
+                    ?? "~/workspaces にタスク用のフォルダを作り、\(options.agent.name)に作業を依頼します。")
             } else {
                 repositoryRows
             }
-            agentPickers
+            AgentPickers(options: $options)
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Start") {
-                    let isClaude = agent == .claude
                     model.startWork(
                         request.item, repositories: usesFolder ? nil : checked.map { ($0.repository, branch($0)) },
-                        agent: agent, model: isClaude ? modelName : nil, effort: isClaude ? effort : nil
+                        agent: options.agent, model: options.model, effort: options.effort
                     )
                     dismiss()
                 }
@@ -73,7 +69,7 @@ struct StartSheet: View {
         }
         .padding(20)
         .frame(width: 580)
-        .onAppear { (usesFolder, rows, agent) = (request.usesFolder, request.rows, request.agent) }
+        .onAppear { (usesFolder, rows, options.agent) = (request.usesFolder, request.rows, request.agent) }
         .task { await repositories.load() }
         .alert(
             "リポジトリを取得しますか?", isPresented: Binding { cloning != nil } set: { if !$0 { cloning = nil } },
@@ -127,7 +123,7 @@ struct StartSheet: View {
         if let error = repositories.error {
             Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
         }
-        note("originの既定ブランチから新しいブランチとworktreeを作り、リポジトリごとに\(agent.name)を起動します。リポジトリのhookと、リポジトリにあるAIの設定も使われます。")
+        note("originの既定ブランチから新しいブランチとworktreeを作り、リポジトリごとに\(options.agent.name)を起動します。リポジトリのhookと、リポジトリにあるAIの設定も使われます。")
     }
 
     @ViewBuilder private func status(_ row: StartRequest.Row) -> some View {
@@ -153,29 +149,5 @@ struct StartSheet: View {
 
     private func note(_ text: String) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var agentPickers: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Picker("AI", selection: $agent) {
-                    ForEach(ChatAgent.allCases, id: \.self) { Text($0.name).tag($0) }
-                }
-                if agent == .claude {
-                    Picker("モデル", selection: $modelName) {
-                        Text("既定").tag(String?.none)
-                        Divider()
-                        ForEach(["haiku", "sonnet", "opus", "fable"], id: \.self) { Text($0.capitalized).tag(Optional($0)) }
-                    }
-                    Picker("effort", selection: $effort) {
-                        Text("既定").tag(String?.none)
-                        Divider()
-                        ForEach(AgentCommand.efforts, id: \.self) { Text($0).tag(Optional($0)) }
-                    }
-                }
-            }
-            .fixedSize()
-            note(agent == .claude ? "「既定」では、Claude Codeの settings.json に従います。" : "モデルとeffortは、Codexの設定に従います。")
-        }
     }
 }

@@ -52,6 +52,13 @@ import Testing
             #expect(GhqRepositories.name(ofURL: url) == nil, "\(url)")
         }
         #expect(GhqRepositories.url(of: "example.com/me/app", origin: "https://evil.example/me/app") == "https://example.com/me/app")
+        // 認証情報は、どこに書かれていても索引に残さない。
+        for url in ["https://user:a@b@example.com/me/app", "https://token@example.com/me/app.git", "git@example.com:me/app.git"] {
+            #expect(RepositoryIndex.withoutCredentials(url).map { !$0.contains("token") && !$0.contains("user") } == true)
+        }
+        for url in ["ssh://user:secret@example.com/me/app", "https://example.com/me/app?token=secret", "http://a:secret@example.com/me/app", "secret"] {
+            #expect(RepositoryIndex.withoutCredentials(url) == nil)
+        }
         #expect(throws: ToddError.self) { try ghq.clone("example.com/me/app", from: "https://evil.example/me/app") }
         try ghq.clone("example.com/me/app", from: "https://example.com/me/app")
         #expect(try ghq.all()["example.com/me/app"] != nil)

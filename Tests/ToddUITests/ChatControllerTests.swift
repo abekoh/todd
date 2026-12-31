@@ -224,12 +224,42 @@ extension Scratch {
         await model.start()
         defer { chat.stop() }
         let task = try scratch.store.add(title: "決める")
-        chat.startGrill(task.id, agent: .claude)
+        model.requestGrill(task)
+        #expect(model.grillRequest == task && tab(.grill) == nil)
+        model.grillRequest = nil
+        chat.startGrill(task.id, agent: .claude, model: "opus", effort: "high", request: "費用も詰める")
         #expect(await eventually { chat.selectedTab?.kind == .grill && chat.selectedTab?.session == "s" })
+        #expect(starts().contains { $0.contains("--model opus --effort high") && $0.contains("費用も詰める") })
+        // 途中のGrillがあれば、尋ねずに前面に出す。
+        chat.select(try #require(tab(.resident)?.id))
+        model.requestGrill(task)
+        #expect(await eventually { chat.selectedTab?.kind == .grill } && model.grillRequest == nil)
         try type("ask", .grill)
         #expect(await eventually { tab(.grill).map(chat.isBlocked) == true })
         try type("finish", .grill)
         #expect(await eventually { tab(.grill) == nil && chat.selectedTab?.kind == .resident })
+    }
+
+    @Test func grillFirstLocatesTheRepositoryInAnotherTerminal() async throws {
+        let name = "example.com/me/app", repository = scratch.root.appending(path: "src/\(name)")
+        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
+        await model.start()
+        defer { chat.stop() }
+        let task = try scratch.store.add(title: "直す")
+        chat.startGrill(task.id, agent: .claude, model: "opus", effort: "high", request: "費用も詰める")
+        #expect(await eventually { tab(.grill)?.isLocating == true && tab(.grill)?.session == "s" })
+        let first = try #require(tab(.grill)), terminal = try #require(chat.agents[first.id]?.id)
+        #expect(starts().last?.contains("--model sonnet --effort low") == true && starts().last?.contains("--add-dir") == false)
+        try scratch.store.setWorkspace(task.id, repository: name, branch: nil)
+        try type("finish", .grill)
+        // 同じタブのまま、別の端末と会話で、選んだモデルのGrillが始まる。
+        #expect(await eventually { chat.agents[first.id].map { $0.id != terminal && $0.isLive } == true && tab(.grill)?.session == "s" })
+        let last = try #require(starts().last)
+        #expect(last.contains("--model opus --effort high") && last.contains("--add-dir") && last.contains("todd-grill") && last.contains("費用も詰める"))
+        #expect(!last.contains("--resume") && tab(.grill)?.id == first.id && chat.selectedTab?.id == first.id && tab(.grill)?.isLocating == false)
+        try type("finish", .grill)
+        #expect(await eventually { tab(.grill) == nil })
+        #expect(starts().count == 3)
     }
 
     @Test func conversationsResumeInTheNextLaunch() async throws {
