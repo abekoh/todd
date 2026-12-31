@@ -158,7 +158,7 @@ struct CommandLineTool: ~Copyable {
             #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: tab).status == 0)
             #expect(try todd.run("task", "section", other, "Status", "--body-file", "-", input: "b", tab: tab).status == 2)
             #expect(try todd.run("task", "--help", tab: tab).status == 0)
-            for command in [["task", "done", id], ["task", "delete", id], ["task", "add", "--title", "x"], ["workspace", "start", id]] {
+            for command in [["task", "done", id], ["task", "delete", id], ["task", "purge", "--all"], ["task", "add", "--title", "x"], ["workspace", "start", id]] {
                 #expect(try todd.run(command, tab: tab).status == 2)
             }
         }
@@ -181,6 +181,27 @@ struct CommandLineTool: ~Copyable {
         // 記録のないタブには、狭い方の制限をかける。
         #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: "unknown").status == 2)
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
+    }
+
+    @Test func purgesOnlyTrashedTasks() throws {
+        let todd = CommandLineTool()
+        func add(_ title: String) throws -> String { try #require(try todd.run("task", "add", "--title", title, "--json").object()["id"] as? String) }
+        let first = try add("a"), second = try add("b"), third = try add("c")
+        let refused = try todd.run("task", "purge", first)
+        #expect(refused.status == 2 && refused.error.contains("ゴミ箱にないタスク"))
+        #expect(try todd.run("task", "purge").status == 2)
+        #expect(try todd.run("task", "purge", first, "--all").status == 2)
+        for id in [first, second, third] { #expect(try todd.run("task", "delete", id).status == 0) }
+
+        let purged = try todd.run("task", "purge", String(first.suffix(12)), "--json")
+        #expect(purged.status == 0)
+        #expect(try purged.object()["purged"] as? [String] == [first])
+        #expect(try todd.run("task", "restore", first).status == 3)
+        let all = try todd.run("task", "purge", "--all", "--json")
+        #expect(all.status == 0)
+        #expect(try all.object()["purged"] as? [String] == [second, third])
+        #expect(try todd.run("task", "list", "--deleted", "--json").array().isEmpty)
+        #expect(try todd.run("task", "show", first).status == 3)
     }
 
     @Test func registeredHookIsSilentOutsideWorkspaces() throws {

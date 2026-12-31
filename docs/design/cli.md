@@ -43,6 +43,7 @@
 | `todd task link <task> --url U [--title T]` | Linksへの追加 |
 | `todd task attach <task> <file>...` | ファイルをコピーして添付し、Markdownのリンクを出力する。本文は変えない。AIのタブからは使えない |
 | `todd task delete <task>`、`todd task restore <task>` | ゴミ箱への移動と復元 |
+| `todd task purge <task> \| --all` | ゴミ箱から完全に消す。サブタスクも消し、作業場を片付ける。片付けられないタスクは残す。`--all` で残したものがあれば、理由を出して終了コード1にする |
 | `todd refresh [<task>]` | 状態の再チェック。ファイルを読み直し、作業のAIの状態を端末プラグインに問い合わせる |
 | `todd group list\|add\|rename\|move\|delete` | グループの操作 |
 | `todd type list\|add\|delete` | タスクの種類の操作 |

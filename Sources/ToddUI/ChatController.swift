@@ -59,6 +59,7 @@ final class ChatController {
     @ObservationIgnored private var claim: AppClaim?
     @ObservationIgnored private var runtime: ChatRuntime?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var purging: Task<PurgeReport?, Never>?
     @ObservationIgnored private var agent = ChatAgent.claude
     @ObservationIgnored private var environment: [String: String]?
     @ObservationIgnored private var isConnecting = false
@@ -449,6 +450,22 @@ final class ChatController {
             cleaning.remove(task)
             await sync()
         }
+    }
+
+    /// ゴミ箱のタスクを、作業場を片付けてから完全に消す。端末のプラグインが使えなくても、作業場のないタスクは消せる。
+    func purge(_ items: [TaskItem]) async -> PurgeReport? {
+        guard let environment, !items.isEmpty else { return nil }
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+        // 自動と手動の削除が、同じworktreeを同時に片付けないようにする。
+        let previous = purging
+        let task = Task { () -> PurgeReport? in
+            _ = await previous?.value
+            return try? await background { runtime.purgeEach(items) }
+        }
+        purging = task
+        let report = await task.value
+        await sync()
+        return report
     }
 
     /// 止まったAIを、前回の会話の続きから動かす。

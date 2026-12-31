@@ -116,6 +116,121 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(model.errorMessage == nil)
     }
 
+    @Test func showsTasksDeletedByOtherProcessesInTheTrash() async throws {
+        let item = try scratch.store.add(title: "消す")
+        let child = try scratch.store.add(title: "子", to: .parent(item.id))
+        await model.start()
+        let coordinator = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        // 前の版で保存した開閉の状態があっても、ゴミ箱は閉じておく。
+        scratch.defaults.set(["group:done"], forKey: "collapsedRows")
+        let outline = coordinator.outline
+        func titles() -> [String] {
+            (0..<outline.numberOfRows).compactMap { row in
+                switch (outline.item(atRow: row) as? OutlineRow)?.content {
+                case .trash: "ゴミ箱"
+                case .trashed(let task): task.item.title
+                case .task(let task): task.title
+                default: nil
+                }
+            }
+        }
+        try scratch.store.delete(item.id)
+        #expect(await eventually { model.deletedTasks.count == 2 })
+        coordinator.update(tree: model.tree, trash: model.trash, selection: nil)
+        #expect(titles() == ["ゴミ箱"])
+
+        // 開いたことは覚えておく。
+        outline.expandItem(outline.item(atRow: outline.numberOfRows - 1))
+        #expect(scratch.defaults.stringArray(forKey: "collapsedRows")?.contains("trash:open") == true)
+        #expect(titles() == ["ゴミ箱", "消す", "子"])
+
+        model.select(.trashed(item.id))
+        #expect(model.selectedDeletedTask?.item.id == item.id)
+        #expect(model.editor.document == nil)
+        #expect(await eventually { try! scratch.store.selectedTask() == nil })
+        #expect(model.document(for: .trashed(child.id)) == nil)
+
+        try scratch.store.restore(item.id)
+        #expect(await eventually { model.selection == nil && model.deletedTasks.isEmpty })
+    }
+
+    @Test func draggingOutOfTheTrashRestoresTheTask() async throws {
+        let item = try scratch.store.add(title: "戻す")
+        let child = try scratch.store.add(title: "子", to: .parent(item.id))
+        let done = try scratch.store.complete(try scratch.store.add(title: "完了").id)
+        let other = try scratch.store.add(title: "別")
+        try scratch.store.delete(item.id)
+        try scratch.store.delete(done.id)
+        await model.start()
+        let snapshot = try #require(model.snapshot)
+        func plan(_ id: String, _ target: OutlineKey) -> DropPlan? {
+            DropPlan(dragging: id, onto: target, at: nil, in: snapshot, tree: model.tree, trash: model.deletedTasks)
+        }
+        #expect(plan(item.id, .task(other.id)) == nil)
+        #expect(plan(item.id, .group(.builtIn(.done))) == nil)
+        #expect(plan(done.id, .group(.builtIn(.later))) == nil)
+        // 親がゴミ箱にあると、サブタスクだけは戻せない。
+        #expect(plan(child.id, .group(.builtIn(.later))) == nil)
+        #expect(plan(item.id, .trash) == nil)
+        #expect(plan(other.id, .trash)?.destination == .trash)
+        #expect(plan(other.id, .trashed(item.id))?.destination == .trash)
+
+        let drop = try #require(plan(item.id, .group(.builtIn(.later))))
+        model.perform(drop, moving: item.id)
+        #expect(await eventually { model.selection == .task(item.id) })
+        #expect(model.snapshot.map { $0.group(of: $0[item.id]!) } == .builtIn(.later))
+        #expect(model.snapshot?.subtasks(of: item.id).map(\.id) == [child.id])
+
+        // ゴミ箱に落とすと、サブタスクごと削除する。
+        let current = try #require(model.snapshot)
+        let discard = try #require(DropPlan(dragging: item.id, onto: .trash, at: nil, in: current, tree: model.tree))
+        model.perform(discard, moving: item.id)
+        #expect(await eventually { Set(model.deletedTasks.map(\.id)) == [item.id, child.id, done.id] })
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func commandDeleteInTheTreeMovesTheTaskToTheTrash() async throws {
+        let item = try scratch.store.add(title: "消す")
+        await model.start()
+        let coordinator = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        coordinator.update(tree: model.tree, selection: .task(item.id))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = coordinator.scrollView
+        func press(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+            let delete = "\u{7F}"
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: delete, charactersIgnoringModifiers: delete, isARepeat: false, keyCode: 51
+            )!
+            return coordinator.outline.performKeyEquivalent(with: event)
+        }
+        // ほかの場所にフォーカスがあれば、文字の削除に使わせる。
+        window.makeFirstResponder(nil)
+        #expect(!press(.command))
+        window.makeFirstResponder(coordinator.outline)
+        #expect(!press([.command, .shift]))
+        #expect(press(.command))
+        #expect(await eventually { model.deletedTasks.map(\.id) == [item.id] })
+    }
+
+    @Test func purgesAndEmptiesTheTrash() async throws {
+        let old = try scratch.store.add(title: "期限切れ"), first = try scratch.store.add(title: "a"), second = try scratch.store.add(title: "b")
+        for id in [old.id, first.id, second.id] { try scratch.store.delete(id) }
+        let file = scratch.store.paths.dataRoot.appending(path: "trash/\(old.id).md")
+        try String(contentsOf: file, encoding: .utf8).replacing(/deletedAt: .*/, with: "deletedAt: 2020-01-01T00:00:00Z")
+            .write(to: file, atomically: true, encoding: .utf8)
+        // 起動したときに、期限の過ぎたものを消す。
+        await model.start()
+        #expect(await eventually { Set(model.deletedTasks.map(\.id)) == [first.id, second.id] })
+
+        model.purge(.task(try #require(model.deletedTasks.first { $0.id == first.id })))
+        #expect(await eventually { model.deletedTasks.map(\.id) == [second.id] })
+        model.purge(.all)
+        #expect(await eventually { model.deletedTasks.isEmpty })
+        #expect(model.errorMessage == nil)
+    }
+
     @Test func asksBeforeCompletingOpenSubtasks() async throws {
         let parent = try scratch.store.add(title: "親")
         try scratch.store.add(title: "子", to: .parent(parent.id))

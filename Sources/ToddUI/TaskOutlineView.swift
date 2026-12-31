@@ -12,6 +12,8 @@ final class OutlineRow: NSObject {
         case group(GroupDefinition, date: LocalDate?)
         case day(LocalDate)
         case task(TaskItem)
+        case trash
+        case trashed(DeletedTask)
     }
 
     let key: OutlineKey
@@ -28,6 +30,7 @@ struct TaskOutlineView: NSViewRepresentable {
     let model: AppModel
     // 値の変化でSwiftUIに更新を促すため、プロパティとして受け取る。
     let tree: [GroupNode]
+    var trash: [TrashNode] = []
     let selection: OutlineKey?
     var drafts: [String: ChatController.DraftState] = [:]
     var appearance = AppearanceConfiguration()
@@ -38,7 +41,7 @@ struct TaskOutlineView: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.appearance = appearance
-        context.coordinator.update(tree: tree, selection: selection, drafts: drafts)
+        context.coordinator.update(tree: tree, trash: trash, selection: selection, drafts: drafts)
     }
 }
 
@@ -47,11 +50,12 @@ final class OutlineCoordinator: NSObject {
     private static let collapsedKey = "collapsedRows"
 
     let scrollView = NSScrollView()
-    let outline = NSOutlineView()
+    let outline: NSOutlineView = TaskList()
     var appearance = AppearanceConfiguration() { didSet { if appearance != oldValue { AccentRowView.apply(appearance, to: outline) } } }
     private let model: AppModel
     private let defaults: UserDefaults
     private var tree: [GroupNode]?
+    private var trash: [TrashNode] = []
     private var drafts: [String: ChatController.DraftState] = [:]
     private var roots: [OutlineRow] = []
     private var rows: [OutlineKey: OutlineRow] = [:]
@@ -85,17 +89,19 @@ final class OutlineCoordinator: NSObject {
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
+        (outline as? TaskList)?.deleteSelection = { [weak self] in self?.deleteSelectedTask() }
 
         scrollView.documentView = outline
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
     }
 
-    func update(tree: [GroupNode], selection: OutlineKey?, drafts: [String: ChatController.DraftState] = [:]) {
+    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, drafts: [String: ChatController.DraftState] = [:]) {
         isUpdating = true
         defer { isUpdating = false }
-        if tree != self.tree || drafts != self.drafts {
+        if tree != self.tree || trash != self.trash || drafts != self.drafts {
             self.tree = tree
+            self.trash = trash
             self.drafts = drafts
             rebuild(tree)
             outline.reloadData()
@@ -120,18 +126,27 @@ final class OutlineCoordinator: NSObject {
             let days = node.days.map { day in row(.day(day.date), .day(day.date), day.tasks.map(task)) }
             return row(.group(node.group.id), .group(node.group, date: node.date), days + node.tasks.map(task))
         }
+        func trashed(_ task: DeletedTask, _ children: [OutlineRow] = []) -> OutlineRow {
+            row(.trashed(task.id), .trashed(task), children)
+        }
+        roots.append(row(.trash, .trash, trash.map { node in trashed(node.task, node.subtasks.map { trashed($0) }) }))
         rows = next
     }
 
     private func restoreExpansion(_ rows: [OutlineRow]) {
         for row in rows where !row.children.isEmpty {
-            if collapsed.contains(row.key.storageKey) {
+            if collapsed.contains(row.key.storageKey) != (row.key == .trash) {
                 outline.collapseItem(row)
             } else {
                 outline.expandItem(row)
                 restoreExpansion(row.children)
             }
         }
+    }
+
+    private func deleteSelectedTask() {
+        guard case .task(let task) = (outline.item(atRow: outline.selectedRow) as? OutlineRow)?.content else { return }
+        model.delete(task.id)
     }
 
     private func select(_ key: OutlineKey?) {
@@ -164,7 +179,10 @@ final class OutlineCoordinator: NSObject {
         let selectedByThisClick = newlySelected
         newlySelected = nil
         guard let row = outline.item(atRow: index) as? OutlineRow, !row.children.isEmpty else { return }
-        if case .task = row.key { return }
+        switch row.key {
+        case .task, .trashed: return
+        case .group, .day, .trash: break
+        }
         if !outline.isItemExpanded(row) {
             outline.expandItem(row)
         } else if selectedByThisClick != row.key {
@@ -174,7 +192,7 @@ final class OutlineCoordinator: NSObject {
 
     private func setCollapsed(_ notification: Notification, _ isCollapsed: Bool) {
         guard !isUpdating, let row = notification.userInfo?["NSObject"] as? OutlineRow else { return }
-        if isCollapsed { collapsed.insert(row.key.storageKey) } else { collapsed.remove(row.key.storageKey) }
+        if isCollapsed != (row.key == .trash) { collapsed.insert(row.key.storageKey) } else { collapsed.remove(row.key.storageKey) }
         defaults.set(collapsed.sorted(), forKey: Self.collapsedKey)
     }
 }
@@ -212,14 +230,23 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         model.select(key)
     }
 
-    func outlineViewItemDidExpand(_ notification: Notification) { setCollapsed(notification, false) }
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        setCollapsed(notification, false)
+        // ゴミ箱は閉じて始まり、中の開閉を戻せていないので、開いたときに戻す。
+        if !isUpdating, let row = notification.userInfo?["NSObject"] as? OutlineRow, row.key == .trash { restoreExpansion(row.children) }
+    }
     func outlineViewItemDidCollapse(_ notification: Notification) { setCollapsed(notification, true) }
 
     // MARK: ドラッグ・アンド・ドロップ
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
-        guard case .task(let task) = (item as? OutlineRow)?.content else { return nil }
         let pasteboardItem = NSPasteboardItem()
+        if case .trashed(let task) = (item as? OutlineRow)?.content {
+            // 元に戻すためのドラッグなので、本文にリンクとして落とせないようにする。
+            pasteboardItem.setString(task.id, forType: .toddTask)
+            return pasteboardItem
+        }
+        guard case .task(let task) = (item as? OutlineRow)?.content else { return nil }
         pasteboardItem.setString(task.id, forType: .toddTask)
         // 詳細の編集欄に落とすと、リンクとして入る。
         pasteboardItem.setString(TaskBody.link(to: task.id, title: task.title), forType: .string)
@@ -244,7 +271,7 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
               let row = item as? OutlineRow, let tree,
               let plan = DropPlan(
                 dragging: id, onto: row.key, at: index == NSOutlineViewDropOnItemIndex ? nil : index,
-                in: snapshot, tree: tree
+                in: snapshot, tree: tree, trash: model.deletedTasks
               )
         else { return nil }
         return (id, plan)
@@ -258,7 +285,10 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
             if linkTarget(item, index) == nil { outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex) }
             return entry.url == nil && linkTarget(item, index) != nil ? [] : .copy
         }
-        return plan(info, item, index) == nil ? [] : .move
+        guard let drop = plan(info, item, index)?.plan else { return [] }
+        // ゴミ箱の中には並べる場所を選べないので、ゴミ箱の行を示す。
+        if drop.destination == .trash { outlineView.setDropItem(rows[.trash], dropChildIndex: NSOutlineViewDropOnItemIndex) }
+        return .move
     }
 
     func outlineView(
@@ -288,7 +318,18 @@ extension OutlineCoordinator: NSMenuDelegate {
             }
             addGroupItem(to: menu)
         case .day, nil: addGroupItem(to: menu)
+        case .trash: addEmptyTrashItem(to: menu)
+        case .trashed(let task):
+            menu.addItem(ActionItem("元に戻す") { [model] in model.restore(task.id) })
+            menu.addItem(ActionItem("完全に削除…") { [model] in model.pendingPurge = .task(task) })
+            menu.addItem(.separator())
+            addEmptyTrashItem(to: menu)
         }
+    }
+
+    private func addEmptyTrashItem(to menu: NSMenu) {
+        guard !model.deletedTasks.isEmpty else { return }
+        menu.addItem(ActionItem("ゴミ箱を空にする…") { [model] in model.pendingPurge = .all })
     }
 
     private func addGroupItem(to menu: NSMenu) {
@@ -332,6 +373,21 @@ extension OutlineCoordinator: NSMenuDelegate {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = menu
         return item
+    }
+}
+
+/// ツリーにフォーカスがあるときだけ、⌘Deleteを削除として受ける。
+///
+/// メニューのショートカットにすると、本文の編集中の文字の削除まで奪ってしまう。
+final class TaskList: NSOutlineView {
+    var deleteSelection: () -> Void = {}
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.specialKey == .delete,
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+        else { return super.performKeyEquivalent(with: event) }
+        deleteSelection()
+        return true
     }
 }
 
@@ -410,21 +466,13 @@ final class OutlineCell: NSTableCellView, ThemedCell {
     private func update(_ content: OutlineRow.Content, _ model: AppModel, _ drafts: [String: ChatController.DraftState]) {
         let size = NSFont.systemFontSize
         var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor]
-        var text: String
+        var text = ""
         var description: String?
         icon.isHidden = true
         waiting.isHidden = true
         toolTip = nil
 
-        switch content {
-        case .group(let group, let date):
-            text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
-            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
-            attributes[.foregroundColor] = secondaryTextColor
-        case .day(let date):
-            text = date.description
-            attributes[.foregroundColor] = secondaryTextColor
-        case .task(let item):
+        func show(_ item: TaskItem) {
             text = item.title
             toolTip = item.title
             let type = model.typeDefinition(item.type)
@@ -446,6 +494,23 @@ final class OutlineCell: NSTableCellView, ThemedCell {
                     attributes[.obliqueness] = 0.2
                 }
             }
+        }
+
+        switch content {
+        case .group(let group, let date):
+            text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
+            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+            attributes[.foregroundColor] = secondaryTextColor
+        case .day(let date):
+            text = date.description
+            attributes[.foregroundColor] = secondaryTextColor
+        case .trash:
+            text = "ゴミ箱"
+            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+            attributes[.foregroundColor] = secondaryTextColor
+        // ゴミ箱のタスクも、ほかのタスクと同じ見た目にする。
+        case .task(let item): show(item)
+        case .trashed(let task): show(task.item)
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail

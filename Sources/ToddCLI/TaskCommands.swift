@@ -8,7 +8,7 @@ struct TaskCommand: ParsableCommand {
         abstract: "タスクの操作",
         subcommands: [
             List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Note.self, GitHub.self, Move.self, Done.self,
-            Reopen.self, Wait.self, Link.self, Attach.self, Delete.self, Restore.self,
+            Reopen.self, Wait.self, Link.self, Attach.self, Delete.self, Restore.self, Purge.self,
         ]
     )
 
@@ -38,7 +38,7 @@ struct TaskCommand: ParsableCommand {
             let context = try Context()
             let snapshot = try context.store.snapshot()
             if deleted {
-                let items = try context.store.deletedTasks()
+                let items = try context.store.deletedTasks().map(\.item)
                 struct Deleted: Encodable { let id: String, title: String, parent: String? }
                 return try output.write(
                     items.map { Deleted(id: $0.id, title: $0.title, parent: $0.parent) },
@@ -432,6 +432,43 @@ struct TaskCommand: ParsableCommand {
         func run() throws {
             let context = try Context()
             try context.write(try context.store.restore(task), output)
+        }
+    }
+
+    struct Purge: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "ゴミ箱から完全に消す。サブタスクも消し、AIを止めてworktreeを消す。元に戻せない"
+        )
+
+        @Argument(help: "タスクのID、または末尾4文字以上") var task: String?
+        @Flag(help: "ゴミ箱を空にする") var all = false
+        @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            guard (task == nil) == all else { throw ValidationError("タスクか --all の、どちらか1つを指定してください") }
+        }
+
+        func run() throws {
+            let context = try Context()
+            let runtime = context.runtime(try ChatStore(paths: context.store.paths))
+            let report: PurgeReport?
+            let purged: [TaskItem]
+            if let task {
+                purged = try runtime.purge(try context.store.resolveDeleted(task).id)
+                report = nil
+            } else {
+                report = runtime.purgeEach(try context.store.deletedTasks().map(\.item))
+                purged = report?.purged ?? []
+            }
+            struct Kept: Encodable { let id: String, title: String, reason: String }
+            struct Result: Encodable { let purged: [String], kept: [Kept] }
+            let kept = (report?.kept ?? []).map { Kept(id: $0.item.id, title: $0.item.title, reason: $0.reason) }
+            try output.write(
+                Result(purged: purged.map(\.id), kept: kept),
+                text: (purged.map { "完全に削除しました: \($0.line)" }
+                    + (report?.kept ?? []).map { "残しました: \($0.item.line)\n  \($0.reason.replacing("\n", with: "\n  "))" }).joined(separator: "\n")
+            )
+            if !kept.isEmpty { throw ExitCode(1) }
         }
     }
 }

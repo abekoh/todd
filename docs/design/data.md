@@ -97,7 +97,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 | `github` | | タスクで進めるGitHubのIssueとPRのURLのリスト |
 | `registeredAt` | ○ | 登録日時 |
 | `doneAt` | | 完了日時。あれば完了とみなす |
-| `deletedAt` | | 削除日時。ゴミ箱のファイルにだけ付け、同時に削除したサブタスクを一緒に戻すために使う |
+| `deletedAt` | | 削除日時。ゴミ箱のファイルにだけ付ける。同時に削除したサブタスクを一緒に戻すことと、7日後に自動で消すことに使う。なければ自動では消さない |
 
 - Today、Tomorrow、Doneは `group` の値にしない。TodayとTomorrowは `scheduledOn` から、Doneは `doneAt` から決まるので、日付が変わってもファイルを書き換えずに済む。
 - `order` には、2つの値の間に新しい値を作れる文字列(fractional indexing)を使う。並べ替えで書き換えるのは、動かしたタスクだけになる。同じ値になったらIDの順とする。

@@ -258,7 +258,10 @@ public struct Workspaces: Sendable {
     }
 
     private func worktrees(of task: String) throws -> [(path: String, main: String)] {
-        guard let item = try tasks.snapshot()[task] else { throw ToddError(.notFound, "タスクが見つかりません") }
+        // 完全に消すときは、ゴミ箱のタスクの作業場も片付ける。
+        guard let item = try tasks.snapshot()[task] ?? tasks.deletedTasks().first(where: { $0.id == task })?.item else {
+            throw ToddError(.notFound, "タスクが見つかりません")
+        }
         let worktrees = local(item).filter { $0.repository != nil }
         guard !worktrees.isEmpty else { return [] }
         let known = try repositories.all()

@@ -10,6 +10,12 @@ struct NewTaskRequest: Identifiable {
     var entry: TimelineEntry?
 }
 
+enum PurgeRequest: Equatable {
+    case task(DeletedTask)
+    /// ゴミ箱を空にする
+    case all
+}
+
 struct GroupNameRequest: Identifiable {
     let id = UUID()
     /// 名前を変えるグループ。`nil` なら新しく作る。
@@ -22,7 +28,8 @@ public final class AppModel {
     private(set) var snapshot: TaskSnapshot?
     private(set) var tree: [GroupNode] = []
     private(set) var problems: [FileProblem] = []
-    private(set) var deletedTasks: [TaskItem] = []
+    private(set) var deletedTasks: [DeletedTask] = []
+    private(set) var trash: [TrashNode] = []
     private(set) var selection: OutlineKey?
 
     var newTask: NewTaskRequest?
@@ -32,6 +39,8 @@ public final class AppModel {
     var groupName: GroupNameRequest?
     /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
     var pendingCompletion: TaskItem?
+    /// 完全に削除してよいか確認中のもの
+    var pendingPurge: PurgeRequest?
     var errorMessage: String? {
         didSet { if oldValue == nil { showsErrorInSettings = isSettingsActive } }
     }
@@ -52,6 +61,7 @@ public final class AppModel {
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var observer: StateChangeObserver?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var purgeTimer: Timer?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var needsRefresh = false
     /// `todd select` による変更と、自分が書いた値とを見分けるための記録
@@ -115,16 +125,19 @@ public final class AppModel {
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.setNeedsRefresh() }
         }
+        purgeTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.purgeExpired() } }
+        }
     }
 
     public func start() async {
         notifications.start()
         await refresh()
         if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
-        await loadDeletedTasks()
         async let timeline: Void = timeline.start()
         async let sync: Void = sync.start()
         await chat.start(agent: agent)
+        await purgeExpired()
         _ = await (timeline, sync)
     }
 
@@ -158,7 +171,8 @@ public final class AppModel {
 
     private func load() async {
         do {
-            let (snapshot, problems) = try await service.perform { (try $0.snapshot(), try $0.problems()) }
+            let (snapshot, problems, deleted) = try await service.perform { (try $0.snapshot(), try $0.problems(), (try? $0.deletedTasks()) ?? []) }
+            if deleted != deletedTasks { (deletedTasks, trash) = (deleted, TrashNode.tree(of: deleted)) }
             let tree = snapshot.tree()
             self.snapshot = snapshot
             if tree != self.tree { self.tree = tree }
@@ -169,6 +183,7 @@ public final class AppModel {
             return
         }
         if case .task(let id) = selection, snapshot?[id] == nil { selection = nil }
+        if case .trashed = selection, selectedDeletedTask == nil { selection = nil }
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
     }
@@ -179,15 +194,16 @@ public final class AppModel {
         await refresh()
     }
 
-    private func loadDeletedTasks() async {
-        deletedTasks = (try? await service.perform { try $0.deletedTasks() }) ?? []
-    }
-
     // MARK: 選択
 
     var selectedTask: TaskItem? {
         guard case .task(let id) = selection else { return nil }
         return snapshot?[id]
+    }
+
+    var selectedDeletedTask: DeletedTask? {
+        guard case .trashed(let id) = selection else { return nil }
+        return deletedTasks.first { $0.id == id }
     }
 
     /// 選んだ行で開く文書。日付のない見出しでは `nil` を返す。
@@ -196,7 +212,8 @@ public final class AppModel {
         case .task(let id): .task(id)
         case .day(let date): .daily(date)
         case .group(let group): snapshot?.date(of: group).map(EditorDocument.daily)
-        case nil: nil
+        // ゴミ箱のタスクは読むだけなので、保存先を持つ編集欄では開かない。
+        case .trash, .trashed, nil: nil
         }
     }
 
@@ -435,15 +452,25 @@ public final class AppModel {
     func send(_ id: String, to group: GroupID) { run { _ = try $0.move(id, to: .group(group)) } }
 
     func perform(_ plan: DropPlan, moving id: String) {
-        let destination: TaskStore.Destination = switch plan.destination {
-        case .group(let group): .group(group)
-        case .parent(let parent): .parent(parent)
+        let destination: TaskStore.Destination
+        switch plan.destination {
+        case .group(let group): destination = .group(group)
+        case .parent(let parent): destination = .parent(parent)
+        case .trash: return delete(id)
         }
         let position: TaskStore.Position = switch plan.position {
         case .last: .last
         case .before(let target): .before(target)
         }
-        run { _ = try $0.move(id, to: destination, at: position) }
+        let restores = plan.restores
+        Task {
+            await attempt { store in
+                if restores { try store.restore(id) }
+                _ = try store.move(id, to: destination, at: position)
+            }
+            await refresh()
+            if restores, snapshot?[id] != nil { select(.task(id)) }
+        }
     }
 
     func delete(_ id: String) {
@@ -452,7 +479,6 @@ public final class AppModel {
             await editor.flush()
             await attempt { try $0.delete(id) }
             await refresh()
-            await loadDeletedTasks()
         }
     }
 
@@ -460,9 +486,29 @@ public final class AppModel {
         Task {
             await attempt { _ = try $0.restore(id) }
             await refresh()
-            await loadDeletedTasks()
             if snapshot?[id] != nil { select(.task(id)) }
         }
+    }
+
+    /// 確認を済ませたものを完全に消す。片付けられずに残したものは、理由を出す。
+    func purge(_ request: PurgeRequest) {
+        let items = switch request {
+        case .task(let task): [task.item]
+        case .all: deletedTasks.map(\.item)
+        }
+        Task {
+            let report = await chat.purge(items)
+            await refresh()
+            guard let kept = report?.kept, !kept.isEmpty else { return }
+            errorMessage = kept.map { "「\($0.item.title)」は残しました。\($0.reason)" }.joined(separator: "\n")
+        }
+    }
+
+    /// 期限の過ぎたタスクを消す。片付けられないものは、知らせずに次の確認に回す。
+    func purgeExpired() async {
+        guard let expired = await attempt({ try $0.expiredTasks() }), !expired.isEmpty else { return }
+        _ = await chat.purge(expired.map(\.item))
+        await refresh()
     }
 
     func saveGroup(_ group: GroupDefinition?, name: String) {

@@ -301,8 +301,21 @@ public struct ChatRuntime: Sendable {
 
     /// タスクの作業場をまとめて片付ける。未コミットの変更が1つでもあるか、AIが作業中なら、どれも消さない。
     public func clean(_ task: String) throws {
+        let hasTab = try chats.tabs().contains { $0.kind == .work && $0.task == task }
+        guard try hasTab || workspaces.all()[task] != nil else { throw ToddError(.notFound, "このMacには、このタスクの作業場がありません") }
+        try remove(try cleanup(of: task))
+        _ = try? tasks.addLog(task, from: "TODD", "作業場を片付けた")
+    }
+
+    private struct Cleanup {
+        let task: String
+        let tabs: [ChatTab]
+        let sessions: [AgentSession]
+    }
+
+    /// 端末を止める前に、片付けられるかを調べる。
+    private func cleanup(of task: String) throws -> Cleanup {
         let tabs = try chats.tabs().filter { $0.kind == .work && $0.task == task }
-        guard try !tabs.isEmpty || workspaces.all()[task] != nil else { throw ToddError(.notFound, "このMacには、このタスクの作業場がありません") }
         let agents = tabs.isEmpty ? [:] : try agents()
         guard !tabs.contains(where: { agents[$0.id]?.isLive == true && agents[$0.id]?.state == .working }) else {
             throw ToddError(.failed, "AIが作業中です。止めてから片付けてください")
@@ -312,15 +325,65 @@ public struct ChatRuntime: Sendable {
             throw ToddError(.failed, "この作業場で開いたAIが作業中です。止めてから片付けてください")
         }
         try workspaces.requireClean(task)
-        for tab in tabs {
+        return Cleanup(task: task, tabs: tabs, sessions: sessions)
+    }
+
+    private func remove(_ cleanup: Cleanup) throws {
+        for tab in cleanup.tabs {
             // 先にタブを閉じる扱いにして、アプリがAIの終了と誤って表示しないようにする。
             try chats.requestClose(tab.id)
             try terminate(tab.id)
         }
-        try workspaces.remove(task)
-        _ = try? tasks.addLog(task, from: "TODD", "作業場を片付けた")
+        try workspaces.remove(cleanup.task)
         // 作業場がなくなるので、オーナーが開いたAIの状況も追わない。
-        try chats.removeSessions(sessions.map(\.id))
-        try clearWaiting(task, tabs.map(\.verdict) + sessions.map(\.verdict))
+        try chats.removeSessions(cleanup.sessions.map(\.id))
+        try clearWaiting(cleanup.task, cleanup.tabs.map(\.verdict) + cleanup.sessions.map(\.verdict))
     }
+
+    // MARK: 完全な削除
+
+    /// ゴミ箱のタスクを、ゴミ箱にあるサブタスクとともに完全に消す。先に、AIを止めて作業場を片付ける。
+    /// 1つでも片付けられなければ、どれも消さない。
+    @discardableResult
+    public func purge(_ id: String) throws -> [TaskItem] {
+        let family = DeletedTask.family(id, in: try tasks.deletedTasks())
+        // 同じIDのタスクが残っていれば、作業場はそのタスクのものなので、触らない。
+        let snapshot = try tasks.snapshot()
+        let targets = family.map(\.id).filter { snapshot[$0] == nil }
+        for cleanup in try targets.map(cleanup(of:)) { try remove(cleanup) }
+        // 作成とGrillのタブは、端末を止められなくても消せるようにする。残ったタブは、アプリが閉じる。
+        for tab in try chats.tabs() where tab.kind != .work && tab.task.map(targets.contains) == true {
+            try chats.requestClose(tab.id)
+            if (try? terminate(tab.id)) != nil { try chats.remove(tab.id) }
+        }
+        return try tasks.purge(id)
+    }
+
+    /// それぞれを完全に消す。片付けられないものは残して、理由を返す。
+    public func purgeEach(_ items: [TaskItem]) -> PurgeReport {
+        let ids = Set(items.map(\.id))
+        var report = PurgeReport()
+        // 親も消すサブタスクは、親と一緒に消える。
+        for item in items where item.parent.map(ids.contains) != true {
+            do {
+                report.purged += try purge(item.id)
+            } catch let error as ToddError where error.code == .notFound {
+                // ほかの操作で、もう消されたか戻されている。
+            } catch {
+                report.kept.append(.init(item: item, reason: (error as? ToddError)?.message ?? error.localizedDescription))
+            }
+        }
+        return report
+    }
+}
+
+/// まとめて完全に消した結果。
+public struct PurgeReport: Equatable, Sendable {
+    public struct Kept: Equatable, Sendable {
+        public let item: TaskItem
+        public let reason: String
+    }
+
+    public internal(set) var purged: [TaskItem] = []
+    public internal(set) var kept: [Kept] = []
 }

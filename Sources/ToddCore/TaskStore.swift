@@ -504,8 +504,49 @@ public final class TaskStore: Sendable {
         }
     }
 
-    public func deletedTasks() throws -> [TaskItem] {
-        try trashedFiles().map(\.item).sorted { $0.id < $1.id }
+    /// ゴミ箱に置いておく日数。過ぎたものは、アプリが完全に消す。
+    public static let trashDays = 7
+
+    public func deletedTasks() throws -> [DeletedTask] {
+        try trashedFiles().map { file in
+            DeletedTask(item: file.item, deletedAt: file.frontmatter["deletedAt"].flatMap(Timestamp.parse), body: file.body)
+        }
+        .sorted { $0.id < $1.id }
+    }
+
+    /// 削除してから `trashDays` 日たったタスク。
+    public func expiredTasks() throws -> [DeletedTask] {
+        let limit = now().addingTimeInterval(-Double(Self.trashDays) * 86400)
+        return try deletedTasks().filter { $0.deletedAt.map { $0 <= limit } == true }
+    }
+
+    /// IDの全体か末尾の文字で、ゴミ箱のタスクを探す。
+    public func resolveDeleted(_ reference: String) throws -> TaskItem {
+        do {
+            return try TaskSnapshot.resolve(reference, in: try deletedTasks().map(\.item))
+        } catch let error as ToddError where error.code == .notFound {
+            guard (try? snapshot().resolve(reference)) != nil else { throw error }
+            throw ToddError(.invalidInput, "ゴミ箱にないタスクは、完全に消せません。先に削除してください: \(reference)")
+        }
+    }
+
+    /// ゴミ箱のタスクを完全に消す。親がないと戻せないので、ゴミ箱にあるサブタスクも一緒に消す。
+    ///
+    /// 作業場は片付けないので、画面とCLIからは `ChatRuntime.purge` を使う。
+    @discardableResult
+    func purge(_ id: String) throws -> [TaskItem] {
+        try locked {
+            let targets = DeletedTask.family(id, in: try deletedTasks())
+            guard !targets.isEmpty else { throw ToddError(.notFound, "ゴミ箱にありません: \(id)") }
+            try targets.forEach { try checkAttachmentFolders(of: $0.id) }
+            for target in targets {
+                // 途中で失敗してもやり直せるように、タスクのファイルを後に消す。
+                let attachments = paths.trashedAttachments.appending(path: target.id)
+                if FileManager.default.fileExists(atPath: attachments.path) { try FileManager.default.removeItem(at: attachments) }
+                try FileManager.default.removeItem(at: paths.trashFile(target.id))
+            }
+            return targets.map(\.item)
+        }
     }
 
     /// 元に戻す。同時に削除したサブタスクも一緒に戻る。
