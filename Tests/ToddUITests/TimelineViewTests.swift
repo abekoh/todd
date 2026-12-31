@@ -134,6 +134,64 @@ import Testing
         #expect(item.string(forType: .string) == "[設計レビューのお願い](https://example.com/a)")
     }
 
+    /// 同梱のプラグインを、実行ファイルだけ見本に替えて読み込む。
+    private func bundled(_ id: String) throws -> Plugin {
+        let source = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Plugins/\(id)")
+        let folder = scratch.store.paths.plugins.appending(path: id)
+        try FileManager.default.copyItem(at: source, to: folder)
+        try FileManager.default.copyItem(at: scratch.store.paths.plugins.appending(path: "sample/run"), to: folder.appending(path: "\(id)-plugin"))
+        return try Plugin(folder: folder)
+    }
+
+    /// 多色のロゴは、元の色のまま見せる。
+    @Test func showsColoredLogosAsTheyAre() throws {
+        let logo = try #require(PluginIcon.logo(of: bundled("gmail")))
+        #expect(!logo.isTemplate && logo.size == NSSize(width: 16, height: 16))
+        let view = NSImageView(image: logo)
+        view.contentTintColor = .black
+        view.frame = NSRect(x: 0, y: 0, width: 16, height: 16)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        // 左下は青、右下は緑
+        let y = bitmap.pixelsHigh * 3 / 4
+        let left = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 8, y: y)?.usingColorSpace(.sRGB))
+        let right = try #require(bitmap.colorAt(x: bitmap.pixelsWide * 7 / 8, y: y)?.usingColorSpace(.sRGB))
+        #expect(left.blueComponent > 0.8 && left.redComponent < 0.5)
+        #expect(right.greenComponent > 0.5 && right.redComponent < 0.4)
+    }
+
+    /// 1色のロゴは、配色の色で塗らずに黒か白で見せる。
+    @Test func showsLogosInBlackOrWhite() throws {
+        let plugin = try bundled("github")
+        let entry = TimelineEntry(
+            id: "1", plugin: "github", externalId: "1", occurredAt: Date(), title: "件名", summary: "抜粋", author: "octocat",
+            url: nil, isFavorite: false, task: nil
+        )
+        for (name, isDark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
+            let cell = TimelineCell()
+            cell.appearance = NSAppearance(named: name)
+            cell.appearanceConfiguration.theme = isDark ? .mocha : .latte
+            cell.show(entry, isExpanded: false)
+            cell.configure(entry, plugin: plugin) {}
+            cell.frame = NSRect(x: 0, y: 0, width: 280, height: 62)
+            cell.layoutSubtreeIfNeeded()
+            let icon = cell.icon
+            #expect(icon.image?.isTemplate == true && icon.image?.size == NSSize(width: 16, height: 16))
+            let bitmap = try #require(icon.bitmapImageRepForCachingDisplay(in: icon.bounds))
+            icon.cacheDisplay(in: icon.bounds, to: bitmap)
+            let pixels = (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).compactMap { bitmap.colorAt(x: $0, y: y) } }
+                .filter { $0.alphaComponent > 0.95 }.compactMap { $0.usingColorSpace(.sRGB) }
+            #expect(pixels.count > 50)
+            #expect(pixels.allSatisfy { isDark ? $0.redComponent > 0.95 : $0.redComponent < 0.05 })
+            if let path = ProcessInfo.processInfo.environment["LOGO_SNAPSHOT"] {
+                let whole = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+                cell.cacheDisplay(in: cell.bounds, to: whole)
+                try whole.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(isDark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     @Test func selectingARowShowsItsDetails() async throws {
         _ = try await startWithEntries()
         defer { timeline.stop() }

@@ -160,9 +160,12 @@ import Testing
         _ = try? plugin("", id: "outside")
         try write("id: outside\nname: x\nversion: '1'\nprotocolVersion: 1\nicon: x\nexecutable: ../sample/run\n", to: paths.plugins.appending(path: "outside/plugin.yaml"))
 
+        // 画像も、フォルダの中にあるものだけを使う。
+        _ = try? plugin("", id: "image", manifest: "iconImage: ../sample/plugin.yaml")
+
         let catalog = PluginCatalog(folders: [paths.plugins])
-        #expect(catalog.plugins == [good])
-        #expect(catalog.problems.count == 2)
+        #expect(catalog.plugins == [good] && good.iconImage == nil)
+        #expect(catalog.problems.count == 3)
         #expect(catalog.label(for: URL(string: "https://mail.example.com/1")!) == "Mail")
         #expect(catalog.label(for: URL(string: "https://example.com/https://mail.example.com/")!) == nil)
         #expect(try good.settings(PluginConfiguration(settings: ["mode": "b"])) == ["mode": .string("b")])
@@ -404,6 +407,7 @@ import Testing
         #expect(entries["件名 3"]?.summary == "o/r#3(PR) コミットを追加\nfix" && entries["件名 3"]?.author == "n")
         #expect(entries["件名 4"]?.summary == "o/r#4(Issue) コメント\nこんにちは" && entries["件名 4"]?.author == nil)
         #expect(entries["件名 5"]?.summary == "o/r#5(Issue) 作成\n本文" && entries["件名 5"]?.author == "author")
+        #expect(plugin.iconImage?.lastPathComponent == "github.svg")
         #expect(entries["件名 5"]?.url == "https://github.com/o/r/issues/5")
     }
 

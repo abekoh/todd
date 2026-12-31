@@ -57,9 +57,9 @@ struct TimelineView: View {
         HStack(spacing: 4) {
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
-                    tab(.all, "All")
-                    tab(.favorites, "お気に入り", symbol: "star.fill")
-                    ForEach(timeline.enabledPlugins) { tab(.plugin($0.id), $0.name, symbol: $0.manifest.icon) }
+                    tab(.all, "All") { Text("All") }
+                    tab(.favorites, "お気に入り") { Image(systemName: "star.fill") }
+                    ForEach(timeline.enabledPlugins) { plugin in tab(.plugin(plugin.id), plugin.name) { PluginIcon(plugin: plugin) } }
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -78,15 +78,14 @@ struct TimelineView: View {
         .frame(height: 40)
     }
 
-    private func tab(_ filter: TimelineFilter, _ name: String, symbol: String? = nil) -> some View {
+    private func tab(_ filter: TimelineFilter, _ name: String, @ViewBuilder label: () -> some View) -> some View {
         let isSelected = timeline.filter == filter
+        let label = label()
         return Button { timeline.filter = filter } label: {
-            Group {
-                if let symbol { Image(systemName: symbol) } else { Text(name) }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
-            .contentShape(.rect)
+            label
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+                .contentShape(.rect)
         }
         .help(name)
         .accessibilityLabel(name)
@@ -288,7 +287,7 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
         let entry = entries[row]
         cell.appearanceConfiguration = appearance
         cell.show(entry, isExpanded: entry.id == expanded)
-        cell.configure(entry, icon: model.timeline.catalog[entry.plugin]?.manifest.icon ?? "tray") { [model] in
+        cell.configure(entry, plugin: model.timeline.catalog[entry.plugin]) { [model] in
             model.timeline.toggleFavorite(entry)
         }
         return cell
@@ -332,7 +331,8 @@ final class TimelineCell: NSTableCellView, ThemedCell {
     private var isFavorite = false
     private static let padding: CGFloat = 7
     private let texts = NSStackView()
-    private let icon = NSImageView()
+    let icon = NSImageView()
+    private var isLogo = false
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
     let summary = NSTextField(labelWithString: "")
@@ -378,7 +378,7 @@ final class TimelineCell: NSTableCellView, ThemedCell {
         title.textColor = textColor
         detail.textColor = secondaryTextColor
         summary.textColor = isExpanded ? textColor : secondaryTextColor
-        tint(icon, secondaryTextColor)
+        tint(icon, isLogo ? logoColor : secondaryTextColor)
         star.contentTintColor = isFavorite ? .systemYellow : appearanceConfiguration.palette == nil ? .tertiaryLabelColor : secondaryTextColor
     }
 
@@ -405,13 +405,16 @@ final class TimelineCell: NSTableCellView, ThemedCell {
         return ceil(texts.fittingSize.height + Self.padding * 2)
     }
 
-    func configure(_ entry: TimelineEntry, icon symbol: String, toggle: @escaping () -> Void) {
+    func configure(_ entry: TimelineEntry, plugin: Plugin?, toggle: @escaping () -> Void) {
         self.toggle = toggle
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.plugin)
+        let logo = plugin.flatMap(PluginIcon.logo)
+        isLogo = logo != nil
+        icon.image = logo ?? NSImage(systemSymbolName: plugin?.manifest.icon ?? "tray", accessibilityDescription: entry.plugin)
             ?? NSImage(systemSymbolName: "tray", accessibilityDescription: entry.plugin)
         let label = entry.isFavorite ? "お気に入りを外す" : "お気に入りにする"
         star.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: label)
         star.toolTip = label
+        applyColors()
     }
 
     static func time(_ date: Date, calendar: Calendar = .current) -> String {
