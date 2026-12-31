@@ -231,17 +231,18 @@ import Testing
     }
 
     /// タイムライン項目は、ファイルとして扱わず、文字のリンクとして入れる。
-    @Test func timelineEntriesAreStillInsertedAsText() throws {
+    @Test(arguments: ["[件名](https://example.com)", "[[00000000-0000-7000-8000-000000000001|調査]]"])
+    func timelineEntriesAreStillInsertedAsText(link: String) throws {
         let window = try show(editor.note)
         defer { window.close() }
         let view = editor.note.textView, drag = FakeDrag(files: [], at: view.point(before: "Note"), in: view)
         drag.draggingPasteboard.setString("id", forType: .toddTimeline)
-        drag.draggingPasteboard.setString("[件名](https://example.com)", forType: .string)
+        drag.draggingPasteboard.setString(link, forType: .string)
         var attached = false
         view.attach = { _ in attached = true }
         #expect(view.draggingEntered(drag) != [])
         #expect(view.prepareForDragOperation(drag) && view.performDragOperation(drag))
-        #expect(note.string.contains("[件名](https://example.com)") && !attached)
+        #expect(note.string.contains(link) && !attached)
     }
 
     @Test func pastedImagesAreAttachedToTheDailyNote() async throws {

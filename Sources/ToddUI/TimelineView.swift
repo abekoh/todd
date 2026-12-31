@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import ToddCore
 
+extension TimelineEntry {
+    static let taskSymbol = "checkmark.square"
+}
+
 extension NSPasteboard.PasteboardType {
     static let toddTimeline = NSPasteboard.PasteboardType("dev.todd.timeline")
 }
@@ -59,6 +63,9 @@ struct TimelineView: View {
                 HStack(spacing: 2) {
                     tab(.all, "All") { Text("All") }
                     tab(.favorites, "お気に入り") { Image(systemName: "star.fill") }
+                    if timeline.showToddEvents {
+                        tab(.plugin("todd"), "TODD") { Image(systemName: TimelineEntry.taskSymbol) }
+                    }
                     ForEach(timeline.enabledPlugins) { plugin in tab(.plugin(plugin.id), plugin.name) { PluginIcon(plugin: plugin) } }
                 }
                 .frame(maxHeight: .infinity)
@@ -95,7 +102,7 @@ struct TimelineView: View {
     @ViewBuilder private var content: some View {
         if !timeline.visible.isEmpty {
             TimelineTable(model: model, entries: timeline.visible, appearance: model.appearance)
-        } else if timeline.enabledPlugins.isEmpty, timeline.changedPlugins.isEmpty {
+        } else if timeline.entries.isEmpty, timeline.enabledPlugins.isEmpty, timeline.changedPlugins.isEmpty {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
             } description: {
@@ -254,6 +261,7 @@ final class TimelineCoordinator: NSObject {
     }
 
     private func open(_ entry: TimelineEntry) {
+        if let id = entry.sourceTaskID { return model.select(.task(id)) }
         if let url = entry.url.flatMap(URL.init(string:)) { model.openLink(url) }
     }
 }
@@ -298,7 +306,9 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
         let item = NSPasteboardItem()
         item.setString(entry.id, forType: .toddTimeline)
         // 詳細の編集欄に落とすと、リンクとして入る。
-        item.setString(entry.url.map { TaskBody.link(url: $0, title: entry.title) } ?? entry.title, forType: .string)
+        let link = entry.sourceTaskID.map { TaskBody.link(to: $0, title: entry.title) }
+            ?? entry.url.map { TaskBody.link(url: $0, title: entry.title) }
+        item.setString(link ?? entry.title, forType: .string)
         return item
     }
 
@@ -306,7 +316,9 @@ extension TimelineCoordinator: NSTableViewDataSource, NSTableViewDelegate, NSMen
         menu.removeAllItems()
         guard let entry = entry(at: table.clickedRow) else { return }
         let model = model
-        if entry.url != nil {
+        if let id = entry.sourceTaskID {
+            menu.addItem(ActionItem("タスクを表示") { model.select(.task(id)) })
+        } else if entry.url != nil {
             menu.addItem(ActionItem("ブラウザーで開く") { [weak self] in self?.open(entry) })
         }
         menu.addItem(ActionItem("タスクを作成…") { model.newTask = NewTaskRequest(entry: entry) })
@@ -412,7 +424,7 @@ final class TimelineCell: NSTableCellView, ThemedCell {
     func configure(_ entry: TimelineEntry, plugin: Plugin?, toggle: @escaping () -> Void) {
         self.toggle = toggle
         logo = plugin.flatMap(PluginIcon.logo)
-        icon.image = logo ?? NSImage(systemSymbolName: plugin?.manifest.icon ?? "tray", accessibilityDescription: entry.plugin)
+        icon.image = logo ?? NSImage(systemSymbolName: entry.plugin == "todd" ? TimelineEntry.taskSymbol : plugin?.manifest.icon ?? "tray", accessibilityDescription: entry.plugin)
             ?? NSImage(systemSymbolName: "tray", accessibilityDescription: entry.plugin)
         let label = entry.isFavorite ? "お気に入りを外す" : "お気に入りにする"
         star.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: label)

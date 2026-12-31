@@ -260,7 +260,15 @@ public struct TaskBody: Equatable, Sendable {
 
     public struct ReferenceLink: Equatable, Sendable {
         public let title: String
-        public let url: URL
+        public enum Destination: Equatable, Sendable {
+            case url(URL)
+            case task(String)
+        }
+        public let destination: Destination
+        public var url: URL? {
+            if case .url(let url) = destination { return url }
+            return nil
+        }
         /// 書かれている行。どのリンクを変えるかを示すために使う。
         public let line: String
     }
@@ -268,12 +276,16 @@ public struct TaskBody: Equatable, Sendable {
     /// Linksの項目にあるリンク。1行に1つとし、題名のないURLだけの行も読む。
     public var referenceLinks: [ReferenceLink] {
         Self.lines(section(.links) ?? "").compactMap { line in
+            if let match = line.wholeMatch(of: /\s*-\s+\[\[([0-9a-f-]{36})(?:\|([^\]\n]*))?\]\]\s*/),
+               UUIDv7.isValid(String(match.1)) {
+                return ReferenceLink(title: String(match.2 ?? match.1), destination: .task(String(match.1)), line: line)
+            }
             if let match = line.firstMatch(of: /\[((?:\\.|[^\]\\])*)\]\(([^\s()]+)\)/) {
                 guard let url = URL(string: String(match.2)), url.scheme != nil else { return nil }
-                return ReferenceLink(title: String(match.1).replacing(/\\([\[\]\\])/) { String($0.1) }, url: url, line: line)
+                return ReferenceLink(title: String(match.1).replacing(/\\([\[\]\\])/) { String($0.1) }, destination: .url(url), line: line)
             }
             guard let match = line.firstMatch(of: /(?:https?:\/\/|mailto:)[^\s<>]+/), let url = URL(string: String(match.0)) else { return nil }
-            return ReferenceLink(title: String(match.0), url: url, line: line)
+            return ReferenceLink(title: String(match.0), destination: .url(url), line: line)
         }
     }
 

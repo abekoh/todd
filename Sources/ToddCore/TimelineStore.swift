@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 
@@ -13,6 +14,12 @@ public struct TimelineEntry: Codable, Equatable, Identifiable, Sendable, Fetchab
     public let author: String?
     public let url: String?
     public let isFavorite: Bool
+    /// Logsを記録したタスク。項目から新しく作ったタスクとは別に扱う。
+    public var sourceTaskID: String? {
+        guard plugin == "todd", let id = externalId.split(separator: ":").first, UUIDv7.isValid(String(id)) else { return nil }
+        return String(id)
+    }
+
     /// この項目から作ったタスク
     public let task: String?
 }
@@ -60,16 +67,71 @@ public final class TimelineStore: Sendable {
 
     // MARK: 読み取り
 
-    /// 新しい順の一覧。
-    public func entries(plugin: String? = nil, favoritesOnly: Bool = false, limit: Int? = nil) throws -> [TimelineEntry] {
+    /// タスクを読み直したあとに呼ぶ。Logsの日時は最初に取り込んだときの値を保つ。
+    @discardableResult
+    public func importLogs(from tasks: TaskStore, snapshot: TaskSnapshot, excluding sources: Set<String>) throws -> Bool {
+        guard snapshot.configuration.showToddEvents else { return false }
+        let date = now(), cutoff = date.addingTimeInterval(-Self.retention)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = tasks.timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let existing = try queue.read { db in
+            try Dictionary(uniqueKeysWithValues: Row.fetchAll(db, sql: "SELECT externalId, title FROM timeline_items WHERE plugin = 'todd'")
+                .map { ($0["externalId"] as String, $0["title"] as String) })
+        }
+        var changes: [(String, Date, String, LogEntry)] = []
+        for task in snapshot.allItems {
+            var counts: [String: Int] = [:]
+            // 一覧の読み込み後に別のプロセスが削除したタスクは飛ばす。
+            let logs: [LogEntry]
+            do { logs = try tasks.body(of: task.id).logs }
+            catch let error as ToddError where error.code == .notFound { continue }
+            for log in logs where log.from != "GitHub" && !sources.contains(log.from) {
+                let digest = Data(SHA256.hash(data: Data(log.row.utf8))).base64EncodedString()
+                let occurrence = counts[digest, default: 0] + 1
+                counts[digest] = occurrence
+                let key = "\(task.id):\(digest):\(occurrence)"
+                guard existing[key] != task.title, let occurredAt = formatter.date(from: log.timestamp),
+                      occurredAt >= cutoff || existing[key] != nil else { continue }
+                changes.append((key, occurredAt, task.title, log))
+            }
+        }
+        guard !changes.isEmpty else { return false }
+        let changed = try queue.write { db in
+            let before = db.totalChangesCount
+            for (key, occurredAt, title, log) in changes {
+                try db.execute(sql: """
+                    INSERT INTO timeline_items (id, plugin, externalId, occurredAt, title, summary, author, updatedAt)
+                    VALUES (?, 'todd', ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (plugin, externalId) DO UPDATE SET title = excluded.title, updatedAt = excluded.updatedAt
+                    WHERE title != excluded.title
+                    """, arguments: [UUIDv7.generate(), key, occurredAt, title, log.detail, log.from, date])
+            }
+            return db.totalChangesCount != before
+        }
+        if changed { ChangeNotification.post() }
+        return changed
+    }
+
+    /// 新しい順の一覧。タスクが見えない項目は件数を制限する前に除く。
+    public func entries(plugin: String? = nil, favoritesOnly: Bool = false, limit: Int? = nil, snapshot: TaskSnapshot? = nil) throws -> [TimelineEntry] {
         try queue.read { db in
-            try TimelineEntry.fetchAll(db, sql: Self.select + """
+            let cursor = try TimelineEntry.fetchCursor(db, sql: Self.select + """
                  WHERE (? IS NULL OR items.plugin = ?) AND (? = 0 OR isFavorite)
                     AND (occurredAt >= ? OR isFavorite OR favoriteAt >= ?)
-                ORDER BY occurredAt DESC, items.id DESC LIMIT ?
+                ORDER BY occurredAt DESC, items.id DESC
                 """, arguments: [
-                    plugin, plugin, favoritesOnly, now().addingTimeInterval(-Self.retention), now().addingTimeInterval(-Self.undoPeriod), limit ?? -1,
+                    plugin, plugin, favoritesOnly, now().addingTimeInterval(-Self.retention), now().addingTimeInterval(-Self.undoPeriod),
                 ])
+            var result: [TimelineEntry] = []
+            while result.count != limit, let entry = try cursor.next() {
+                if entry.plugin == "todd" {
+                    guard let snapshot, snapshot.configuration.showToddEvents, let id = entry.sourceTaskID, snapshot[id] != nil else { continue }
+                }
+                result.append(entry)
+            }
+            return result
         }
     }
 
@@ -123,7 +185,11 @@ public final class TimelineStore: Sendable {
 
     /// 件名とリンクの入ったタスクをDraftに作り、項目に印を付ける。
     public func addTask(from entry: TimelineEntry, title: String? = nil, to tasks: TaskStore) throws -> TaskItem {
-        var item = try tasks.add(title: title ?? entry.title)
+        var body = TaskBody.template
+        if let source = entry.sourceTaskID {
+            try body.appendToSection(.links, "- " + TaskBody.link(to: source, title: entry.title))
+        }
+        var item = try tasks.add(title: title ?? entry.title, body: body)
         if let url = entry.url { item = try tasks.addLink(item.id, url: url, title: entry.title) }
         try setTask(entry.id, item.id)
         return item

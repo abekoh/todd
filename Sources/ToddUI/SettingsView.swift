@@ -491,6 +491,13 @@ private struct PluginSettings: View {
 
     var body: some View {
         Form {
+            Section("タイムライン") {
+                Toggle("TODDの出来事を表示（すべてのMac）", isOn: Binding {
+                    model.configuration.showToddEvents
+                } set: { enabled in
+                    model.configure { $0.showToddEvents = enabled }
+                })
+            }
             ForEach(timeline.catalog.timeline) { plugin in
                 Section {
                     let isChanged = timeline.changedPlugins.contains(plugin)

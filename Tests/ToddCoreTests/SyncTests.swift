@@ -44,6 +44,21 @@ import Testing
     /// 双方の変更が行き渡るまで同期する。
     private func settle() throws { for mac in [a, b, a, b] { try mac.sync.run() } }
 
+    @Test func sameLogOnTwoMacs() throws {
+        let tasks = try TaskStore(paths: a.paths, timeZone: .gmt)
+        try tasks.add(title: "共有")
+        let snapshot = try tasks.snapshot()
+        let other = try TaskStore(paths: b.paths, timeZone: TimeZone(identifier: "Asia/Tokyo")!)
+        try a.timeline.importLogs(from: tasks, snapshot: snapshot, excluding: [])
+        advance()
+        try b.timeline.importLogs(from: other, snapshot: snapshot, excluding: [])
+        try settle()
+        let entries = try a.timeline.entries(snapshot: snapshot)
+        #expect(entries.count == 1)
+        #expect(try b.timeline.entries(snapshot: snapshot) == entries)
+        #expect(try !a.timeline.importLogs(from: tasks, snapshot: snapshot, excluding: []))
+    }
+
     @Test func sharesItemsAndMarksUnderOneID() throws {
         try a.save("both", "古い件名")
         advance()

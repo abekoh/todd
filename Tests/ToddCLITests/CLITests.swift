@@ -68,6 +68,22 @@ struct CommandLineTool: ~Copyable {
 }
 
 @Suite struct CLITests {
+    @Test func taskTimeline() throws {
+        let todd = CommandLineTool()
+        let source = try #require(try todd.run("task", "add", "--title", "調査", "--json").object()["id"] as? String)
+        let items = try todd.run("timeline", "list", "--plugin", "todd", "--json").array()
+        #expect(items.count == 1)
+        let event = try #require(items.first?["id"] as? String)
+        let draft = try #require(try todd.run("timeline", "task", event, "--json").object()["id"] as? String)
+        let body = try todd.run("task", "show", draft, "--json").object()["body"] as? String
+        #expect(body?.contains("- [[\(source)|調査]]") == true)
+        #expect(try todd.run("config", "set", "showToddEvents", "false").status == 0)
+        #expect(try todd.run("config", "get", "showToddEvents", "--json").object()["showToddEvents"] as? String == "false")
+        #expect(try todd.run("timeline", "list", "--json").array().isEmpty)
+        #expect(try todd.run("config", "set", "showToddEvents", "true").status == 0)
+        #expect(try todd.run("timeline", "list", "--json").array().count == 2)
+    }
+
     @Test func dailyWorkflow() throws {
         let todd = CommandLineTool()
         let added = try todd.run("task", "add", "--title", "UIを実装する", "--group", "today", "--type", "coding", "--json")

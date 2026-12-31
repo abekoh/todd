@@ -415,7 +415,10 @@ private struct NewTaskSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(heading).font(.headline)
-            if let entry = request.entry, let url = entry.url {
+            if let entry = request.entry, let id = entry.sourceTaskID {
+                Label(model.snapshot?[id]?.title ?? entry.title, systemImage: TimelineEntry.taskSymbol)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            } else if let entry = request.entry, let url = entry.url {
                 Label(url, systemImage: "link").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             TextField("タイトル(任意)", text: $title).onSubmit { if canCreate { create() } }

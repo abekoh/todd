@@ -19,6 +19,8 @@ final class TimelineController {
     private var dismissed: [String: String] = [:]
     private var configurations: [String: PluginConfiguration] = [:]
     private var approved: [String: [String: String]] = [:]
+    @ObservationIgnored private var snapshot: TaskSnapshot?
+    private(set) var showToddEvents = true
     var filter = TimelineFilter.all
 
     let catalog: PluginCatalog
@@ -85,6 +87,20 @@ final class TimelineController {
         environment = nil
     }
 
+    func updateTasks(_ snapshot: TaskSnapshot, service: TaskService) async {
+        self.snapshot = snapshot
+        showToddEvents = snapshot.configuration.showToddEvents
+        if !showToddEvents, filter == .plugin("todd") { filter = .all }
+        configure(snapshot.configuration.plugins)
+        let sources = Set(catalog.timeline.map(\.name))
+        do {
+            _ = try await service.perform { [store] in try store.importLogs(from: $0, snapshot: snapshot, excluding: sources) }
+        } catch {
+            reportError(error)
+        }
+        await reload()
+    }
+
     /// 共有の設定の変更を反映する。
     func configure(_ plugins: [String: PluginConfiguration]) {
         guard plugins != configurations else { return }
@@ -118,7 +134,7 @@ final class TimelineController {
 
     /// 新しく有効になったプラグインは、すぐに取得する。
     private func pluginsChanged() {
-        if case .plugin(let id) = filter, !enabledPlugins.contains(where: { $0.id == id }) { filter = .all }
+        if case .plugin(let id) = filter, id != "todd", !enabledPlugins.contains(where: { $0.id == id }) { filter = .all }
         fetchDue()
     }
 
@@ -166,8 +182,9 @@ final class TimelineController {
                 needsReload = false
                 do {
                     try readApprovals()
+                    let snapshot = self.snapshot
                     let (entries, statuses) = try await perform { store in
-                        (try store.entries(), try Dictionary(uniqueKeysWithValues: ids.map { ($0, try store.status($0)) }))
+                        (try store.entries(snapshot: snapshot), try Dictionary(uniqueKeysWithValues: ids.map { ($0, try store.status($0)) }))
                     }
                     if entries != self.entries { self.entries = entries }
                     if statuses != self.statuses { self.statuses = statuses }
@@ -188,7 +205,7 @@ final class TimelineController {
 
     /// AIに項目を伝える文字列。件名は第三者が書いた文なので、取得元とIDだけにする。
     func reference(to entry: TimelineEntry) -> String {
-        "\(catalog[entry.plugin]?.name ?? entry.plugin)のタイムライン項目 \(entry.id)"
+        "\(entry.plugin == "todd" ? "TODD" : catalog[entry.plugin]?.name ?? entry.plugin)のタイムライン項目 \(entry.id)"
     }
 
     func toggleFavorite(_ entry: TimelineEntry) {
