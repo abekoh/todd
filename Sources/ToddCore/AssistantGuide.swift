@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 13
+    static let version = 14
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -143,8 +143,9 @@ public enum AssistantGuide {
         - Contextは背景を簡潔に、Goalは1行で書く。
         - Statusは3行以内で、終わったこと、残っていること、詰まっていることを書く。
         - Next Actionは、次に行うことを1〜3行で書く。
-        - 参照するページは、`todd task link` に題名を付けてLinksに加える。
-        - このタスクで進めるGitHubのIssueやPRは、`todd task github add <ID> --url <URL>` で登録する。TODDが、作成、承認、マージなどをLogsに書く。参考にするだけのものは登録せず、Linksに加える。
+        - 作業や判断の参考にした記事、文書、リポジトリ、Issue、PRは、`todd task link` に題名を付けてLinksに加える。迷ったら加える。開いただけで役に立たなかったページは加えない。
+        - オーナーがNoteや依頼文に書いたURLも、同じようにLinksに加える。Noteは変えない。
+        - このタスクで進めるGitHubのIssueやPRは、`todd task github add <ID> --url <URL>` で登録する。TODDが、Linksに加え、作成、承認、マージなどをLogsに書くので、`todd task link` は要らない。参考にするだけのものは登録せず、`todd task link` で加える。
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
         - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
@@ -166,7 +167,7 @@ public enum AssistantGuide {
             オーナーは画面を見ていないので、質問をせずに最後まで進める。
 
             1. `todd task show <ID> --json` で、タイトル、本文、Linksを読む。
-            2. 必要なら、Linksの先や関係する資料を調べる。調べるだけで、タスクそのものの作業は始めない。
+            2. 必要なら、Linksの先や関係する資料を調べる。調べるだけで、タスクそのものの作業は始めない。参考にしたページと、Noteや依頼文にあるURLは、`todd task link <ID> --url <URL> --title "題名"` でLinksに加える。
             3. 分かったことを `todd task section` でContext、Goal、Status、Next Actionに書く。依頼から分からない項目は空のままにし、決める必要があることをNext Actionに書く。
             4. タイトルが内容を表していなければ、`todd task edit <ID> --title "題名"` で短く直す。種類が明らかなら `--type` も指定する。使える種類は `todd type list` で調べる。
             5. コードに関わるタスクなら、`todd repository list --json` で作業するリポジトリを推定し、`todd workspace set <ID> --repository <リポジトリ> --branch <名前>` で登録する。複数あれば、それぞれ登録する。確かでなければ登録せず、候補をNext Actionに書く。
@@ -191,6 +192,7 @@ public enum AssistantGuide {
                - Claude Codeでは、`grill read` が再開を伝えたら、質問せずに応答を終える。TODDが読めるようにして、同じ会話を再開する。そのほかのAIは、返された場所をそのまま読む。
                - ほかのAIで、`get` がネットワークや書き込みの制限で失敗したら、サンドボックスの外で実行する承認を求めて、もう一度実行する。`grill read` が失敗しても、`get` が返した場所は読める。
                - 取得をオーナーに断られたら、繰り返さずに、Webなどで読める範囲で続ける。
+               - 参考にしたページと、Noteや依頼文にあるURLは、`todd task link <ID> --url <URL> --title "題名"` でLinksに加える。質問を始めたあとに調べたものも加える。
             2. 質問を始める。方針を、決定が枝分かれする木として捉える。ある決定をすると、それを前提とする次の決定が現れる。質問はラウンドに分け、前提がすべて決まっている質問を、1つのラウンドでまとめて聞く。
                - 同じラウンドの別の質問の答えによって、内容や要否が変わる質問は、次のラウンドに回す。
                - 答えがそろったら、新しく聞けるようになった質問を洗い出し、次のラウンドで聞く。
@@ -210,7 +212,7 @@ public enum AssistantGuide {
             6. 手順4で聞いたグループに、`todd task move` で移す。サブタスクは移さない。
             7. `todd grill finish <ID>` を実行し、終わったことを伝えて応答を終える。応答が終わると、TODDがタブを閉じる。
 
-            - 合意する前に、本文の書き換えやグループの移動をしない。
+            - 合意する前に、本文の書き換えやグループの移動をしない。ただし、Linksへの追加は、合意の前でもしてよい。
             - オーナーが途中でやめると言ったら、書き残してほしいことがあるかを尋ね、手順7へ進む。
             """
         ),

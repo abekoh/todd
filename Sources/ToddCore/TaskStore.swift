@@ -165,6 +165,10 @@ public final class TaskStore: Sendable {
             if new.parent != nil, new.group != nil {
                 throw ToddError(.invalidInput, "サブタスクは親と同じグループに入るので、groupは指定できません")
             }
+            let known = old.github.compactMap(GitHubLink.normalized)
+            for url in new.github.compactMap(GitHubLink.normalized) where !known.contains(where: { GitHubLink.isSame($0, url) }) {
+                Self.linkGitHub(url, in: &file)
+            }
         }
     }
 
@@ -202,12 +206,47 @@ public final class TaskStore: Sendable {
 
     // MARK: GitHub
 
-    /// タスクで進めるIssueかPRを登録する。登録済みなら何もしない。
+    /// タスクで進めるIssueかPRを登録し、Linksにも加える。登録済みなら何もしない。
     @discardableResult
     public func addGitHub(_ id: String, url: String) throws -> TaskItem {
         let url = try Self.validGitHub(url)
         return try update(id) { file, _ in
-            if !file.item.github.contains(where: { GitHubLink.isSame($0, url) }) { file.item.github.append(url) }
+            guard !file.item.github.contains(where: { GitHubLink.isSame($0, url) }) else { return }
+            file.item.github.append(url)
+            Self.linkGitHub(url, in: &file)
+        }
+    }
+
+    /// 新しく登録したIssueかPRを、Linksに加える。オーナーが消したリンクを戻さないように、登録したときにだけ呼ぶ。
+    /// 本文が壊れていて書けなくても、登録そのものは続ける。
+    private static func linkGitHub(_ url: String, in file: inout TaskFile) {
+        guard let label = GitHubLink.label(url), !file.body.referenceLinks.contains(where: { $0.isGitHub(url) }) else { return }
+        try? file.body.appendToSection(.links, "- " + TaskBody.link(url: url, title: label))
+    }
+
+    /// 登録したIssueとPRのリンクが短い名前のままなら、GitHub上の題名を補う。オーナーが変えた題名には触らない。
+    func completeGitHubLinks(_ id: String, title: (String) throws -> String?) throws {
+        func links(_ body: TaskBody, _ url: String, _ label: String) -> [TaskBody.ReferenceLink] {
+            body.referenceLinks.filter { $0.title == label && $0.isGitHub(url) }
+        }
+        let current = try file(id)
+        let found = try current.item.github.compactMap { entry -> (url: String, label: String, title: String)? in
+            guard let url = GitHubLink.normalized(entry), let label = GitHubLink.label(url),
+                  !links(current.body, url, label).isEmpty, let title = try title(url) else { return nil }
+            return (url, label, title)
+        }
+        guard !found.isEmpty else { return }
+        _ = try update(id) { file, _ in
+            for (url, label, title) in found {
+                for link in links(file.body, url, label) {
+                    // 行に書き足された文を残すため、リンクの部分だけを置き換える。
+                    let target = link.url?.absoluteString ?? url
+                    let line = link.line.replacing(
+                        TaskBody.link(url: target, title: label), with: TaskBody.link(url: target, title: "\(label) \(title)"), maxReplacements: 1
+                    )
+                    _ = try file.body.replaceLink(link, with: line)
+                }
+            }
         }
     }
 
@@ -239,6 +278,7 @@ public final class TaskStore: Sendable {
                 // 前に書いた出来事があるのに登録がなければ、オーナーが外したものなので、登録し直さない。
                 guard Self.canRegister(events, to: file.item), !details.contains(where: { $0.contains("](\(subject)#") }) else { return }
                 file.item.github.append(subject)
+                Self.linkGitHub(subject, in: &file)
             }
             for event in events.sorted(by: { $0.occurredAt < $1.occurredAt }) where !details.contains(where: { $0.contains("](\(event.id))") }) {
                 try file.body.insertLog(entry(from, event.detail, at: event.occurredAt))

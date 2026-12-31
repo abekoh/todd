@@ -9,6 +9,12 @@ public enum GitHubLink {
             .map { String($0.1) }
     }
 
+    /// `PR app#12` のような短い名前。GitHubプラグインが出来事に付ける名前と同じ形にする。
+    static func label(_ url: String) -> String? {
+        guard let parts = normalized(url)?.split(separator: "/").suffix(3).map(String.init) else { return nil }
+        return "\(parts[1] == "pull" ? "PR" : "Issue") \(parts[0])#\(parts[2])"
+    }
+
     /// 所有者とリポジトリの名前は、大文字と小文字を区別しない。
     static func isSame(_ lhs: String, _ rhs: String) -> Bool { lhs.lowercased() == rhs.lowercased() }
 }
