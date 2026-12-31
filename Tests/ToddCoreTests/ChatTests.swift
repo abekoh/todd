@@ -35,6 +35,69 @@ import Testing
         #expect(try current(tab).wantsClose)
     }
 
+    @Test func reloadsTheGrillToReadAddedRepositories() throws {
+        var tab = try chats.startGrill("task", agent: .claude)
+        let app = [(name: "example.com/me/app", path: "/src/app")]
+        // 場所を特定している間と、ほかのタブからは足せない。
+        #expect(throws: ToddError.self) { try chats.addReferences(app, tab: tab.id, task: "task") }
+        try chats.record(.interviewing, for: tab.id)
+        let draft = try chats.startDraft("task", agent: .claude)
+        #expect(throws: ToddError.self) { try chats.addReferences(app, tab: draft.id, task: "task") }
+        #expect(throws: ToddError.self) { try chats.addReferences(app, tab: nil, task: "task") }
+        #expect(throws: ToddError.self) { try chats.addReferences(app, tab: tab.id, task: "other") }
+
+        try send("UserPromptSubmit", to: tab)
+        #expect(try chats.addReferences(app, tab: tab.id, task: "task") == ["example.com/me/app"])
+        // 裏の作業が残っていれば、再開を待つ。
+        try send("Stop", #","background_tasks":[{"id":"x"}]"#, to: tab)
+        #expect(try !current(tab).wantsRestart)
+        try send("Stop", to: tab)
+        #expect(try current(tab).wantsRestart)
+
+        let session = try current(tab).session
+        try chats.reload(tab.id)
+        tab = try current(tab)
+        #expect(!tab.wantsRestart && tab.hasConversation && tab.session == session && tab.stage == .interviewing)
+        // 依頼文を渡すのは、足した直後の再開だけである。
+        let added = [Workspace(path: "/src/app", repository: "example.com/me/app")]
+        let arguments = AgentCommand(tab, cli: "todd", paths: paths, references: added, added: added).arguments
+        #expect(arguments.suffix(3).prefix(2) == ["--resume", session!] && arguments.last?.contains("/src/app") == true)
+        #expect(AgentCommand(tab, cli: "todd", paths: paths, references: added).arguments.suffix(2) == ["--resume", session!])
+
+        // 再開できるまでは残し、信頼の確認で終了しても、次の再開で伝える。
+        #expect(tab.unreadRepositories == ["example.com/me/app"])
+        try send("SessionStart", #","session_id":"\#(session!)","source":"resume""#, to: tab)
+        #expect(try current(tab).unreadRepositories == nil && current(tab).addedRepositories == ["example.com/me/app"])
+
+        // すでに読めるものは、再開を求めない。
+        try chats.record(readable: ["/src/app"], for: tab.id)
+        #expect(try chats.addReferences(app, tab: tab.id, task: "task").isEmpty)
+        try send("Stop", to: tab)
+        #expect(try !current(tab).wantsRestart)
+
+        // 終わりを宣言していれば、再開せずに閉じる。
+        _ = try chats.addReferences([(name: "example.com/me/web", path: "/src/web")], tab: tab.id, task: "task")
+        try chats.finish(.grill, tab: tab.id, task: "task")
+        try send("Stop", to: tab)
+        #expect(try current(tab).wantsClose && !current(tab).wantsRestart)
+    }
+
+    @Test func codexReadsAddedRepositoriesWithoutReloading() throws {
+        let tab = try chats.startGrill("task", agent: .codex)
+        try chats.record(.interviewing, for: tab.id)
+        #expect(try chats.addReferences([(name: "example.com/me/app", path: "/src/app")], tab: tab.id, task: "task").isEmpty)
+        try send("Stop", to: tab)
+        #expect(try !current(tab).wantsRestart)
+    }
+
+    @Test func codexGrillAsksTheOwnerForApprovals() throws {
+        let option = #"approvals_reviewer="user""#
+        let grill = try chats.startGrill("task", agent: .codex)
+        #expect(AgentCommand(grill, cli: "todd", paths: paths).arguments.contains(option))
+        let draft = try chats.startDraft("task", agent: .codex)
+        #expect(!AgentCommand(draft, cli: "todd", paths: paths).arguments.contains(option))
+    }
+
     @Test func draftFailsWhenItStopsWithoutDeclaringTheEnd() throws {
         let tab = try chats.startDraft("task", agent: .claude, request: "書いて")
         #expect(throws: ToddError.self) { try chats.startDraft("task", agent: .claude) }
@@ -107,6 +170,9 @@ import Testing
         // 裏で進む作成タブには、内容を書くためのコマンドだけを許す。
         let allowed = try #require((settings["permissions"] as? [String: [String]])?["allow"])
         #expect(allowed.contains("Bash(todd task section:*)") && !allowed.contains("Bash(todd:*)"))
+
+        let asked = try #require((settings["permissions"] as? [String: [String]])?["ask"])
+        #expect(Set(["Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]).isSubset(of: asked))
 
         tab.hasConversation = true
         arguments = AgentCommand(tab, cli: cli, paths: paths).arguments

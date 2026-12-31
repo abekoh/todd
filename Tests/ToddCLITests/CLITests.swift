@@ -220,6 +220,26 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "show", first).status == 3)
     }
 
+    @Test func grillReadsOnlyRepositoriesOfGhq() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        try todd.addTab("grill", "grill", task: id, stage: "interviewing")
+        try todd.addTab("work", "work", task: id)
+        try FileManager.default.createDirectory(at: todd.root.appending(path: "src/example.com/me/app/.git"), withIntermediateDirectories: true)
+        let read = ["grill", "read", id, "--repository"]
+        #expect(try todd.run(read + ["example.com/me/none"], tab: "grill").status != 0)
+        for tab in ["work", "unknown", nil] { #expect(try todd.run(read + ["app"], tab: tab).status != 0) }
+        let items = try todd.run(read + ["app", "--json"], tab: "grill").array()
+        #expect(items.first?["repository"] as? String == "example.com/me/app")
+        // このMacにあれば、取得せずに場所を返す。HTTPSとSSHでないURLは断る。
+        let got = try todd.run("repository", "get", "https://example.com/me/app.git", "--json", tab: "grill").object()
+        #expect((got["path"] as? String)?.hasSuffix("src/example.com/me/app") == true)
+        for url in ["file:///tmp/app", "http://example.com/me/app", "--upload-pack=x"] {
+            #expect(try todd.run(["repository", "get", "--", url], tab: "grill").status != 0)
+        }
+        #expect(try todd.run("repository", "get", "https://example.com/me/app", tab: "work").status != 0)
+    }
+
     @Test func registeredHookIsSilentOutsideWorkspaces() throws {
         let todd = CommandLineTool()
         let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)

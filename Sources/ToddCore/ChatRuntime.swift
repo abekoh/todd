@@ -90,7 +90,17 @@ public struct ChatRuntime: Sendable {
                 .map { name in .init(repository: name, path: local.first { $0.repository == name }?.path) }
         }
         // 調べる場所を足せなくても、Grillは始められるようにする。
-        let references = tab.kind == .grill ? tab.task.flatMap { try? workspaces.references($0) } ?? [] : []
+        var references = tab.kind == .grill ? tab.task.flatMap { try? workspaces.references($0) } ?? [] : []
+        // Grill中に足したものは、いまもghqが管理しているものだけを読ませる。
+        var added: [Workspace] = []
+        if tab.kind == .grill, let names = tab.addedRepositories, let known = try? repositories.all() {
+            for name in names {
+                guard let path = known[name] else { continue }
+                let reference = Workspace(path: path, repository: name)
+                if !references.contains(where: { $0.path == path }) { references.append(reference) }
+                if tab.unreadRepositories?.contains(name) == true { added.append(reference) }
+            }
+        }
         let folder = workspace?.path ?? tasks.paths.dataRoot.path
         // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。同期フォルダには別の端末からも書き込める。
         if tab.agent == .codex, workspace?.repository == nil,
@@ -102,10 +112,11 @@ public struct ChatRuntime: Sendable {
         let placement = Self.place(tab, try tasks.snapshot())
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))
+        if tab.kind == .grill { try chats.record(readable: references.map(\.path), for: tab.id) }
         if let beginning, let task = tab.task {
             let repositories = try tasks.snapshot()[task]?.workspaces.repositories ?? []
             let place = tab.repository.map { " (\(TaskWorkspace.label(of: $0, among: repositories)))" } ?? ""
@@ -120,10 +131,10 @@ public struct ChatRuntime: Sendable {
     /// 端末を止めて、一覧からも消す。
     public func terminate(_ tab: String) throws { try plugin().stop(tab) }
 
-    /// 場所の特定に使った端末を止め、Grillを始められるようにする。
-    public func beginInterview(_ tab: String) throws {
-        try terminate(tab)
-        try chats.beginInterview(tab)
+    /// 端末を止め、起動し直せるようにする。場所の特定のあとは新しい会話でGrillを始め、ほかは会話を続ける。
+    public func restart(_ tab: ChatTab) throws {
+        try terminate(tab.id)
+        if tab.isLocating { try chats.beginInterview(tab.id) } else { try chats.reload(tab.id) }
     }
 
     /// タブのAIを止め、記録を消す。作業場は残すので、また作業を始めると、そこから続けられる。

@@ -91,6 +91,7 @@ extension Scratch {
                 finish) todd grill finish "$TODD_TASK_ID"; hook Stop ;;
                 ask) hook PermissionRequest ;;
                 say) hook UserPromptSubmit ;;
+                stop) hook Stop ;;
                 esac
             done
             """
@@ -260,6 +261,25 @@ extension Scratch {
         try type("finish", .grill)
         #expect(await eventually { tab(.grill) == nil })
         #expect(starts().count == 3)
+    }
+
+    @Test func grillResumesTheSameConversationToReadAddedRepositories() async throws {
+        let name = "example.com/me/reference", repository = scratch.root.appending(path: "src/\(name)")
+        await model.start()
+        defer { chat.stop() }
+        let task = try scratch.store.add(title: "調べる")
+        chat.startGrill(task.id, agent: .claude)
+        #expect(await eventually { tab(.grill)?.session == "s" && tab(.grill)?.stage == .interviewing })
+        let first = try #require(tab(.grill)), terminal = try #require(chat.agents[first.id]?.id)
+        try type("say", .grill)
+        #expect(await eventually { tab(.grill)?.hasConversation == true })
+        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
+        let chats = try ChatStore(paths: scratch.store.paths)
+        _ = try chats.addReferences([(name: name, path: try #require(LocalPath.canonical(repository.path)))], tab: first.id, task: task.id)
+        try type("stop", .grill)
+        #expect(await eventually { chat.agents[first.id].map { $0.id != terminal && $0.isLive } == true && starts().last?.contains("--resume s") == true })
+        #expect(await eventually { starts().joined(separator: "\n").contains("参考リポジトリを読めるようになりました") })
+        #expect(starts().joined(separator: "\n").contains("--add-dir \(try #require(LocalPath.canonical(repository.path)))"))
     }
 
     @Test func conversationsResumeInTheNextLaunch() async throws {
