@@ -19,7 +19,7 @@ public final class TaskStore: Sendable {
     public struct Edit: Sendable {
         public var title: String?
         public var type: String?
-        /// 本文の全体。固定項目とメモを含む。
+        /// 本文の全体。固定項目とNoteを含む。
         public var body: String?
 
         public init(title: String? = nil, type: String? = nil, body: String? = nil) {
@@ -247,109 +247,109 @@ public final class TaskStore: Sendable {
         events.contains { $0.isMade(in: item.workspaces) } && events.contains { $0.occurredAt >= item.registeredAt }
     }
 
-    // MARK: メモ
+    // MARK: Note
 
-    /// 画面で編集したメモを保存し、保存した位置を返す。
+    /// 画面で編集したNoteを保存し、保存した位置を返す。
     ///
-    /// `base` は編集を始めたときのメモで、ほかでメモが増減していても、同じものを探して書き換える。
-    /// 途中に `---` があれば、そこから後ろを次のメモに分け、最後のメモの位置を返す。
-    public func saveMemo(_ id: String, _ text: String, base: TaskMemo, at index: Int) throws -> Int {
-        let parts = try TaskBody.memos(in: text)
+    /// `base` は編集を始めたときのNoteで、ほかでNoteが増減していても、同じものを探して書き換える。
+    /// 途中に `---` があれば、そこから後ろを次のNoteに分け、最後のNoteの位置を返す。
+    public func saveNote(_ id: String, _ text: String, base: TaskNote, at index: Int) throws -> Int {
+        let parts = try TaskBody.notes(in: text)
         var saved = index
-        try editMemos(id) { memos in
-            let isSame = { (memo: TaskMemo) in memo.title == base.title && memo.isAIGenerated == base.isAIGenerated }
-            let target = memos.indices.contains(index) && memos[index] == base ? index
-                : memos.firstIndex(of: base)
-                ?? (memos.indices.contains(index) && isSame(memos[index]) ? index : memos.firstIndex(where: isSame))
+        try editNotes(id) { notes in
+            let isSame = { (note: TaskNote) in note.title == base.title && note.isAIGenerated == base.isAIGenerated }
+            let target = notes.indices.contains(index) && notes[index] == base ? index
+                : notes.firstIndex(of: base)
+                ?? (notes.indices.contains(index) && isSame(notes[index]) ? index : notes.firstIndex(where: isSame))
             if let target {
-                memos.replaceSubrange(target...target, with: parts)
+                notes.replaceSubrange(target...target, with: parts)
                 saved = target + parts.count - 1
             } else {
-                memos += parts
-                saved = memos.count - 1
+                notes += parts
+                saved = notes.count - 1
             }
         }
         return saved
     }
 
-    /// オーナーのメモを末尾に加え、その位置を返す。
-    public func addMemo(_ id: String) throws -> Int {
+    /// オーナーのNoteを末尾に加え、その位置を返す。
+    public func addNote(_ id: String) throws -> Int {
         var added = 0
-        try editMemos(id) { memos in
-            let titles = Set(memos.compactMap(\.title))
-            var number = memos.count { !$0.isAIGenerated } + 1
-            while titles.contains("Memo \(number)") { number += 1 }
-            memos.append(TaskMemo("# Memo \(number)"))
-            added = memos.count - 1
+        try editNotes(id) { notes in
+            let titles = Set(notes.compactMap(\.title))
+            var number = notes.count { !$0.isAIGenerated } + 1
+            while titles.contains("Note \(number)") { number += 1 }
+            notes.append(TaskNote("# Note \(number)"))
+            added = notes.count - 1
         }
         return added
     }
 
-    /// メモを消す。`memo` は画面に出していた内容で、ほかで変わっていれば消さない。
-    public func deleteMemo(_ id: String, _ memo: TaskMemo, at index: Int) throws {
-        try editMemos(id) { memos in
-            guard index > 0 else { throw ToddError(.invalidInput, "先頭のメモは消せません") }
-            guard memos.indices.contains(index), memos[index] == memo else {
-                throw ToddError(.failed, "メモがほかで変わっています。内容を確かめてから、もう一度消してください")
+    /// Noteを消す。`note` は画面に出していた内容で、ほかで変わっていれば消さない。
+    public func deleteNote(_ id: String, _ note: TaskNote, at index: Int) throws {
+        try editNotes(id) { notes in
+            guard index > 0 else { throw ToddError(.invalidInput, "先頭のNoteは消せません") }
+            guard notes.indices.contains(index), notes[index] == note else {
+                throw ToddError(.failed, "Noteがほかで変わっています。内容を確かめてから、もう一度消してください")
             }
-            memos.remove(at: index)
+            notes.remove(at: index)
         }
     }
 
-    /// `index` のメモを `destination` の位置へ動かす。先頭のメモは動かさない。
-    public func moveMemo(_ id: String, _ memo: TaskMemo, from index: Int, to destination: Int) throws {
-        try editMemos(id) { memos in
-            guard index > 0, destination > 0, memos.indices.contains(index), memos.indices.contains(destination), memos[index] == memo else {
-                throw ToddError(.failed, "メモを動かせませんでした")
+    /// `index` のNoteを `destination` の位置へ動かす。先頭のNoteは動かさない。
+    public func moveNote(_ id: String, _ note: TaskNote, from index: Int, to destination: Int) throws {
+        try editNotes(id) { notes in
+            guard index > 0, destination > 0, notes.indices.contains(index), notes.indices.contains(destination), notes[index] == note else {
+                throw ToddError(.failed, "Noteを動かせませんでした")
             }
-            memos.insert(memos.remove(at: index), at: destination)
+            notes.insert(notes.remove(at: index), at: destination)
         }
     }
 
-    /// AIがメモを書く。同じ題のメモがあれば置き換える。
+    /// AIがNoteを書く。同じ題のNoteがあれば置き換える。
     ///
-    /// `ownedByOwner` なら、オーナーのメモを書き換える。このとき、メモを新しくは作らない。
+    /// `ownedByOwner` なら、オーナーのNoteを書き換える。このとき、Noteを新しくは作らない。
     @discardableResult
-    public func writeMemo(_ id: String, title: String, content: String, ownedByOwner: Bool = false) throws -> TaskItem {
+    public func writeNote(_ id: String, title: String, content: String, ownedByOwner: Bool = false) throws -> TaskItem {
         let title = title.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty, title.count <= 100, !title.contains(where: \.isNewline) else {
-            throw ToddError(.invalidInput, "メモの題は、空でない1行で指定してください")
+            throw ToddError(.invalidInput, "Noteの題は、空でない1行で指定してください")
         }
-        guard try TaskBody.memos(in: content).count == 1 else {
-            throw ToddError(.invalidInput, "メモの中では「---」を使えません。次のメモとの区切りになります。線を引くには「***」を使ってください")
+        guard try TaskBody.notes(in: content).count == 1 else {
+            throw ToddError(.invalidInput, "Noteの中では「---」を使えません。次のNoteとの区切りになります。線を引くには「***」を使ってください")
         }
-        return try editMemos(id) { memos in
-            let index = memos.firstIndex { $0.title == title && $0.isAIGenerated != ownedByOwner }
+        return try editNotes(id) { notes in
+            let index = notes.firstIndex { $0.title == title && $0.isAIGenerated != ownedByOwner }
             if ownedByOwner {
-                guard let index else { throw ToddError(.notFound, "オーナーのメモが見つかりません: \(title)") }
+                guard let index else { throw ToddError(.notFound, "オーナーのNoteが見つかりません: \(title)") }
                 let body = TaskBody.trimmed(content)
-                memos[index] = TaskMemo(body.hasPrefix("# ") ? body : "# \(title)\n\n\(body)")
-                guard !memos[index].isAIGenerated else { throw ToddError(.invalidInput, "オーナーのメモには \(TaskMemo.aiTag) を付けられません") }
+                notes[index] = TaskNote(body.hasPrefix("# ") ? body : "# \(title)\n\n\(body)")
+                guard !notes[index].isAIGenerated else { throw ToddError(.invalidInput, "オーナーのNoteには \(TaskNote.aiTag) を付けられません") }
             } else {
-                let memo = TaskMemo(aiTitle: title, content: content)
-                if let index { memos[index] = memo } else { memos.append(memo) }
+                let note = TaskNote(aiTitle: title, content: content)
+                if let index { notes[index] = note } else { notes.append(note) }
             }
         }
     }
 
-    /// AIが書いたメモを消す。
+    /// AIが書いたNoteを消す。
     @discardableResult
-    public func deleteAIMemo(_ id: String, title: String) throws -> TaskItem {
-        try editMemos(id) { memos in
-            guard let index = memos.firstIndex(where: { $0.title == title && $0.isAIGenerated }) else {
-                throw ToddError(.notFound, "AIが書いたメモが見つかりません: \(title)")
+    public func deleteAINote(_ id: String, title: String) throws -> TaskItem {
+        try editNotes(id) { notes in
+            guard let index = notes.firstIndex(where: { $0.title == title && $0.isAIGenerated }) else {
+                throw ToddError(.notFound, "AIが書いたNoteが見つかりません: \(title)")
             }
-            memos.remove(at: index)
+            notes.remove(at: index)
         }
     }
 
     @discardableResult
-    private func editMemos(_ id: String, _ change: (inout [TaskMemo]) throws -> Void) throws -> TaskItem {
+    private func editNotes(_ id: String, _ change: (inout [TaskNote]) throws -> Void) throws -> TaskItem {
         try update(id) { file, _ in
-            let before = file.body.memos
-            var memos = file.body.completeMemos
-            try change(&memos)
-            if memos != before { file.body.setMemos(memos) }
+            let before = file.body.notes
+            var notes = file.body.completeNotes
+            try change(&notes)
+            if notes != before { file.body.setNotes(notes) }
         }
     }
 

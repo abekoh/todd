@@ -203,11 +203,11 @@ struct CommandLineTool: ~Copyable {
         func write(_ arguments: String...) throws -> Int32 {
             try todd.run(["task", "section", id] + arguments + ["--body-file", "-"], input: "x", tab: "work").status
         }
-        func memo(_ title: String, _ options: String...) throws -> Int32 {
-            try todd.run(["task", "memo", "set", id, "--title", title, "--body-file", "-"] + options, input: "x", tab: "work").status
+        func note(_ title: String, _ options: String...) throws -> Int32 {
+            try todd.run(["task", "note", "set", id, "--title", title, "--body-file", "-"] + options, input: "x", tab: "work").status
         }
-        #expect(try write("Status", "--repository", web) == 0 && memo("Plan: web") == 0)
-        #expect(try memo("Plan") == 2 && memo("Plan: app") == 2 && memo("Memo", "--owner") == 2)
+        #expect(try write("Status", "--repository", web) == 0 && note("Plan: web") == 0)
+        #expect(try note("Plan") == 2 && note("Plan: app") == 2 && note("Note", "--owner") == 2)
         #expect(try todd.run("task", "log", id, "--body-file", "-", input: "設計を終えた\n", tab: "work").status == 0)
         #expect(try todd.run("task", "log", id, "--body-file", "-", input: "頼まれた").status == 0)
         func github(_ action: String, _ task: String) throws -> Int32 {
@@ -218,13 +218,13 @@ struct CommandLineTool: ~Copyable {
         #expect(item?["github"] as? [String] == ["https://github.com/o/r/pull/1"])
         #expect(try todd.run("task", "log", other, "--body-file", "-", input: "x", tab: "work").status == 2)
         let shown = try todd.run("task", "show", id, "--json").object()
-        #expect((shown["memos"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Memo", "Plan: web"])
+        #expect((shown["notes"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Note", "Plan: web"])
         // 場所と、担当のリポジトリの名前は、AIに書かせずに付ける。
         let body = try #require(shown["body"] as? String)
         #expect(body.contains(" | hc | web: 設計を終えた |") && body.contains(" | TODD | 頼まれた |"))
         #expect(try write("Status") == 2 && write("Logs") != 0 && write("Next Action") == 2 && write("Status", "--repository", "example.com/me/app") == 2)
         #expect(try todd.run("workspace", "unset", id, "--repository", "web").status == 0)
-        #expect(try write("Next Action") == 0 && write("Logs") != 0 && memo("Plan") == 0)
+        #expect(try write("Next Action") == 0 && write("Logs") != 0 && note("Plan") == 0)
     }
 
     @Test func workspacesNeedTheApp() throws {

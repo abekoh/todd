@@ -96,31 +96,31 @@ struct SeededGenerator: RandomNumberGenerator {
 
         ---
 
-        # Memo
-        メモ
+        # Note
+        Note
         ---
+        # Plan
         #ai-generated
 
-        # Plan
         ## Context
-        メモの中の見出し
+        Noteの中の見出し
         """
 
-    @Test func readsSectionsAndMemos() {
+    @Test func readsSectionsAndNotes() {
         let body = TaskBody(text)
         #expect(body.section(.context) == "経緯")
         #expect(body.section(.goal) == "")
         #expect(body.section(.links) == nil)
         #expect(body.logs == [LogEntry(timestamp: "2026-12-12 10:00", from: "TODD", detail: "着手")])
-        #expect(body.memos.map(\.title) == ["Memo", "Plan"])
-        #expect(body.memos.map(\.isAIGenerated) == [false, true])
-        #expect(body.memos[1].text.hasSuffix("## Context\nメモの中の見出し"))
+        #expect(body.notes.map(\.title) == ["Note", "Plan"])
+        #expect(body.notes.map(\.isAIGenerated) == [false, true])
+        #expect(body.notes[1].text.hasSuffix("## Context\nNoteの中の見出し"))
     }
 
     @Test func templateMatchesTheDocumentedFormat() {
-        #expect(TaskBody.template.text == "## Context\n## Goal\n## Links\n## Status\n## Next Action\n## Logs\n\n---\n# Memo\n")
-        #expect(TaskBody.template.memos == [.first] && !TaskMemo.first.hasContent)
-        #expect(TaskBody("## Goal\n").completeMemos == [.first])
+        #expect(TaskBody.template.text == "## Context\n## Goal\n## Links\n## Status\n## Next Action\n## Logs\n\n---\n# Note\n")
+        #expect(TaskBody.template.notes == [.first] && !TaskNote.first.hasContent)
+        #expect(TaskBody("## Goal\n").completeNotes == [.first])
     }
 
     @Test func replacingSectionKeepsEverythingElse() throws {
@@ -135,7 +135,7 @@ struct SeededGenerator: RandomNumberGenerator {
         #expect(body.section(.links) == "- https://example.com")
         #expect(body.section(.goal) == "")
         #expect(body.text.contains("- https://example.com\n\n## Logs"))
-        #expect(body.memos == TaskBody(text).memos)
+        #expect(body.notes == TaskBody(text).notes)
     }
 
     @Test func appendsLogsAsATable() throws {
@@ -147,7 +147,7 @@ struct SeededGenerator: RandomNumberGenerator {
         for entry in entries { try body.appendLog(entry) }
         #expect(body.section(.logs)?.hasPrefix("| Timestamp | From | Detail |\n|---|---|---|\n| 2026-12-31 15:47 | TODD | a \\| b") == true)
         #expect(body.logs.map(\.detail) == ["a | b \\ c", "1行目 2行目"])
-        #expect(body.memos == [.first])
+        #expect(body.notes == [.first])
     }
 
     @Test func ignoresMarkersInsideCodeBlocks() throws {
@@ -155,8 +155,8 @@ struct SeededGenerator: RandomNumberGenerator {
         try body.setSection(.context, to: "```yaml\n---\n## Goal\n```\n終わり")
         #expect(body.section(.context) == "```yaml\n---\n## Goal\n```\n終わり")
         #expect(body.section(.goal) == "")
-        body.setMemos([TaskMemo("# Memo\n~~~\n---\n~~~")])
-        #expect(body.memos.count == 1)
+        body.setNotes([TaskNote("# Note\n~~~\n---\n~~~")])
+        #expect(body.notes.count == 1)
     }
 
     @Test(arguments: ["前\n---\n後", "## Goal\n上書き", "```\n閉じない"])
@@ -173,24 +173,27 @@ struct SeededGenerator: RandomNumberGenerator {
         let content = ["前", "---", "# 偽"].joined(separator: newline)
         var body = TaskBody.template
         #expect(throws: ToddError.self) { try body.setSection(.context, to: content) }
-        #expect(try TaskBody.memos(in: content).count == 2)
-        body.setMemos([TaskMemo(content)])
+        #expect(try TaskBody.notes(in: content).count == 2)
+        body.setNotes([TaskNote(content)])
         #expect(!body.text.unicodeScalars.contains("\r"))
     }
 
-    @Test func rewritingMemosKeepsTheFixedPart() {
+    @Test func rewritingNotesKeepsTheFixedPart() {
         var body = TaskBody(text)
-        body.setMemos([TaskMemo("# Memo\n\n変えた"), TaskMemo(aiTitle: "Plan", content: "#ai-generated\n\n# Plan\n\n1. 書く")])
-        #expect(body.text == text.components(separatedBy: "---\n\n# Memo")[0] + "---\n# Memo\n\n変えた\n\n---\n#ai-generated\n\n# Plan\n\n1. 書く\n")
+        body.setNotes([TaskNote("# Note\n\n変えた"), TaskNote(aiTitle: "Plan", content: "#ai-generated\n\n# Plan\n\n1. 書く")])
+        #expect(body.text == text.components(separatedBy: "---\n\n# Note")[0] + "---\n# Note\n\n変えた\n\n---\n# Plan\n#ai-generated\n\n1. 書く\n")
+        #expect(TaskNote(aiTitle: "Plan", content: "# Plan\n#ai-generated\n本文") == TaskNote(aiTitle: "Plan", content: "本文"))
+        // 印は、見出しのすぐ下にあるものだけを数える。
+        #expect(!TaskNote("# Note\n本文\n#ai-generated").isAIGenerated && !TaskNote("#ai-generated").isAIGenerated)
         var plain = TaskBody("本文")
-        plain.setMemos([.first])
-        #expect(plain.text == "本文\n\n---\n# Memo\n")
+        plain.setNotes([.first])
+        #expect(plain.text == "本文\n\n---\n# Note\n")
     }
 
     @Test func linkLabelsFollowTitles() {
         let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
-        let body = TaskBody("[[\(id)|古い]] [[\(id)]] [[メモ]]")
-        #expect(body.updatingLinkLabels { _ in "新[1]" }.text == "[[\(id)|新 1]] [[\(id)|新 1]] [[メモ]]")
+        let body = TaskBody("[[\(id)|古い]] [[\(id)]] [[Note]]")
+        #expect(body.updatingLinkLabels { _ in "新[1]" }.text == "[[\(id)|新 1]] [[\(id)|新 1]] [[Note]]")
         #expect(body.updatingLinkLabels { _ in nil } == body)
     }
 
@@ -208,7 +211,7 @@ struct SeededGenerator: RandomNumberGenerator {
 
     @Test func findsTaskLinks() {
         let id = "0193b2c4-7a10-7c3e-9f52-3d1e8a6b4c07"
-        #expect(TaskBody("[[\(id)|UI]] と [[\(id)]] と [[メモ]]").linkedTaskIDs == [id])
+        #expect(TaskBody("[[\(id)|UI]] と [[\(id)]] と [[Note]]").linkedTaskIDs == [id])
     }
 }
 

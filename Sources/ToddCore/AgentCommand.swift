@@ -90,7 +90,7 @@ public struct AgentCommand: Equatable, Sendable {
         case .work: """
             TODD(タスク管理アプリ)のタスク \(task) の作業をしてください。依頼したのはオーナー(TODDを使う本人)です。
 
-            1. `todd task show \(task) --json` で、GoalやNext Actionと、メモを読む。
+            1. `todd task show \(task) --json` で、GoalやNext Actionと、Noteを読む。
             2. このフォルダで作業する。ほかの作業と混ざらないように、このタスクのために用意した場所である。
             \(progress(tab, task, others))
 
@@ -159,10 +159,10 @@ public struct AgentCommand: Equatable, Sendable {
             """
     }
 
-    /// 手順を書いたメモの扱い。なくても進められる単純なタスクもあるので、新しくは作らせない。
+    /// 手順を書いたNoteの扱い。なくても進められる単純なタスクもあるので、新しくは作らせない。
     private static func plan(_ number: Int, _ title: String, _ task: String) -> String {
         """
-        \(number). 「\(title)」というメモがあれば、オーナーと合意した手順なので、それに沿って進める。途中で手順を変えたら、メモも `todd task memo set \(task) --title "\(title)" --body-file -` で全体を書き直す。なければ、作らずに進める。
+        \(number). 「\(title)」というNoteがあれば、オーナーと合意した手順なので、それに沿って進める。途中で手順を変えたら、Noteも `todd task note set \(task) --title "\(title)" --body-file -` で全体を書き直す。なければ、作らずに進める。
         """
     }
 
@@ -186,7 +186,7 @@ public struct AgentCommand: Equatable, Sendable {
         // 作業のAIにも、対象のタスクを読み、進み具合を書くことだけを、確認なしで許す。
         let commands: [String]? = switch tab.kind {
         case .draft: ["current", "task list", "task show", "task section", "task log", "task edit", "type list", "timeline show", "draft finish", "workspace set", "repository list"]
-        case .work: tab.task.map { ["task show \($0)", "task section \($0)", "task log \($0)", "task memo list \($0)", "task memo set \($0)", "task github add \($0)", "timeline show"] } ?? []
+        case .work: tab.task.map { ["task show \($0)", "task section \($0)", "task log \($0)", "task note list \($0)", "task note set \($0)", "task github add \($0)", "timeline show"] } ?? []
         case .grill where tab.isLocating: ["current", "task list", "task show", "timeline show", "repository list", "workspace set", "grill finish"]
         case .resident, .grill, .manual: nil
         }

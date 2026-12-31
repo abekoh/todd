@@ -7,7 +7,7 @@ struct TaskCommand: ParsableCommand {
         commandName: "task",
         abstract: "タスクの操作",
         subcommands: [
-            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Memo.self, GitHub.self, Move.self, Done.self,
+            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Note.self, GitHub.self, Move.self, Done.self,
             Reopen.self, Wait.self, Link.self, Delete.self, Restore.self,
         ]
     )
@@ -203,48 +203,48 @@ struct TaskCommand: ParsableCommand {
         }
     }
 
-    struct Memo: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "メモの操作", subcommands: [List.self, Set.self, Remove.self])
+    struct Note: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Noteの操作", subcommands: [List.self, Set.self, Remove.self])
 
         struct List: ParsableCommand {
-            static let configuration = CommandConfiguration(abstract: "メモの一覧。内容は task show で読む")
+            static let configuration = CommandConfiguration(abstract: "Noteの一覧。内容は task show で読む")
             @Argument(help: "タスク") var task: String
             @OptionGroup var output: OutputOptions
 
             func run() throws {
                 let context = try Context()
-                let memos = try context.store.body(of: try context.id(task)).memos.map(MemoOutput.init)
-                try output.write(memos, text: memos.map { "\($0.title)\($0.aiGenerated ? " (AI)" : "")" }.joined(separator: "\n"))
+                let notes = try context.store.body(of: try context.id(task)).notes.map(NoteOutput.init)
+                try output.write(notes, text: notes.map { "\($0.title)\($0.aiGenerated ? " (AI)" : "")" }.joined(separator: "\n"))
             }
         }
 
         struct Set: ParsableCommand {
             static let configuration = CommandConfiguration(
-                abstract: "AIのメモを書く。同じ題のメモがあれば置き換える",
-                discussion: "\(TaskMemo.aiTag) の印と見出しは自動で付きます。オーナーのメモは、頼まれたときだけ --owner を付けて書き換えてください。"
+                abstract: "AIのNoteを書く。同じ題のNoteがあれば置き換える",
+                discussion: "\(TaskNote.aiTag) の印と見出しは自動で付きます。オーナーのNoteは、頼まれたときだけ --owner を付けて書き換えてください。"
             )
             @Argument(help: "タスク") var task: String
-            @Option(help: "メモの題") var title: String
-            @Flag(help: "オーナーのメモを書き換える") var owner = false
+            @Option(help: "Noteの題") var title: String
+            @Flag(help: "オーナーのNoteを書き換える") var owner = false
             @Option(help: "内容を読むファイル。- で標準入力") var bodyFile: String
             @OptionGroup var output: OutputOptions
 
             func run() throws {
                 let context = try Context()
                 let id = try context.id(task)
-                try context.write(try context.store.writeMemo(id, title: title, content: try readInput(bodyFile), ownedByOwner: owner), output)
+                try context.write(try context.store.writeNote(id, title: title, content: try readInput(bodyFile), ownedByOwner: owner), output)
             }
         }
 
         struct Remove: ParsableCommand {
-            static let configuration = CommandConfiguration(abstract: "AIが書いたメモを消す")
+            static let configuration = CommandConfiguration(abstract: "AIが書いたNoteを消す")
             @Argument(help: "タスク") var task: String
-            @Option(help: "メモの題") var title: String
+            @Option(help: "Noteの題") var title: String
             @OptionGroup var output: OutputOptions
 
             func run() throws {
                 let context = try Context()
-                try context.write(try context.store.deleteAIMemo(try context.id(task), title: title), output)
+                try context.write(try context.store.deleteAINote(try context.id(task), title: title), output)
             }
         }
     }
@@ -416,10 +416,10 @@ struct TaskCommand: ParsableCommand {
     }
 }
 
-struct MemoOutput: Encodable {
+struct NoteOutput: Encodable {
     let title: String, aiGenerated: Bool, text: String
 
-    init(_ memo: TaskMemo) { (title, aiGenerated, text) = (memo.title ?? "", memo.isAIGenerated, memo.text) }
+    init(_ note: TaskNote) { (title, aiGenerated, text) = (note.title ?? "", note.isAIGenerated, note.text) }
 }
 
 /// ログのFromと、内容の前に付ける名前。書いているAIの場所から決める。
@@ -441,7 +441,7 @@ enum TaskDetail {
         let subtasks: [TaskOutput]
         let backlinks: [String]
         let body: String
-        let memos: [MemoOutput]
+        let notes: [NoteOutput]
     }
 
     static func write(_ item: TaskItem, _ snapshot: TaskSnapshot, _ store: TaskStore, _ output: OutputOptions) throws {
@@ -457,7 +457,7 @@ enum TaskDetail {
         try output.write(
             Detail(
                 task: task, subtasks: subtasks.map { TaskOutput($0, snapshot, store) },
-                backlinks: try store.backlinks(to: item.id), body: body, memos: content.memos.map(MemoOutput.init)
+                backlinks: try store.backlinks(to: item.id), body: body, notes: content.notes.map(NoteOutput.init)
             ),
             text: lines.joined(separator: "\n") + "\n\n" + body
         )

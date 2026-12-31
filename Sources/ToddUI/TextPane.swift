@@ -20,7 +20,7 @@ final class TextPane: NSObject {
     enum Kind: Equatable {
         case section(FixedSection)
         case frontmatter
-        case memo
+        case note
         case daily
     }
 
@@ -51,13 +51,17 @@ final class TextPane: NSObject {
         }
     }
 
+    /// 固定項目の欄の文字の大きさ
+    static let fieldSize: CGFloat = 12
+    private var size: CGFloat { scrollView == nil ? Self.fieldSize : 14 }
+
     var text: String { textView.string }
     var isComposing: Bool { textView.hasMarkedText() }
     private var isSingleLine: Bool { kind == .section(.goal) }
 
     init(_ kind: Kind, label: String) {
         self.kind = kind
-        let fills = kind == .memo || kind == .daily
+        let fills = kind == .note || kind == .daily
         // 高さを内容から確実に測れるように、固定項目では、全体の配置を先に決める方式を使う。
         textView = PaneTextView(usingTextLayoutManager: fills)
         scrollView = fills ? NSScrollView() : nil
@@ -108,7 +112,7 @@ final class TextPane: NSObject {
         let size = NSSize(width: max(1, width - inset.width * 2), height: .greatestFiniteMagnitude)
         if container.size.width != size.width { container.size = size }
         layout.ensureLayout(for: container)
-        return max(layout.usedRect(for: container).height, 20) + inset.height * 2
+        return max(layout.usedRect(for: container).height, 16) + inset.height * 2
     }
 
     // MARK: 内容
@@ -170,13 +174,13 @@ final class TextPane: NSObject {
         guard let storage = textView.textStorage, !isComposing else { return }
         if kind == .frontmatter {
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: appearance.text,
+                .font: NSFont.monospacedSystemFont(ofSize: Self.fieldSize - 1, weight: .regular), .foregroundColor: appearance.text,
             ]
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
             textView.typingAttributes = attributes
         } else {
-            concealed = MarkdownStyler.apply(to: storage, appearance)
-            textView.typingAttributes = MarkdownStyler.baseAttributes(appearance)
+            concealed = MarkdownStyler.apply(to: storage, appearance, size: size)
+            textView.typingAttributes = MarkdownStyler.baseAttributes(appearance, size: size)
         }
         contentChanged()
     }

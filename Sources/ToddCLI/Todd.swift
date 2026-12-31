@@ -52,7 +52,7 @@ enum Main {
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
-        if tab?.kind == .work { allowed += [TaskCommand.Memo.List.self, TaskCommand.Memo.Set.self, TaskCommand.GitHub.Add.self] }
+        if tab?.kind == .work { allowed += [TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self] }
         if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
         if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
@@ -60,12 +60,12 @@ enum Main {
         }
         // 書き込めるのは、このタブのタスクだけにする。
         let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
-            ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Memo.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
+            ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Note.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
         if let target, try Context().id(target) != tab?.task {
             throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
         }
-        // オーナーのメモは、オーナーと話しているAIだけが書き換えられる。
-        if (command as? TaskCommand.Memo.Set)?.owner == true { throw ToddError(.invalidInput, "このタブのAIは、オーナーのメモを書き換えられません") }
+        // オーナーのNoteは、オーナーと話しているAIだけが書き換えられる。
+        if (command as? TaskCommand.Note.Set)?.owner == true { throw ToddError(.invalidInput, "このタブのAIは、オーナーのNoteを書き換えられません") }
         if (command as? TaskCommand.Edit)?.bodyFile != nil {
             throw ToddError(.invalidInput, "このタブのAIは、本文の全体を書き換えられません。todd task section を使ってください")
         }
@@ -76,8 +76,8 @@ enum Main {
             throw ToddError(.invalidInput, "リポジトリが複数あるタスクで書ける固定項目は、Statusの自分の行(--repository \(own))だけです")
         }
         let plan = TaskWorkspace.planTitle(for: own, among: repositories)
-        if let command = command as? TaskCommand.Memo.Set, command.title != plan {
-            throw ToddError(.invalidInput, "リポジトリが複数あるタスクで書けるメモは「\(plan)」だけです")
+        if let command = command as? TaskCommand.Note.Set, command.title != plan {
+            throw ToddError(.invalidInput, "リポジトリが複数あるタスクで書けるNoteは「\(plan)」だけです")
         }
     }
 

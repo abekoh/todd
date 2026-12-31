@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import ToddCore
 
-/// タスクの詳細。左に固定項目、右にメモを、同じ幅で並べる。
+/// タスクの詳細。左に固定項目、右にNoteを、同じ幅で並べる。
 struct TaskDetailView: View {
     let model: AppModel
     let item: TaskItem
@@ -13,7 +13,7 @@ struct TaskDetailView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { TimelineDropArea { model.addLink(entry: $0) } }
             Divider()
-            MemoTabs(model: model)
+            NoteTabs(model: model)
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxHeight: .infinity)
@@ -64,7 +64,7 @@ private struct FixedSections: View {
     @ViewBuilder private func content(_ section: FixedSection) -> some View {
         switch section {
         case .links: LinkList(model: model, task: item.id).id(item.id)
-        case .logs: LogTable(entries: model.editor.logs)
+        case .logs: LogTable(entries: model.editor.logs, appearance: model.appearance)
         case .context, .goal, .status, .nextAction:
             if let pane = model.editor.sections[section] { PaneField(pane: pane, prompt: section.prompt, appearance: model.appearance) }
         }
@@ -120,9 +120,9 @@ private struct PaneField: View {
         VStack(alignment: .leading, spacing: 4) {
             GrowingPane(pane: pane, revision: pane.revision)
                 .background(alignment: .topLeading) {
-                    if pane.isEmpty { Text(prompt).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 7).accessibilityHidden(true) }
+                    if pane.isEmpty { Text(prompt).font(.system(size: TextPane.fieldSize)).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 7).accessibilityHidden(true) }
                 }
-                .background(.quinary, in: .rect(cornerRadius: 6))
+                .background(Color(nsColor: appearance.field), in: .rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(pane.error == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color(nsColor: appearance.attention))) }
             PaneError(pane: pane, appearance: appearance)
         }
@@ -233,7 +233,8 @@ private struct LinkList: View {
                     .buttonStyle(.borderless).padding(.horizontal, 8).padding(.vertical, 6)
             }
         }
-        .background(.quinary, in: .rect(cornerRadius: 6))
+        .font(.system(size: TextPane.fieldSize))
+        .background(Color(nsColor: model.appearance.field), in: .rect(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
     }
 }
@@ -333,6 +334,7 @@ private struct LinkForm: View {
 
 private struct LogTable: View {
     let entries: [LogEntry]
+    let appearance: AppearanceConfiguration
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -350,13 +352,13 @@ private struct LogTable: View {
                 } detail: {
                     Text(Self.styled(entry.detail))
                 }
-                .font(.callout)
-                .background(index.isMultiple(of: 2) ? AnyShapeStyle(.clear) : AnyShapeStyle(.quinary))
+                .font(.system(size: 11))
+                .background(index.isMultiple(of: 2) ? AnyShapeStyle(.clear) : AnyShapeStyle(.quinary.opacity(0.5)))
                 .accessibilityElement(children: .combine)
             }
         }
         .textSelection(.enabled)
-        .background(.quinary, in: .rect(cornerRadius: 6))
+        .background(Color(nsColor: appearance.field), in: .rect(cornerRadius: 6))
         .clipShape(.rect(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
     }
@@ -365,7 +367,7 @@ private struct LogTable: View {
         @ViewBuilder timestamp: () -> some View, @ViewBuilder from: () -> some View, @ViewBuilder detail: () -> some View
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            timestamp().lineLimit(1).frame(width: 112, alignment: .leading)
+            timestamp().lineLimit(1).frame(width: 104, alignment: .leading)
             from().lineLimit(1).truncationMode(.tail).frame(width: 60, alignment: .leading)
             detail().frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
@@ -379,9 +381,9 @@ private struct LogTable: View {
     }
 }
 
-// MARK: メモ
+// MARK: Note
 
-private struct MemoTabs: View {
+private struct NoteTabs: View {
     let model: AppModel
     @State private var deleting: Int?
     private var editor: EditorController { model.editor }
@@ -391,38 +393,38 @@ private struct MemoTabs: View {
             HStack(spacing: 4) {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(Array(editor.memos.enumerated()), id: \.offset) { index, memo in tab(index, memo) }
+                        ForEach(Array(editor.notes.enumerated()), id: \.offset) { index, note in tab(index, note) }
                     }
                 }
                 .scrollIndicators(.never)
-                Button("メモを追加", systemImage: "plus") { Task { await editor.addMemo() } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("メモを追加")
+                Button("Noteを追加", systemImage: "plus") { Task { await editor.addNote() } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("Noteを追加")
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
             .padding(.bottom, 6)
             Divider()
-            ScrollingPane(pane: editor.memo)
-            PaneError(pane: editor.memo, appearance: model.appearance).padding(8)
+            ScrollingPane(pane: editor.note)
+            PaneError(pane: editor.note, appearance: model.appearance).padding(8)
         }
         .alert(
             "「\(deleting.map(title) ?? "")」を削除しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
         ) { index in
-            Button("削除", role: .destructive) { Task { await editor.deleteMemo(index) } }
+            Button("削除", role: .destructive) { Task { await editor.deleteNote(index) } }
             Button("キャンセル", role: .cancel) {}
-        } message: { _ in Text("メモの内容は元に戻せません。") }
+        } message: { _ in Text("Noteの内容は元に戻せません。") }
     }
 
     private func title(_ index: Int) -> String {
-        editor.memos.indices.contains(index) ? editor.memos[index].title ?? "無題" : ""
+        editor.notes.indices.contains(index) ? editor.notes[index].title ?? "無題" : ""
     }
 
-    @ViewBuilder private func tab(_ index: Int, _ memo: TaskMemo) -> some View {
-        let isSelected = index == editor.memoIndex
-        let button = Button { Task { await editor.selectMemo(index) } } label: {
+    @ViewBuilder private func tab(_ index: Int, _ note: TaskNote) -> some View {
+        let isSelected = index == editor.noteIndex
+        let button = Button { Task { await editor.selectNote(index) } } label: {
             HStack(spacing: 4) {
-                if memo.isAIGenerated { Image(systemName: "sparkles").font(.caption).foregroundStyle(.secondary) }
-                Text(memo.title ?? "無題").lineLimit(1)
+                if note.isAIGenerated { Image(systemName: "sparkles").font(.caption).foregroundStyle(.secondary) }
+                Text(note.title ?? "無題").lineLimit(1)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -431,23 +433,23 @@ private struct MemoTabs: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help(memo.isAIGenerated ? "AIが書いたメモ" : "")
+        .help(note.isAIGenerated ? "AIが書いたNote" : "")
         if index == 0 {
             button
         } else {
             button
-                .draggable(MemoDrag.text(index, in: editor.document))
+                .draggable(NoteDrag.text(index, in: editor.document))
                 .dropDestination(for: String.self) { items, _ in
-                    guard let source = items.first.flatMap({ MemoDrag.index($0, in: editor.document) }), source != index else { return false }
-                    Task { await editor.moveMemo(source, to: index) }
+                    guard let source = items.first.flatMap({ NoteDrag.index($0, in: editor.document) }), source != index else { return false }
+                    Task { await editor.moveNote(source, to: index) }
                     return true
                 }
                 .contextMenu {
-                    Button("左へ移動") { Task { await editor.moveMemo(index, to: index - 1) } }.disabled(index == 1)
-                    Button("右へ移動") { Task { await editor.moveMemo(index, to: index + 1) } }.disabled(index == editor.memos.count - 1)
+                    Button("左へ移動") { Task { await editor.moveNote(index, to: index - 1) } }.disabled(index == 1)
+                    Button("右へ移動") { Task { await editor.moveNote(index, to: index + 1) } }.disabled(index == editor.notes.count - 1)
                     Divider()
                     Button("削除", role: .destructive) {
-                        if memo.hasContent || isSelected && editor.memo.isDirty { deleting = index } else { Task { await editor.deleteMemo(index) } }
+                        if note.hasContent || isSelected && editor.note.isDirty { deleting = index } else { Task { await editor.deleteNote(index) } }
                     }
                 }
         }
@@ -455,9 +457,9 @@ private struct MemoTabs: View {
 }
 
 /// 並べ替えで運ぶ文字列。ほかから落とされた文字と区別する。
-private enum MemoDrag {
+private enum NoteDrag {
     private static func prefix(_ document: EditorDocument?) -> String {
-        if case .task(let id) = document { "todd-memo:\(id):" } else { "todd-memo::" }
+        if case .task(let id) = document { "todd-note:\(id):" } else { "todd-note::" }
     }
 
     static func text(_ index: Int, in document: EditorDocument?) -> String { prefix(document) + String(index) }

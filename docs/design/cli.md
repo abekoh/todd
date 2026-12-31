@@ -30,9 +30,9 @@
 | `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する。項目は `Context`、`Goal`、`Links`、`Status`、`Next Action` |
 | `todd task section <task> Status --repository R --body-file F` | Statusのうち、リポジトリRの1行だけを置き換える |
 | `todd task log <task> --body-file F` | Logsに1行加える。日時と場所はTODDが付ける |
-| `todd task memo list <task>` | メモの一覧 |
-| `todd task memo set <task> --title T [--owner] --body-file F` | 同じ題名のAIのメモを書き換える。なければ作る。`--owner` を付けると、オーナーのメモを書き換える |
-| `todd task memo remove <task> --title T` | AIのメモを消す |
+| `todd task note list <task>` | Noteの一覧 |
+| `todd task note set <task> --title T [--owner] --body-file F` | 同じ題名のAIのNoteを書き換える。なければ作る。`--owner` を付けると、オーナーのNoteを書き換える |
+| `todd task note remove <task> --title T` | AIのNoteを消す |
 | `todd task github add <task> --url U` | タスクで進めるIssueかPRの登録。取得済みの出来事は、すぐLogsに書く |
 | `todd task github remove <task> --url U` | 登録を外す。Logsに書いたものは残る |
 | `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
@@ -80,4 +80,4 @@
 
 AIはアプリが起動するため、`grill start`、`draft start`、`workspace start`、`workspace open`、`chat new`、`chat focus`、`chat close` は、アプリが起動していなければエラーになる。
 
-`task section` と `task memo` があるのは、AIがStatusやPlanだけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたメモを消すおそれがある。
+`task section` と `task note` があるのは、AIがStatusやPlanだけを更新するときに、本文全体を書き戻さずに済ませるためである。全体を書き戻すと、その間にオーナーが書いたNoteを消すおそれがある。

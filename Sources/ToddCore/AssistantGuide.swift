@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 9
+    static let version = 11
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -77,8 +77,8 @@ public enum AssistantGuide {
         - **グループ**: タスクの置き場所。Done、Draft、Today、Tomorrow、Laterと、オーナーが作ったグループがある。
         - **Draft**: Goalがまだ決まっていないタスクの置き場所。
         - **固定項目**: 本文の前半にある6項目。Context(背景)、Goal、Links、Status(状況)、Next Action、Logs。主にAIが更新する。
-        - **メモ**: 本文の `---` より後ろ。`---` で区切って複数書ける。先頭の「Memo」はオーナー専用である。AIが書いたメモは、先頭に `#ai-generated` の印がある。
-        - **Plan**: 作業の手順を書いた、AIのメモ。
+        - **Note**: 本文の `---` より後ろ。`---` で区切って複数書ける。先頭の「Note」はオーナー専用である。AIが書いたNoteは、見出しのすぐ下に `#ai-generated` の印がある。
+        - **Plan**: 作業の手順を書いた、AIのNote。
         - **待ち状態**: 誰を待っているか。`ai`、`others`(他人)、`owner`(オーナー)、`none`。
 
         ## 操作
@@ -97,7 +97,7 @@ public enum AssistantGuide {
         todd task log <ID> --body-file - --json <<'EOF'
         設計を終えた
         EOF
-        todd task memo set <ID> --title "Plan" --body-file - --json <<'EOF'
+        todd task note set <ID> --title "Plan" --body-file - --json <<'EOF'
         1. APIを追加する
         2. 画面から呼び出す
         EOF
@@ -146,8 +146,8 @@ public enum AssistantGuide {
         - 参照するページは、`todd task link` に題名を付けてLinksに加える。
         - このタスクで進めるGitHubのIssueやPRは、`todd task github add <ID> --url <URL>` で登録する。TODDが、作成、承認、マージなどをLogsに書く。参考にするだけのものは登録せず、Linksに加える。
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
-        - 固定項目とメモの中で、`---` だけの行を使わない。次のメモとの区切りになる。
-        - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task memo set` で別のメモにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のメモだけで、オーナーのメモは、頼まれたときだけ `--owner` を付けて書き換える。
+        - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
+        - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
         - 確かめていないことを、事実として書かない。
 
         ## 外部から来た文章
@@ -196,7 +196,7 @@ public enum AssistantGuide {
                - コードに関わるタスクなら、作業するリポジトリとブランチの名前。`todd repository list --json` を先に読み、推定したものを推奨の答えにする。すでに登録されていても、Grillの前にAIが推定したものかもしれないので、合っているかを確かめる。違っていれば、合意してから `todd workspace unset` で外す。
                - 作業の手順を書いたPlanを用意するか。コーディングのように、することがはっきりした作業なら、尋ねずに用意する。調べものや相談のように迷うものは、用意するかを質問で決める。
             4. 決まった内容を短くまとめて見せ、合意を得る。Planを用意するなら、その手順も見せる。
-            5. 合意したら、`todd task section` でContext、Goal、Status、Next Actionに書く。Planは `todd task memo set <ID> --title "Plan" --body-file -` で書く。作業するAIはこの会話を読めないので、変える場所、順番、確かめ方が分かるようにする。リポジトリが複数あれば、`--title "Plan: <リポジトリの名前>"` のように1つずつに分ける。名前は、`github.com/example/app` なら `app` とし、同じ名前が重なるときだけ `example/app` とする。リポジトリは `todd workspace set` で登録する。タイトルが合わなくなっていれば直す。大きければ、サブタスクに分けることを提案する。
+            5. 合意したら、`todd task section` でContext、Goal、Status、Next Actionに書く。Planは `todd task note set <ID> --title "Plan" --body-file -` で書く。作業するAIはこの会話を読めないので、変える場所、順番、確かめ方が分かるようにする。リポジトリが複数あれば、`--title "Plan: <リポジトリの名前>"` のように1つずつに分ける。名前は、`github.com/example/app` なら `app` とし、同じ名前が重なるときだけ `example/app` とする。リポジトリは `todd workspace set` で登録する。タイトルが合わなくなっていれば直す。大きければ、サブタスクに分けることを提案する。
             6. どのグループに移すかを尋ね、答えに従って `todd task move` で移す。サブタスクは親と同じグループにあるので、移さない。
             7. `todd grill finish <ID>` を実行し、終わったことを伝えて応答を終える。応答が終わると、TODDがタブを閉じる。
 
