@@ -18,16 +18,16 @@ final class EditorController {
 
     @ObservationIgnored let sections: [FixedSection: TextPane]
     @ObservationIgnored let frontmatter = TextPane(.frontmatter, label: "Frontmatter")
-    @ObservationIgnored let memo = TextPane(.memo, label: "メモ")
+    @ObservationIgnored let note = TextPane(.note, label: "Note")
     @ObservationIgnored let daily = TextPane(.daily, label: "Daily Note")
     @ObservationIgnored private let panes: [TextPane]
 
     private(set) var document: EditorDocument?
     private(set) var links: [TaskBody.ReferenceLink] = []
     private(set) var logs: [LogEntry] = []
-    private(set) var memos: [TaskMemo] = []
-    /// 開いているメモの位置
-    private(set) var memoIndex = 0
+    private(set) var notes: [TaskNote] = []
+    /// 開いているNoteの位置
+    private(set) var noteIndex = 0
 
     /// 文字の配色
     @ObservationIgnored var appearance = AppearanceConfiguration() {
@@ -49,7 +49,7 @@ final class EditorController {
         self.service = service
         self.saveDelay = saveDelay
         sections = Dictionary(uniqueKeysWithValues: Self.editableSections.map { ($0, TextPane(.section($0), label: $0.rawValue)) })
-        panes = [frontmatter] + Self.editableSections.compactMap { [sections] in sections[$0] } + [memo, daily]
+        panes = [frontmatter] + Self.editableSections.compactMap { [sections] in sections[$0] } + [note, daily]
         for pane in panes {
             pane.openLink = { [weak self] in self?.open(link: $0) }
             if pane.scrollView == nil { pane.textView.dropEntry = { [weak self] in self?.dropEntry($0) } }
@@ -101,7 +101,7 @@ final class EditorController {
                 reportError(error)
             }
             self.document = opened
-            (memoIndex, memo.source) = (0, "")
+            (noteIndex, note.source) = (0, "")
             show(content) { $0.load(source: $1, display: $2) }
             for pane in panes { pane.textView.isEditable = opened != nil }
         }
@@ -125,31 +125,31 @@ final class EditorController {
 
     private func show(_ content: Content, _ put: (TextPane, _ source: String, _ display: String) -> Void) {
         func fill(_ pane: TextPane, _ source: String) { put(pane, source, withCurrentLabels(source)) }
-        var body = TaskBody(""), frontmatterText = "", note = ""
+        var body = TaskBody(""), frontmatterText = "", dailyText = ""
         switch content {
         case .task(let task): (body, frontmatterText) = (task.body, task.frontmatter)
-        case .daily(let text): note = text
+        case .daily(let text): dailyText = text
         case .none: break
         }
         put(frontmatter, frontmatterText, frontmatterText)
         for (section, pane) in sections { fill(pane, body.section(section) ?? "") }
-        fill(daily, note)
+        fill(daily, dailyText)
 
-        let links = body.referenceLinks, logs = body.logs, memos = body.completeMemos
+        let links = body.referenceLinks, logs = body.logs, notes = body.completeNotes
         if links != self.links { self.links = links }
         if logs != self.logs { self.logs = logs }
-        // 開いているメモは、ほかで増減しても追いかける。
-        let index = position(of: TaskMemo(memo.source), in: memos)
-        if index != memoIndex { memoIndex = index }
-        if memos != self.memos { self.memos = memos }
-        fill(memo, memos[memoIndex].text)
+        // 開いているNoteは、ほかで増減しても追いかける。
+        let index = position(of: TaskNote(note.source), in: notes)
+        if index != noteIndex { noteIndex = index }
+        if notes != self.notes { self.notes = notes }
+        fill(note, notes[noteIndex].text)
     }
 
-    private func position(of memo: TaskMemo, in memos: [TaskMemo]) -> Int {
-        if memos.indices.contains(memoIndex), memos[memoIndex] == memo { return memoIndex }
-        return memos.firstIndex(of: memo)
-            ?? memos.firstIndex { $0.title == memo.title && $0.isAIGenerated == memo.isAIGenerated }
-            ?? min(memoIndex, memos.count - 1)
+    private func position(of note: TaskNote, in notes: [TaskNote]) -> Int {
+        if notes.indices.contains(noteIndex), notes[noteIndex] == note { return noteIndex }
+        return notes.firstIndex(of: note)
+            ?? notes.firstIndex { $0.title == note.title && $0.isAIGenerated == note.isAIGenerated }
+            ?? min(noteIndex, notes.count - 1)
     }
 
     // MARK: 保存
@@ -211,12 +211,12 @@ final class EditorController {
         case (.frontmatter, .task(let id)):
             let base = pane.source
             try await service.perform { _ = try $0.saveFrontmatter(id, text, base: base) }
-        case (.memo, .task(let id)):
-            let base = TaskMemo(pane.source), index = memoIndex
-            memoIndex = try await service.perform { try $0.saveMemo(id, text, base: base, at: index) }
-            // 「---」で分けたら、カーソルのある最後のメモを開いたままにする。
-            guard try TaskBody.memos(in: text).count > 1, let current = try? TaskBody.memos(in: pane.text).last else { break }
-            pane.source = try TaskBody.memos(in: text).last!.text
+        case (.note, .task(let id)):
+            let base = TaskNote(pane.source), index = noteIndex
+            noteIndex = try await service.perform { try $0.saveNote(id, text, base: base, at: index) }
+            // 「---」で分けたら、カーソルのある最後のNoteを開いたままにする。
+            guard try TaskBody.notes(in: text).count > 1, let current = try? TaskBody.notes(in: pane.text).last else { break }
+            pane.source = try TaskBody.notes(in: text).last!.text
             pane.replaceText(with: current.text)
             return
         case (.daily, .daily(let date)):
@@ -249,62 +249,62 @@ final class EditorController {
         Task { await reloadIfChanged() }
     }
 
-    // MARK: メモ
+    // MARK: Note
 
-    func selectMemo(_ index: Int) async {
+    func selectNote(_ index: Int) async {
         await enqueue { [self] in
-            guard index != memoIndex, await settleMemo(), memos.indices.contains(index) else { return }
-            openMemo(index)
+            guard index != noteIndex, await settleNote(), notes.indices.contains(index) else { return }
+            openNote(index)
         }
     }
 
-    func addMemo() async {
-        await changeMemos { store, id, _ in try store.addMemo(id) }
+    func addNote() async {
+        await changeNotes { store, id, _ in try store.addNote(id) }
     }
 
-    func deleteMemo(_ index: Int) async {
-        let opened = memoIndex
-        await changeMemos { store, id, memos in
-            guard memos.indices.contains(index) else { return opened }
-            try store.deleteMemo(id, memos[index], at: index)
+    func deleteNote(_ index: Int) async {
+        let opened = noteIndex
+        await changeNotes { store, id, notes in
+            guard notes.indices.contains(index) else { return opened }
+            try store.deleteNote(id, notes[index], at: index)
             return opened >= index ? opened - 1 : opened
         }
     }
 
-    func moveMemo(_ index: Int, to destination: Int) async {
-        await changeMemos { store, id, memos in
-            guard memos.indices.contains(index), index != destination else { return index }
-            try store.moveMemo(id, memos[index], from: index, to: destination)
+    func moveNote(_ index: Int, to destination: Int) async {
+        await changeNotes { store, id, notes in
+            guard notes.indices.contains(index), index != destination else { return index }
+            try store.moveNote(id, notes[index], from: index, to: destination)
             return destination
         }
     }
 
-    /// メモの並びを変え、返された位置のメモを開く。
-    private func changeMemos(_ change: @escaping @Sendable (TaskStore, String, [TaskMemo]) throws -> Int) async {
+    /// Noteの並びを変え、返された位置のNoteを開く。
+    private func changeNotes(_ change: @escaping @Sendable (TaskStore, String, [TaskNote]) throws -> Int) async {
         await enqueue { [self] in
-            guard case .task(let id) = document, await settleMemo() else { return }
+            guard case .task(let id) = document, await settleNote() else { return }
             do {
-                // 開いていたメモを保存したあとの内容を渡す。
-                let memos = memos
-                let index = try await service.perform { try change($0, id, memos) }
+                // 開いていたNoteを保存したあとの内容を渡す。
+                let notes = notes
+                let index = try await service.perform { try change($0, id, notes) }
                 await reload()
-                if self.memos.indices.contains(index) { openMemo(index) }
+                if self.notes.indices.contains(index) { openNote(index) }
             } catch {
                 reportError(error)
             }
         }
     }
 
-    /// 開いているメモを保存する。保存できない内容が残っていれば `false` を返し、そのメモを開いたままにする。
-    private func settleMemo() async -> Bool {
-        memo.finishComposition()
-        await save([memo])
-        return !memo.isDirty
+    /// 開いているNoteを保存する。保存できない内容が残っていれば `false` を返し、そのNoteを開いたままにする。
+    private func settleNote() async -> Bool {
+        note.finishComposition()
+        await save([note])
+        return !note.isDirty
     }
 
-    private func openMemo(_ index: Int) {
-        memoIndex = index
-        memo.load(source: memos[index].text, display: withCurrentLabels(memos[index].text))
+    private func openNote(_ index: Int) {
+        noteIndex = index
+        note.load(source: notes[index].text, display: withCurrentLabels(notes[index].text))
     }
 
     private func withCurrentLabels(_ text: String) -> String {

@@ -131,10 +131,10 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let today = try #require(model.snapshot?.today)
         model.select(.group(.builtIn(.today)))
         #expect(await eventually { model.editor.document == .daily(today) })
-        model.editor.daily.textView.insertText("今日のメモ", replacementRange: NSRange(location: 0, length: 0))
+        model.editor.daily.textView.insertText("今日のNote", replacementRange: NSRange(location: 0, length: 0))
         model.select(.group(.builtIn(.draft)))
         #expect(await eventually { model.editor.document == nil })
-        #expect(try scratch.store.dailyNote(today) == "今日のメモ")
+        #expect(try scratch.store.dailyNote(today) == "今日のNote")
     }
 
     @Test func outlineKeepsExpansionAndSelection() async throws {
@@ -197,7 +197,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
             let url = try #require(URL(string: refused))
             #expect(!ExternalLink.isAllowed(url))
             model.errorMessage = nil
-            _ = model.editor.memo.textView(model.editor.memo.textView, clickedOnLink: url, at: 0)
+            _ = model.editor.note.textView(model.editor.note.textView, clickedOnLink: url, at: 0)
             #expect(model.errorMessage != nil)
         }
     }

@@ -54,7 +54,7 @@ final class Fixture {
         #expect(UUIDv7.isValid(first.id))
         let body = try store.body(of: first.id)
         #expect(body.logs == [LogEntry(timestamp: "2026-12-12 10:00", from: "TODD", detail: "タスクを作成した")])
-        #expect(body.memos == [.first])
+        #expect(body.notes == [.first])
     }
 
     @Test func rejectsEmptyTitle() {
@@ -219,35 +219,35 @@ final class Fixture {
         }
     }
 
-    @Test func ownerAndAIWriteDifferentMemos() throws {
+    @Test func ownerAndAIWriteDifferentNotes() throws {
         let id = try store.add(title: "a").id
-        func memos() throws -> [TaskMemo] { try store.body(of: id).memos }
-        // 画面で書いている間にAIが先にメモを足しても、互いに消さない。
-        try store.writeMemo(id, title: "Plan", content: "1. 調べる")
-        #expect(try store.saveMemo(id, "# Memo\n\n自分", base: .first, at: 0) == 0)
-        try store.writeMemo(id, title: "Plan", content: "1. 作る")
-        #expect(try memos().map(\.text) == ["# Memo\n\n自分", "#ai-generated\n\n# Plan\n\n1. 作る"])
+        func notes() throws -> [TaskNote] { try store.body(of: id).notes }
+        // 画面で書いている間にAIが先にNoteを足しても、互いに消さない。
+        try store.writeNote(id, title: "Plan", content: "1. 調べる")
+        #expect(try store.saveNote(id, "# Note\n\n自分", base: .first, at: 0) == 0)
+        try store.writeNote(id, title: "Plan", content: "1. 作る")
+        #expect(try notes().map(\.text) == ["# Note\n\n自分", "# Plan\n#ai-generated\n\n1. 作る"])
 
-        #expect(try store.addMemo(id) == 2)
-        #expect(try memos().map(\.title) == ["Memo", "Plan", "Memo 2"])
-        // 「---」を書いたら、そこから次のメモになる。
-        #expect(try store.saveMemo(id, "# Memo 2\n\n前\n\n---\n# 続き", base: memos()[2], at: 2) == 3)
-        #expect(try memos().map(\.title) == ["Memo", "Plan", "Memo 2", "続き"])
-        try store.moveMemo(id, memos()[3], from: 3, to: 1)
-        #expect(try memos().map(\.title) == ["Memo", "続き", "Plan", "Memo 2"])
-        try store.deleteMemo(id, memos()[1], at: 1)
+        #expect(try store.addNote(id) == 2)
+        #expect(try notes().map(\.title) == ["Note", "Plan", "Note 2"])
+        // 「---」を書いたら、そこから次のNoteになる。
+        #expect(try store.saveNote(id, "# Note 2\n\n前\n\n---\n# 続き", base: notes()[2], at: 2) == 3)
+        #expect(try notes().map(\.title) == ["Note", "Plan", "Note 2", "続き"])
+        try store.moveNote(id, notes()[3], from: 3, to: 1)
+        #expect(try notes().map(\.title) == ["Note", "続き", "Plan", "Note 2"])
+        try store.deleteNote(id, notes()[1], at: 1)
 
-        #expect(throws: ToddError.self) { try store.deleteMemo(id, memos()[0], at: 0) }
-        #expect(throws: ToddError.self) { try store.moveMemo(id, memos()[1], from: 1, to: 0) }
-        #expect(throws: ToddError.self) { try store.deleteMemo(id, .first, at: 1) }
-        #expect(throws: ToddError.self) { try store.writeMemo(id, title: "Plan", content: "a\n---\nb") }
-        #expect(throws: ToddError.self) { try store.writeMemo(id, title: "ない", content: "a", ownedByOwner: true) }
-        #expect(throws: ToddError.self) { try store.deleteAIMemo(id, title: "Memo") }
-        // AIが同じ題で書いても、オーナーのメモは変わらない。
-        try store.writeMemo(id, title: "Memo", content: "AI")
-        #expect(try memos()[0].text == "# Memo\n\n自分" && memos().count == 4)
-        try store.writeMemo(id, title: "Memo", content: "頼まれた", ownedByOwner: true)
-        #expect(try memos()[0].text == "# Memo\n\n頼まれた")
+        #expect(throws: ToddError.self) { try store.deleteNote(id, notes()[0], at: 0) }
+        #expect(throws: ToddError.self) { try store.moveNote(id, notes()[1], from: 1, to: 0) }
+        #expect(throws: ToddError.self) { try store.deleteNote(id, .first, at: 1) }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "Plan", content: "a\n---\nb") }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "ない", content: "a", ownedByOwner: true) }
+        #expect(throws: ToddError.self) { try store.deleteAINote(id, title: "Note") }
+        // AIが同じ題で書いても、オーナーのNoteは変わらない。
+        try store.writeNote(id, title: "Note", content: "AI")
+        #expect(try notes()[0].text == "# Note\n\n自分" && notes().count == 4)
+        try store.writeNote(id, title: "Note", content: "頼まれた", ownedByOwner: true)
+        #expect(try notes()[0].text == "# Note\n\n頼まれた")
     }
 
     @Test func groupsAreConfigurable() throws {

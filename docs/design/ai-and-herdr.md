@@ -107,7 +107,7 @@ TODDが置かなくても、別の端末からこれらのファイルが追加�
 - 固定項目の更新には `todd task section` を使う。
 - 進めた作業は `todd task log` でLogsに加える。
 - Goalは1行、Statusは3行、Next Actionは3行以内で書く。
-- 調査の結果やPlanは、`todd task memo set` でAIのメモに書く。オーナーのメモは、頼まれない限り書き換えない。
+- 調査の結果やPlanは、`todd task note set` でAIのNoteに書く。オーナーのNoteは、頼まれない限り書き換えない。
 - Planがあれば従い、変わったところを更新する。なければ、作業のAIは作らない。
 
 ### 外部から来た文章の扱い
@@ -163,7 +163,7 @@ worktreeのブランチは、次の順に決める。
 
 ### 作業のAIに許す操作
 
-作成と作業のAIは、第三者が書いた文を読みながら、オーナーの見ていないところで進む。そのため `todd` の側で、`TODD_TAB_ID` をもとに使えるコマンドを限る。作業のAIが使えるのは、タスクと項目を読むコマンドと、対象のタスクの `todd task section`、`todd task log`、`todd task memo set` だけである。オーナーのメモを書き換える `--owner` は使えない。作成のAIも、本文の全体を書き換える `todd task edit --body-file` は使えない。記録のないタブからは、読むことしかできない。
+作成と作業のAIは、第三者が書いた文を読みながら、オーナーの見ていないところで進む。そのため `todd` の側で、`TODD_TAB_ID` をもとに使えるコマンドを限る。作業のAIが使えるのは、タスクと項目を読むコマンドと、対象のタスクの `todd task section`、`todd task log`、`todd task note set` だけである。オーナーのNoteを書き換える `--owner` は使えない。作成のAIも、本文の全体を書き換える `todd task edit --body-file` は使えない。記録のないタブからは、読むことしかできない。
 
 この制限は、誤操作と、文章に仕込まれた指示への備えである。環境変数を消して `todd` を呼べば避けられるので、最終的な歯止めは、Claude CodeやCodexの許可設定になる。
 

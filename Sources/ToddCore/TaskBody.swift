@@ -12,29 +12,32 @@ public enum FixedSection: String, CaseIterable, Codable, Sendable {
     var heading: String { "## \(rawValue)" }
 }
 
-/// 本文の `---` より後ろにあるメモの1つ。
-public struct TaskMemo: Codable, Equatable, Sendable {
-    /// AIが書いたメモの先頭に付ける印
+/// 本文の `---` より後ろにあるNoteの1つ。
+public struct TaskNote: Codable, Equatable, Sendable {
+    /// AIが書いたNoteの、見出しの下に付ける印
     public static let aiTag = "#ai-generated"
-    /// 先頭にある、オーナー専用のメモ
-    public static let first = TaskMemo("# Memo")
+    /// 先頭にある、オーナー専用のNote
+    public static let first = TaskNote("# Note")
 
     /// 印と見出しを含む全体。前後の空行は含まない。
     public let text: String
 
     public init(_ text: String) { self.text = TaskBody.trimmed(text) }
 
-    /// AIが書くメモ。印と見出しは、`content` に書かれていても重ねない。
+    /// AIが書くNote。印と見出しは、`content` に書かれていても重ねない。
     public init(aiTitle title: String, content: String) {
         var lines = TaskBody.lines(TaskBody.trimmed(content))
-        for prefix in [Self.aiTag, "# \(title)"] {
-            if lines.first.map(TaskBody.trimmingTrailingSpaces) == prefix { lines.removeFirst() }
-            while let line = lines.first, line.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+        while let line = lines.first, line.allSatisfy(\.isWhitespace) || ["# \(title)", Self.aiTag].contains(TaskBody.trimmingTrailingSpaces(line)) {
+            lines.removeFirst()
         }
-        self.init("\(Self.aiTag)\n\n# \(title)\n\n" + lines.joined(separator: "\n"))
+        self.init("# \(title)\n\(Self.aiTag)\n\n" + lines.joined(separator: "\n"))
     }
 
-    public var isAIGenerated: Bool { TaskBody.lines(text).first.map(TaskBody.trimmingTrailingSpaces) == Self.aiTag }
+    /// 先頭の見出しのすぐ下に印があるか。間の空行は無視する。
+    public var isAIGenerated: Bool {
+        let lines = TaskBody.lines(text).filter { !$0.allSatisfy(\.isWhitespace) }
+        return lines.count > 1 && lines[0].hasPrefix("# ") && TaskBody.trimmingTrailingSpaces(lines[1]) == Self.aiTag
+    }
 
     /// 最初の `# 見出し`。なければ `nil`。
     public var title: String? {
@@ -96,9 +99,9 @@ public struct LogEntry: Codable, Equatable, Sendable {
     }
 }
 
-/// 固定項目とメモからなるタスクの本文。指定した部分だけを書き換え、ほかは元の文字列を保つ。
+/// 固定項目とNoteからなるタスクの本文。指定した部分だけを書き換え、ほかは元の文字列を保つ。
 ///
-/// 固定項目とメモ、メモとメモは、コードブロックの外にある `---` の行で区切る。
+/// 固定項目とNote、NoteとNoteは、コードブロックの外にある `---` の行で区切る。
 public struct TaskBody: Equatable, Sendable {
     public private(set) var text: String
 
@@ -107,7 +110,7 @@ public struct TaskBody: Equatable, Sendable {
     }
 
     public static let template = TaskBody(
-        FixedSection.allCases.map(\.heading).joined(separator: "\n") + "\n\n---\n\(TaskMemo.first.text)\n"
+        FixedSection.allCases.map(\.heading).joined(separator: "\n") + "\n\n---\n\(TaskNote.first.text)\n"
     )
 
     // MARK: 固定項目
@@ -155,7 +158,7 @@ public struct TaskBody: Equatable, Sendable {
                 throw ToddError(.invalidInput, "固定項目の見出し「\(line)」は、項目の内容に含められません")
             }
             if isRule(line) {
-                throw ToddError(.invalidInput, "固定項目の中では「---」を使えません。メモとの区切りになります。線を引くには「***」を使ってください")
+                throw ToddError(.invalidInput, "固定項目の中では「---」を使えません。Noteとの区切りになります。線を引くには「***」を使ってください")
             }
         }
         try requireClosed(fence)
@@ -165,39 +168,39 @@ public struct TaskBody: Equatable, Sendable {
         if fence.isOpen { throw ToddError(.invalidInput, "閉じていないコードブロックがあります") }
     }
 
-    // MARK: メモ
+    // MARK: Note
 
-    public var memos: [TaskMemo] {
+    public var notes: [TaskNote] {
         let lines = Self.lines(text), separators = Structure(lines).separators
         return separators.enumerated().map { position, start in
             let end = position + 1 < separators.count ? separators[position + 1] : lines.count
-            return TaskMemo(lines[(start + 1)..<end].joined(separator: "\n"))
+            return TaskNote(lines[(start + 1)..<end].joined(separator: "\n"))
         }
     }
 
-    /// 先頭がオーナーのメモになるように補ったもの。画面と、メモの書き換えで使う。
-    public var completeMemos: [TaskMemo] {
-        let memos = memos
-        return memos.first?.isAIGenerated == false ? memos : [.first] + memos
+    /// 先頭がオーナーのNoteになるように補ったもの。画面と、Noteの書き換えで使う。
+    public var completeNotes: [TaskNote] {
+        let notes = notes
+        return notes.first?.isAIGenerated == false ? notes : [.first] + notes
     }
 
-    /// メモの全体を置き換える。固定項目は変えない。
-    mutating func setMemos(_ memos: [TaskMemo]) {
+    /// Noteの全体を置き換える。固定項目は変えない。
+    mutating func setNotes(_ notes: [TaskNote]) {
         let lines = Self.lines(text)
         let fixed = lines[..<(Structure(lines).separators.first ?? lines.count)].joined(separator: "\n")
         // 区切りの直前に文字があると、その行の見出しとして解釈される。
         let gap = fixed.isEmpty || fixed.hasSuffix("\n\n") ? "" : fixed.hasSuffix("\n") ? "\n" : "\n\n"
-        text = fixed + gap + memos.map { "---\n\($0.text)\n" }.joined(separator: "\n")
+        text = fixed + gap + notes.map { "---\n\($0.text)\n" }.joined(separator: "\n")
     }
 
-    /// 書かれた内容を、区切りの `---` で分けたメモ。
-    public static func memos(in content: String) throws -> [TaskMemo] {
+    /// 書かれた内容を、区切りの `---` で分けたNote。
+    public static func notes(in content: String) throws -> [TaskNote] {
         var fence = Fence(), parts: [[String]] = [[]]
         for line in lines(content) {
             if !fence.consume(line), isRule(line) { parts.append([]) } else { parts[parts.count - 1].append(line) }
         }
         try requireClosed(fence)
-        return parts.map { TaskMemo($0.joined(separator: "\n")) }
+        return parts.map { TaskNote($0.joined(separator: "\n")) }
     }
 
     // MARK: ログ
@@ -300,7 +303,7 @@ public struct TaskBody: Equatable, Sendable {
     private struct Structure {
         /// 見出しの行を含む、各項目の範囲
         var sections: [FixedSection: Range<Int>] = [:]
-        /// 固定項目とメモ、メモとメモを分ける `---` の行
+        /// 固定項目とNote、NoteとNoteを分ける `---` の行
         var separators: [Int] = []
 
         init(_ lines: [String]) {
