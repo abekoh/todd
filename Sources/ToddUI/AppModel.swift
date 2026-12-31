@@ -171,13 +171,12 @@ public final class AppModel {
 
     private func load() async {
         do {
-            let (snapshot, problems, deleted) = try await service.perform { (try $0.snapshot(), try $0.problems(), (try? $0.deletedTasks()) ?? []) }
+            let (snapshot, problems, deleted) = try await service.perform { try $0.outlineSnapshot() }
             if deleted != deletedTasks { (deletedTasks, trash) = (deleted, TrashNode.tree(of: deleted)) }
             let tree = snapshot.tree()
             self.snapshot = snapshot
             if tree != self.tree { self.tree = tree }
             if problems != self.problems { self.problems = problems }
-            timeline.configure(snapshot.configuration.plugins)
         } catch {
             report(error)
             return
@@ -186,6 +185,7 @@ public final class AppModel {
         if case .trashed = selection, selectedDeletedTask == nil { selection = nil }
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
+        if let snapshot { await timeline.updateTasks(snapshot, service: service) }
     }
 
     /// ファイルを読み直し、作業のAIの状態も問い合わせる。
@@ -305,14 +305,17 @@ public final class AppModel {
     }
 
     func addLink(_ entry: TimelineEntry, to task: String) {
-        guard let url = entry.url else { return }
-        run { _ = try $0.addLink(task, url: url, title: entry.title) }
+        if let source = entry.sourceTaskID {
+            run { _ = try $0.addLink(task, toTask: source) }
+        } else if let url = entry.url {
+            run { _ = try $0.addLink(task, url: url, title: entry.title) }
+        }
     }
 
     /// 選択中のタスクに、タイムライン項目のリンクを加える。
     func addLink(entry id: String) {
         guard let task = selectedTask, let entry = timeline.entry(id) else { return }
-        guard entry.url != nil else { return errorMessage = "この項目にはリンクがありません" }
+        guard entry.url != nil || entry.sourceTaskID != nil else { return errorMessage = "この項目にはリンクがありません" }
         addLink(entry, to: task.id)
     }
 

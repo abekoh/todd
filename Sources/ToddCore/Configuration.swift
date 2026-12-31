@@ -106,6 +106,7 @@ public struct AppearanceConfiguration: Equatable, Sendable {
 
 /// Mac間で共有する設定(`config.yaml`)。
 public struct Configuration: Equatable, Sendable {
+    public var showToddEvents = true
     public var dayStartHour = 4
     /// チャットで使うAI
     public var agent = ChatAgent.claude
@@ -129,6 +130,10 @@ public struct Configuration: Equatable, Sendable {
     }
 
     init(_ yaml: YAMLMapping) throws {
+        if let raw = yaml["showToddEvents"] {
+            guard let value = Bool(raw) else { throw ToddError(.failed, "showToddEvents は true か false で指定してください") }
+            showToddEvents = value
+        }
         if let hour = yaml["dayStartHour"] {
             guard let value = Int(hour), (0...23).contains(value) else {
                 throw ToddError(.failed, "config.yamlの dayStartHour は0から23の整数で指定してください: \(hour)")
@@ -169,6 +174,9 @@ public struct Configuration: Equatable, Sendable {
 
     /// 変わった項目だけを書き込み、ほかの項目は残す。
     func write(to yaml: inout YAMLMapping, from old: Configuration) {
+        if showToddEvents != old.showToddEvents {
+            yaml[node: "showToddEvents"] = YAMLMapping.plain(String(showToddEvents))
+        }
         if dayStartHour != old.dayStartHour {
             yaml[node: "dayStartHour"] = YAMLMapping.plain(String(dayStartHour))
         }

@@ -283,7 +283,7 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         if let entry = timelineEntry(info) {
             // タスクの上ならリンクを加え、それ以外なら、ツリー全体を落とす先として新しいタスクを作る。
             if linkTarget(item, index) == nil { outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex) }
-            return entry.url == nil && linkTarget(item, index) != nil ? [] : .copy
+            return entry.url == nil && entry.sourceTaskID == nil && linkTarget(item, index) != nil ? [] : .copy
         }
         guard let drop = plan(info, item, index)?.plan else { return [] }
         // ゴミ箱の中には並べる場所を選べないので、ゴミ箱の行を示す。

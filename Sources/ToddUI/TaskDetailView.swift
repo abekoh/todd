@@ -184,7 +184,7 @@ struct ScrollingPane: NSViewRepresentable {
 }
 
 /// 左側のどこに落としても、タイムライン項目をLinksに加える。マウスの操作は下の欄に通す。
-private struct TimelineDropArea: NSViewRepresentable {
+struct TimelineDropArea: NSViewRepresentable {
     let drop: (String) -> Void
 
     final class Area: NSView {
@@ -219,8 +219,8 @@ private struct LinkList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(model.editor.links.enumerated()), id: \.offset) { _, link in
-                if editing == link.line {
-                    LinkForm(url: link.url.absoluteString, title: link.title == link.url.absoluteString ? "" : link.title, action: "変更") { url, title in
+                if editing == link.line, let url = link.url {
+                    LinkForm(url: url.absoluteString, title: link.title == url.absoluteString ? "" : link.title, action: "変更") { url, title in
                         model.updateLink(link, url, title: title, in: task)
                     } close: { editing = nil }
                 } else {
@@ -251,21 +251,35 @@ private struct LinkRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { model.openLink(link.url) } label: {
-                HStack(spacing: 8) {
-                    icon.frame(width: 16, height: 16)
-                    Text(link.title).lineLimit(1)
-                    Spacer(minLength: 0)
+            switch link.destination {
+            case .task(let id):
+                if let task = model.snapshot?[id] {
+                    Button { model.select(.task(id)) } label: {
+                        Label(task.title, systemImage: TimelineEntry.taskSymbol).lineLimit(1)
+                    }
+                    .buttonStyle(.plain).pointerStyle(.link)
+                } else {
+                    Label("リンク先がありません（\(link.title)）", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary).lineLimit(1)
                 }
-                .contentShape(.rect)
+                Spacer(minLength: 0)
+            case .url(let url):
+                Button { model.openLink(url) } label: {
+                    HStack(spacing: 8) {
+                        icon(url).frame(width: 16, height: 16)
+                        Text(link.title).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help(url.absoluteString)
             }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .help(link.url.absoluteString)
             // 題名を広く見せるため、操作はマウスを載せたときだけ場所を取る。ふだんは右クリックのメニューからも使える。
             if isHovered {
                 Group {
-                    Button("編集", systemImage: "pencil", action: edit)
+                    if link.url != nil { Button("編集", systemImage: "pencil", action: edit) }
                     Button("削除", systemImage: "trash", action: delete)
                 }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
@@ -275,26 +289,28 @@ private struct LinkRow: View {
         .padding(.vertical, 6)
         .onHover { isHovered = $0 }
         .contextMenu {
-            Button("ブラウザーで開く") { model.openLink(link.url) }
-            Button("リンクをコピー") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(link.url.absoluteString, forType: .string)
+            if let url = link.url {
+                Button("ブラウザーで開く") { model.openLink(url) }
+                Button("リンクをコピー") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                }
+                Divider()
+                Button("編集", action: edit)
             }
-            Divider()
-            Button("編集", action: edit)
             Button("削除", action: delete)
         }
     }
 
-    @ViewBuilder private var icon: some View {
-        if let plugin = model.timeline.catalog.plugin(for: link.url) {
+    @ViewBuilder private func icon(_ url: URL) -> some View {
+        if let plugin = model.timeline.catalog.plugin(for: url) {
             PluginIcon(plugin: plugin).foregroundStyle(.secondary).help(plugin.name)
-        } else if let image = model.sites.icon(for: link.url) {
+        } else if let image = model.sites.icon(for: url) {
             Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                 // faviconには、明るい背景を前提にした黒いものが多い。
                 .padding(1).background(colorScheme == .dark ? .white.opacity(0.85) : .clear, in: .rect(cornerRadius: 3))
         } else {
-            Image(systemName: link.url.scheme == "mailto" ? "envelope" : "globe").foregroundStyle(.secondary)
+            Image(systemName: url.scheme == "mailto" ? "envelope" : "globe").foregroundStyle(.secondary)
         }
     }
 }

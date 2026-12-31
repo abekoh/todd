@@ -10,6 +10,40 @@ import Testing
         paths = ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local"))
     }
 
+    @Test func logsFollowTasksAndKeepFavorites() throws {
+        let clock = SyncTests.Clock()
+        let tasks = try TaskStore(paths: paths, now: { clock.now })
+        let store = try TimelineStore(paths: paths, now: { clock.now })
+        let id = try tasks.add(title: "元").id
+        for _ in 0..<2 { try tasks.addLog(id, from: "Herdr", "開始") }
+        try tasks.addLog(id, from: "GitHub", "PR")
+        try tasks.addLog(id, from: "見本", "通知")
+        func load() throws -> Bool {
+            try store.importLogs(from: tasks, snapshot: tasks.snapshot(), excluding: ["見本"])
+        }
+        func entries() throws -> [TimelineEntry] { try store.entries(snapshot: tasks.snapshot()) }
+        #expect(try load())
+        #expect(try !load())
+        let first = try entries()
+        #expect(first.count == 3)
+        #expect(first.allSatisfy { $0.sourceTaskID == id && $0.url == nil })
+        #expect(first.filter { $0.author == "Herdr" && $0.summary == "開始" }.count == 2)
+        let favorite = try #require(first.first)
+        try store.setFavorite(favorite.id, true)
+        try tasks.edit(id, .init(title: "新"))
+        #expect(try load())
+        #expect(try entries().allSatisfy { $0.title == "新" })
+        try tasks.delete(id)
+        #expect(try entries().isEmpty)
+        _ = try tasks.restore(id)
+        #expect(try entries().count == 3)
+        clock.advance(TimelineStore.retention + 120)
+        try store.removeExpired()
+        #expect(try !load())
+        #expect(try entries().map(\.id) == [favorite.id])
+        #expect(throws: ToddError.self) { try plugin("", id: "todd") }
+    }
+
     /// シェルスクリプトで書いたプラグインを置く。
     private func plugin(_ script: String, id: String = "sample", manifest: String = "") throws -> Plugin {
         let folder = paths.plugins.appending(path: id, directoryHint: .isDirectory)
@@ -145,7 +179,7 @@ import Testing
         let task = try store.addTask(from: a, to: tasks)
         #expect(try store.resolve(a.id).task == task.id)
         let links = try tasks.body(of: task.id).referenceLinks
-        #expect(links.map(\.url.absoluteString) == ["https://example.com/a"] && links.map(\.title) == [a.title])
+        #expect(links.map(\.url?.absoluteString) == ["https://example.com/a"] && links.map(\.title) == [a.title])
     }
 
     @Test func readsManifestsAndReportsBrokenOnes() throws {

@@ -49,7 +49,7 @@
 | `todd type list\|add\|delete` | タスクの種類の操作 |
 | `todd daily show\|edit [DATE]` | Daily Note |
 | `todd daily attach <file>... [--date DATE]` | Daily Noteへの添付。日付の既定は今日。出力は `task attach` と同じ |
-| `todd timeline list [--plugin P] [--favorite] [--limit N]` | タイムラインの一覧。既定は100件まで |
+| `todd timeline list [--plugin P] [--favorite] [--limit N]` | タイムラインの一覧。既定は100件まで。`--plugin todd` で各タスクのLogsから取り込んだ項目に絞る |
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
 | `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
@@ -73,7 +73,7 @@
 | `todd plugin enable\|disable <id>` | 有効にする、無効にする。有効にするときは設定を見せて確認する。チャットからは有効にできない |
 | `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。チャットからは切り替えられない |
 | `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |
-| `todd config get\|set` | 設定。項目は `dayStartHour`、`agent`、`mode`、`theme`、`accent`、`colors`、`dataRoot`。`colors` には[配色の文字列](data.md#設定)を渡す |
+| `todd config get\|set` | 設定。項目は `showToddEvents`、`dayStartHour`、`agent`、`mode`、`theme`、`accent`、`colors`、`dataRoot`。`showToddEvents` を `false` にすると画面とCLIの一覧からTODDの項目を除く。`colors` には[配色の文字列](data.md#設定)を渡す |
 | `todd sync` | タイムラインの記録を、ほかのMacとすぐに合わせる。アプリの起動中は自動で行う |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 

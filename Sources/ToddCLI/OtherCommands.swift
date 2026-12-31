@@ -257,6 +257,7 @@ struct Config: ParsableCommand {
     enum Key: String, CaseIterable, ExpressibleByArgument {
         /// 日付の切り替え時刻
         case dayStartHour
+        case showToddEvents
         /// チャットで使うAI
         case agent
         /// 明るさ、配色、アクセントの色
@@ -268,6 +269,7 @@ struct Config: ParsableCommand {
 
         func value(_ store: TaskStore) throws -> String {
             switch self {
+            case .showToddEvents: String(try store.configuration().showToddEvents)
             case .dayStartHour: String(try store.configuration().dayStartHour)
             case .agent: try store.configuration().agent.rawValue
             case .mode: try store.configuration().appearance.mode.rawValue
@@ -319,6 +321,11 @@ struct Config: ParsableCommand {
 
         func run() throws {
             switch key {
+            case .showToddEvents:
+                guard let enabled = Bool(value) else { throw ToddError(.invalidInput, "true か false を指定してください") }
+                let store = try Context().store
+                try store.updateConfiguration { $0.showToddEvents = enabled }
+                try Config.write([key], store, output)
             case .dayStartHour:
                 guard let hour = Int(value) else { throw ToddError(.invalidInput, "0から23の整数を指定してください: \(value)") }
                 let store = try Context().store

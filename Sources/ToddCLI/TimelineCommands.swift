@@ -6,6 +6,10 @@ extension TimelineEntry {
     var line: String {
         let marks = (isFavorite ? "★" : "") + (task == nil ? "" : "✓")
         let date = occurredAt.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        if plugin == "todd" {
+            let time = occurredAt.formatted(date: .omitted, time: .shortened)
+            return "\(id.suffix(8))  \(date) \(time) \(marks)\(title) - \(author ?? "TODD") - \(summary)"
+        }
         return "\(id.suffix(8))  \(date) \(marks)\(title)\(author.map { " - \($0)" } ?? "")"
     }
 }
@@ -81,7 +85,10 @@ struct TimelineCommand: ParsableCommand {
         }
 
         func run() throws {
-            let entries = try Timeline().store.entries(plugin: plugin, favoritesOnly: favorite, limit: limit)
+            let timeline = try Timeline(), tasks = timeline.context.store
+            let snapshot = try tasks.snapshot()
+            try timeline.store.importLogs(from: tasks, snapshot: snapshot, excluding: Set(timeline.catalog.timeline.map(\.name)))
+            let entries = try timeline.store.entries(plugin: plugin, favoritesOnly: favorite, limit: limit, snapshot: snapshot)
             try output.write(entries, text: entries.map(\.line).joined(separator: "\n"))
         }
     }
@@ -160,7 +167,7 @@ struct TimelineCommand: ParsableCommand {
             try TimelineCommand.recordEvents(timeline.context)
             if !failures.isEmpty { throw ToddError(.failed, failures.joined(separator: "\n")) }
             struct Result: Encodable { let items: Int }
-            let count = try timeline.store.entries().count
+            let count = try timeline.store.entries(snapshot: timeline.context.store.snapshot()).count
             try output.write(Result(items: count), text: "取得しました。タイムラインは\(count)件です")
         }
     }

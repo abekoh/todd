@@ -173,6 +173,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         } catch {
             throw ToddError(.failed, "plugin.yamlを読み取れません: \(error)")
         }
+        guard manifest.id != "todd" else { throw ToddError(.failed, "id の todd はTODDが使用しています") }
         guard manifest.id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,63}/) != nil, manifest.id == folder.lastPathComponent else {
             throw ToddError(.failed, "idには英小文字、数字、- を使い、フォルダの名前と同じにしてください: \(manifest.id)")
         }

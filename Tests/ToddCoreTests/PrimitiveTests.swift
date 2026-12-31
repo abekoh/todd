@@ -201,7 +201,7 @@ struct SeededGenerator: RandomNumberGenerator {
         var body = TaskBody.template
         try body.setSection(.links, to: "- [資料\\[1\\]](https://example.com/a_%28b%29)\n- 文字だけ\n- [相対](a.md)\n- https://example.com/b")
         #expect(body.referenceLinks.map(\.title) == ["資料[1]", "https://example.com/b"])
-        #expect(body.referenceLinks.map(\.url.absoluteString) == ["https://example.com/a_%28b%29", "https://example.com/b"])
+        #expect(body.referenceLinks.map(\.url?.absoluteString) == ["https://example.com/a_%28b%29", "https://example.com/b"])
         let links = body.referenceLinks
         #expect(try body.replaceLink(links[1], with: "- [B](https://example.com/b)"))
         #expect(try body.replaceLink(links[0], with: nil))

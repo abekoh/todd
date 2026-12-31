@@ -49,6 +49,88 @@ import Testing
         return try #require(entry("a"))
     }
 
+    @Test func dropsTaskEventIntoChatWithoutSending() async throws {
+        try scratch.store.add(title: "調査")
+        await model.refresh()
+        let event = try #require(timeline.visible.first)
+        let terminal = ChatTerminal(
+            executable: "/bin/cat", arguments: [], environment: [:], folder: scratch.store.paths.dataRoot,
+            openLink: { _ in }, reference: model.chat.timelineReference, typed: {}, resized: { _ in }, ended: {}
+        )
+        defer { terminal.close() }
+        let view = terminal.view
+        let drag = FakeDrag(files: [], at: .zero, in: view)
+        drag.draggingPasteboard.setString(event.id, forType: .toddTimeline)
+        #expect(view.draggingEntered(drag) == .copy)
+        #expect(view.performDragOperation(drag))
+        #expect(await eventually {
+            view.selectAll(nil)
+            return view.getSelection()?.trimmingCharacters(in: .whitespacesAndNewlines) == "TODDのタイムライン項目 \(event.id)"
+        })
+    }
+
+    @Test func taskEventsAndDrops() async throws {
+        let tasks = scratch.store
+        let source = try tasks.add(title: "調査")
+        await model.refresh()
+        let event = try #require(timeline.visible.first)
+        #expect(event.sourceTaskID == source.id)
+        #expect(timeline.reference(to: event) == "TODDのタイムライン項目 \(event.id)")
+        timeline.filter = .plugin("todd")
+        let table = TimelineCoordinator(model: model)
+        table.update(timeline.visible)
+        let item = try #require(table.tableView(table.table, pasteboardWriterForRow: 0) as? NSPasteboardItem)
+        #expect(item.string(forType: .string) == "[[\(source.id)|調査]]")
+        table.click(event.id)
+        _ = table.table.sendAction(table.table.doubleAction, to: table)
+        #expect(model.selectedTask?.id == source.id)
+
+        let outline = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let view = outline.outline
+        let drag = FakeDrag(files: [], at: .zero, in: view)
+        drag.draggingPasteboard.writeObjects([item])
+        let on = NSOutlineViewDropOnItemIndex
+        #expect(outline.outlineView(view, acceptDrop: drag, item: nil, childIndex: on))
+        #expect(model.newTask?.entry == event)
+        let draft = try timeline.store.addTask(from: event, to: tasks)
+        let link = try #require(tasks.body(of: draft.id).referenceLinks.first)
+        #expect(link.destination == .task(source.id))
+        try tasks.deleteLink(draft.id, link)
+        await model.refresh()
+        outline.update(tree: model.tree, selection: nil)
+        let rows = (0..<view.numberOfRows).compactMap { view.item(atRow: $0) as? OutlineRow }
+        let target = try #require(rows.first { row in
+            if case .task(let task) = row.content { return task.id == draft.id }
+            return false
+        })
+        #expect(outline.outlineView(view, validateDrop: drag, proposedItem: target, proposedChildIndex: on) == .copy)
+        #expect(outline.outlineView(view, acceptDrop: drag, item: target, childIndex: on))
+        #expect(await eventually { (try? tasks.body(of: draft.id).referenceLinks) == [link] })
+        try tasks.deleteLink(draft.id, link)
+        model.select(.task(draft.id))
+        let area = TimelineDropArea.Area()
+        area.drop = model.addLink(entry:)
+        #expect(area.performDragOperation(drag))
+        #expect(await eventually { (try? tasks.body(of: draft.id).referenceLinks) == [link] })
+        try tasks.addLink(draft.id, toTask: source.id)
+        try tasks.addLink(source.id, toTask: source.id)
+        #expect(try tasks.body(of: draft.id).referenceLinks == [link])
+        #expect(try tasks.body(of: source.id).referenceLinks.isEmpty)
+        try tasks.updateConfiguration { $0.showToddEvents = false }
+        await model.refresh()
+        #expect(timeline.filter == .all && timeline.visible.isEmpty)
+        try tasks.addLog(source.id, from: "TODD", "再開")
+        try tasks.updateConfiguration { $0.showToddEvents = true }
+        await model.refresh()
+        #expect(timeline.visible.contains { $0.summary == "再開" })
+        try tasks.delete(source.id)
+        await model.refresh()
+        #expect(!timeline.visible.contains { $0.sourceTaskID == source.id })
+        _ = try tasks.restore(source.id)
+        await model.refresh()
+        #expect(timeline.visible.contains { $0.id == event.id })
+    }
+
     @Test func fetchesAfterThePluginIsEnabled() async throws {
         let first = try await startWithEntries()
         defer { timeline.stop() }
@@ -114,7 +196,7 @@ import Testing
         #expect(await eventually { model.selectedTask?.title == "設計レビューのお願い" && entry("a")?.task != nil })
         let task = try #require(model.selectedTask)
         #expect(entry("a")?.task == task.id)
-        #expect(try scratch.store.body(of: task.id).referenceLinks.map(\.url.absoluteString) == ["https://example.com/a"])
+        #expect(try scratch.store.body(of: task.id).referenceLinks.map(\.url?.absoluteString) == ["https://example.com/a"])
 
         let other = try scratch.store.add(title: "ほかのタスク")
         await model.refresh()

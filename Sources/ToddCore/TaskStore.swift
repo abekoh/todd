@@ -31,7 +31,7 @@ public final class TaskStore: Sendable {
 
     public let paths: ToddPaths
     private let index: TaskIndex
-    private let timeZone: TimeZone
+    let timeZone: TimeZone
     private let now: @Sendable () -> Date
 
     public init(paths: ToddPaths, timeZone: TimeZone = .autoupdatingCurrent, now: @escaping @Sendable () -> Date = { Date() }) throws {
@@ -52,6 +52,11 @@ public final class TaskStore: Sendable {
     public func snapshot() throws -> TaskSnapshot {
         try index.refresh()
         return try currentSnapshot()
+    }
+
+    /// タスクがゴミ箱へ移る途中で、両方の一覧に出ないようにする。
+    public func outlineSnapshot() throws -> (TaskSnapshot, [FileProblem], [DeletedTask]) {
+        try locked { (try snapshot(), try index.problems(), (try? deletedTasks()) ?? []) }
     }
 
     private func currentSnapshot() throws -> TaskSnapshot {
@@ -402,6 +407,15 @@ public final class TaskStore: Sendable {
         return try update(id) { file, _ in
             if file.body.section(.links)?.contains("](\(destination))") == true { return }
             try file.body.appendToSection(.links, "- " + TaskBody.link(url: url, title: title ?? url))
+        }
+    }
+
+    @discardableResult
+    public func addLink(_ id: String, toTask target: String) throws -> TaskItem {
+        try update(id) { file, snapshot in
+            guard id != target, !file.body.referenceLinks.contains(where: { $0.destination == .task(target) }) else { return }
+            guard let task = snapshot[target] else { throw Self.missing(target) }
+            try file.body.appendToSection(.links, "- " + TaskBody.link(to: target, title: task.title))
         }
     }
 
