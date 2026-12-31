@@ -2,11 +2,88 @@ import AppKit
 import Observation
 import ToddCore
 
-/// タイムライン項目を落とされたら、文字を入れる代わりに知らせる編集欄。
+/// タイムライン項目、ファイル、画像を受け取ったら、文字を入れる代わりに知らせる編集欄。
 final class PaneTextView: NSTextView {
+    enum AttachmentContent: Sendable {
+        case files([URL])
+        case image(Data)
+    }
+
     var dropEntry: ((String) -> Void)?
+    /// 添付できる欄にだけ設定する。
+    var attach: ((AttachmentContent) -> Void)? {
+        didSet { updateDragTypeRegistration() }
+    }
+
+    // MARK: ファイルのドロップ
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + (attach == nil ? [] : [.fileURL])
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // AppKitは、ウィンドウに載る前に編集できるようにした欄を、登録しないままにする。
+        updateDragTypeRegistration()
+    }
+
+    private func files(in pasteboard: NSPasteboard) -> [URL] {
+        guard attach != nil, isEditable, pasteboard.string(forType: .toddTimeline) == nil else { return [] }
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
+        // Finderは、名前を含まない形のURLを渡すことがある。
+        return urls.map { $0.filePathURL ?? $0 as URL }
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        files(in: sender.draggingPasteboard).isEmpty ? super.draggingEntered(sender) : showDropPoint(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        files(in: sender.draggingPasteboard).isEmpty ? super.draggingUpdated(sender) : showDropPoint(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        files(in: sender.draggingPasteboard).isEmpty ? super.prepareForDragOperation(sender) : true
+    }
+
+    /// 入る場所が分かるように、カーソルを動かしておく。
+    private func showDropPoint(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if hasMarkedText() { unmarkText() }
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil)), length: 0))
+        return .copy
+    }
+
+    // MARK: 画像の貼り付け
+
+    /// 画像を読むクリップボード。テストで差し替える。
+    var pasteboard = NSPasteboard.general
+
+    /// 文字も入っていれば、文字の貼り付けを優先する。表計算などは、文字と一緒にその画像も入れるためである。
+    private func image(in pasteboard: NSPasteboard) -> Data? {
+        guard attach != nil, isEditable, pasteboard.availableType(from: [.string, .fileURL]) == nil,
+              let type = pasteboard.availableType(from: [.png, .tiff, .init("public.jpeg"), .init("public.heic")]) else { return nil }
+        return pasteboard.data(forType: type)
+    }
+
+    override func paste(_ sender: Any?) {
+        guard let image = image(in: pasteboard) else { return super.paste(sender) }
+        attach?(.image(image))
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        // 文字だけの欄では、画像しかないときに「ペースト」が無効になる。
+        item.action == #selector(paste(_:)) && image(in: pasteboard) != nil || super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: ドロップ
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = files(in: sender.draggingPasteboard)
+        if !files.isEmpty {
+            attach?(.files(files))
+            return true
+        }
         guard let dropEntry, let id = sender.draggingPasteboard.string(forType: .toddTimeline) else { return super.performDragOperation(sender) }
         dropEntry(id)
         return true
@@ -41,6 +118,8 @@ final class TextPane: NSObject {
     @ObservationIgnored var ended: () -> Void = {}
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
     @ObservationIgnored private let undo = UndoManager()
+    /// 別の内容に入れ替えた回数。待っている間に切り替わったかを確かめるために使う。
+    @ObservationIgnored private(set) var loads = 0
     @ObservationIgnored private var concealed: [NSRange] = []
 
     @ObservationIgnored var appearance = AppearanceConfiguration() {
@@ -120,6 +199,7 @@ final class TextPane: NSObject {
     /// 別の文書の内容に入れ替える。
     func load(source: String, display: String) {
         (self.source, isDirty, error) = (source, false, nil)
+        loads += 1
         undo.removeAllActions()
         replaceText(with: display)
         textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -136,6 +216,12 @@ final class TextPane: NSObject {
     }
 
     func finishComposition() { if isComposing { textView.unmarkText() } }
+
+    /// カーソルの位置に、オーナーが入力したときと同じように文字を入れる。
+    func insert(_ text: String) {
+        finishComposition()
+        textView.insertText(text, replacementRange: textView.selectedRange())
+    }
 
     /// 違う部分だけを置き換え、カーソルとスクロールの位置を保つ。
     func replaceText(with new: String) {

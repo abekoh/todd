@@ -175,10 +175,165 @@ import Testing
         #expect(view.selectedRange().location == label.location || view.selectedRange().location == label.location - 39)
     }
 
+    func file(_ name: String) throws -> URL {
+        let url = scratch.root.appending(path: "source/\(name)")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    /// 座標から文字の位置を求められるように、ウィンドウに載せる。
+    func show(_ pane: TextPane) throws -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let scroll = try #require(pane.scrollView)
+        scroll.frame = NSRect(x: 0, y: 0, width: 500, height: 500)
+        window.contentView?.addSubview(scroll)
+        scroll.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @Test func droppedFilesBecomeLinks() async throws {
+        let window = try show(editor.note)
+        defer { window.close() }
+        let view = editor.note.textView
+        note.insertText("\n前後", replacementRange: end(note))
+        #expect(view.acceptableDragTypes.contains(.fileURL) && !pane(.context).textView.acceptableDragTypes.contains(.fileURL))
+        let drag = try FakeDrag(files: [file("a b.txt"), file("c.txt")], at: view.point(before: "後"), in: view)
+        #expect(view.draggingEntered(drag) == .copy && view.draggingUpdated(drag) == .copy)
+        #expect(view.prepareForDragOperation(drag) && view.performDragOperation(drag))
+        let links = "[a b.txt](../attachments/\(item.id)/a%20b.txt)\n[c.txt](../attachments/\(item.id)/c.txt)"
+        #expect(await eventually { note.string == "# Note\n前\(links)後" })
+        #expect(await eventually { try! body().notes[0].text == "# Note\n前\(links)後" })
+        note.undoManager?.undo()
+        #expect(note.string == "# Note\n前後")
+    }
+
+    /// ウィンドウに載る前に編集できるようになった欄も、ファイルのドロップを受け付ける。文書を閉じて編集できなくなったら、ファイルは断る。
+    @Test func fileDropsAreRegisteredInAWindow() async throws {
+        let window = try show(editor.note)
+        defer { window.close() }
+        window.orderFront(nil)
+        let view = editor.note.textView
+        #expect(view.registeredDraggedTypes.contains(.fileURL))
+        let drag = try FakeDrag(files: [file("a.txt")], at: .zero, in: view)
+        await editor.open(nil)
+        #expect(view.draggingEntered(drag) == [])
+    }
+
+    @Test func foldersAreRefusedWithAReason() async throws {
+        var message = ""
+        editor.reportError = { message = ($0 as? ToddError)?.message ?? "" }
+        let drag = FakeDrag(files: [scratch.root], at: .zero, in: editor.note.textView)
+        #expect(editor.note.textView.performDragOperation(drag))
+        #expect(await eventually { message.contains("フォルダは添付できません") })
+        #expect(note.string == "# Note")
+    }
+
+    /// タイムライン項目は、ファイルとして扱わず、文字のリンクとして入れる。
+    @Test func timelineEntriesAreStillInsertedAsText() throws {
+        let window = try show(editor.note)
+        defer { window.close() }
+        let view = editor.note.textView, drag = FakeDrag(files: [], at: view.point(before: "Note"), in: view)
+        drag.draggingPasteboard.setString("id", forType: .toddTimeline)
+        drag.draggingPasteboard.setString("[件名](https://example.com)", forType: .string)
+        var attached = false
+        view.attach = { _ in attached = true }
+        #expect(view.draggingEntered(drag) != [])
+        #expect(view.prepareForDragOperation(drag) && view.performDragOperation(drag))
+        #expect(note.string.contains("[件名](https://example.com)") && !attached)
+    }
+
+    @Test func pastedImagesAreAttachedToTheDailyNote() async throws {
+        let date = LocalDate("2026-12-12")!, view = editor.daily.textView
+        await editor.open(.daily(date))
+        view.pasteboard = NSPasteboard.withUniqueName()
+        defer { view.pasteboard.releaseGlobally() }
+        let menu = NSMenuItem(title: "", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        view.pasteboard.setData(bitmap.tiffRepresentation, forType: .tiff)
+        #expect(view.validateUserInterfaceItem(menu))
+        view.paste(nil)
+        #expect(await eventually { view.string.wholeMatch(of: /\[image-\d{8}-\d{6}\.png\]\(\.\.\/attachments\/2026-12-12\/image-\d{8}-\d{6}\.png\)/) != nil })
+        let folder = scratch.store.paths.attachments.appending(path: "2026-12-12")
+        let name = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first)
+        #expect(try Data(contentsOf: folder.appending(path: name)).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        await editor.flush()
+        #expect(try scratch.store.dailyNote(date) == view.string)
+    }
+
+    @Test func attachmentIsCanceledWhenAnotherDocumentOpens() async throws {
+        let other = try scratch.store.add(title: "別")
+        var message = ""
+        editor.reportError = { message = ($0 as? ToddError)?.message ?? "" }
+        let file = try file("a.txt")
+        async let opening: Void = editor.open(.task(other.id))
+        #expect(editor.note.textView.performDragOperation(FakeDrag(files: [file], at: .zero, in: editor.note.textView)))
+        await opening
+        #expect(await eventually { !message.isEmpty || note.string != "# Note" })
+        // 切り替えの前に入ったか、取り消されたかのどちらかで、別のタスクには入らない。
+        #expect(note.string == "# Note" && !message.isEmpty)
+        #expect(try body().notes[0].text == "# Note" && scratch.store.body(of: other.id).notes == [.first])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.store.paths.attachments.appending(path: item.id).path).isEmpty)
+    }
+
+    @Test func attachmentLinksOpen() async throws {
+        let file = try file("図 1.txt"), added = try scratch.store.attach([file], to: .task(item.id))[0]
+        var opened: String?
+        editor.openAttachment = { opened = $0 }
+        note.insertText("\n\(added.link) [相対](../tasks/x.md)", replacementRange: end(note))
+        let text = note.string as NSString
+        let link = try #require(note.textStorage?.attribute(.link, at: text.range(of: "図 1").location, effectiveRange: nil))
+        #expect(note.textStorage?.attribute(.link, at: text.range(of: "相対").location, effectiveRange: nil) == nil)
+        #expect(editor.note.textView(note, clickedOnLink: link, at: 0))
+        #expect(try scratch.store.paths.attachment(at: #require(opened)).lastPathComponent == added.name)
+    }
+
     @Test func headingsFoldTogether() {
         let closed = SectionFolding.toggledAll(SectionFolding.standard)
         #expect(FixedSection.allCases.allSatisfy { SectionFolding.contains(closed, $0.rawValue) })
         #expect(SectionFolding.toggledAll(closed) == SectionFolding.standard)
         #expect(SectionFolding.toggled(SectionFolding.standard, "Frontmatter") == "")
     }
+}
+
+extension NSTextView {
+    /// 指定した文字の手前にあたる位置
+    func point(before text: String) -> NSPoint {
+        let range = (string as NSString).range(of: text, options: .backwards)
+        textLayoutManager?.ensureLayout(for: textLayoutManager!.documentRange)
+        let rect = firstRect(forCharacterRange: range, actualRange: nil)
+        return convert(window!.convertPoint(fromScreen: NSPoint(x: rect.minX, y: rect.midY)), from: nil)
+    }
+}
+
+@MainActor
+final class FakeDrag: NSObject, @preconcurrency NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let draggingLocation: NSPoint
+    weak var draggingDestinationWindow: NSWindow?
+
+    init(files: [URL], at point: NSPoint, in view: NSView) {
+        draggingLocation = view.convert(point, to: nil)
+        draggingDestinationWindow = view.window
+        super.init()
+        if !files.isEmpty { draggingPasteboard.writeObjects(files as [NSURL]) }
+    }
+
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .generic] }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
 }

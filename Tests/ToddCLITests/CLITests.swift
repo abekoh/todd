@@ -251,6 +251,31 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("workspace", "list", "--json").array().isEmpty)
     }
 
+    @Test func attachesFiles() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        let files = ["a b.txt", "c.txt"].map { todd.root.appending(path: $0).path }
+        for file in files { try "x".write(toFile: file, atomically: true, encoding: .utf8) }
+        let before = try todd.run("task", "show", id, "--json").object()["body"] as? String
+        let added = try todd.run(["task", "attach", String(id.suffix(8))] + files + ["--json"]).array()
+        #expect(added.map { $0["link"] as? String } == ["[a b.txt](../attachments/\(id)/a%20b.txt)", "[c.txt](../attachments/\(id)/c.txt)"])
+        #expect(FileManager.default.fileExists(atPath: try #require(added[0]["path"] as? String)))
+        #expect(try todd.run("task", "show", id, "--json").object()["body"] as? String == before)
+        #expect(try todd.run(["daily", "attach"] + files + ["--date", "2026-12-12"]).output
+            == "[a b.txt](../attachments/2026-12-12/a%20b.txt)\n[c.txt](../attachments/2026-12-12/c.txt)\n")
+        #expect(try todd.run("daily", "attach", files[0]).status == 0)
+        #expect(try todd.run("task", "attach", id).status == 2)
+        #expect(try todd.run("task", "attach", id, todd.root.path).status == 2)
+        #expect(try todd.run("task", "attach", id, "/none").status == 3)
+        // AIには、手元のファイルを、AIが読める場所へ写させない。
+        for tab in ["resident", "manual", "grill", "draft", "work"] {
+            try todd.addTab(tab, tab, task: id)
+            #expect(try todd.run("task", "attach", id, files[0], tab: tab).status == 2)
+            #expect(try todd.run("daily", "attach", files[0], "--date", "2026-01-01", tab: tab).status == 2)
+        }
+        #expect(!FileManager.default.fileExists(atPath: todd.root.appending(path: "data/attachments/2026-01-01").path))
+    }
+
     @Test func exitCodes() throws {
         let todd = CommandLineTool()
         #expect(try todd.run("--help").status == 0)

@@ -491,10 +491,13 @@ public final class TaskStore: Sendable {
             let snapshot = try snapshot()
             guard snapshot[id] != nil else { throw Self.missing(id) }
             let deletedAt = Timestamp.format(now(), timeZone: timeZone)
-            for target in snapshot.subtasks(of: id).map(\.id) + [id] {
+            let targets = snapshot.subtasks(of: id).map(\.id) + [id]
+            try targets.forEach(checkAttachmentFolders)
+            for target in targets {
                 var file = try file(target)
                 file.frontmatter[node: "deletedAt"] = YAMLMapping.plain(deletedAt)
                 try Files.write(Data(try file.serialized().utf8), to: paths.trashFile(target), temporary: paths.temporary)
+                try moveAttachments(of: target, from: paths.attachments, to: paths.trashedAttachments)
                 try FileManager.default.removeItem(at: paths.taskFile(target))
             }
             try index.refresh()
@@ -523,12 +526,14 @@ public final class TaskStore: Sendable {
             let targets = trashed.filter {
                 $0.item.id == item.id || ($0.item.parent == item.id && $0.frontmatter["deletedAt"] == deletedAt)
             }
+            try targets.forEach { try checkAttachmentFolders(of: $0.item.id) }
             for var file in targets {
                 guard snapshot[file.item.id] == nil else {
                     throw ToddError(.failed, "同じIDのタスクがすでにあります: \(file.item.id)")
                 }
                 file.frontmatter[node: "deletedAt"] = nil
                 try save(file)
+                try moveAttachments(of: file.item.id, from: paths.trashedAttachments, to: paths.attachments)
                 try FileManager.default.removeItem(at: paths.trashFile(file.item.id))
             }
             return item.id
@@ -549,6 +554,87 @@ public final class TaskStore: Sendable {
             else { return nil }
             return file
         }
+    }
+
+    /// 同期フォルダは別の端末からも書き換えられる。添付のフォルダが別の場所へのリンクに置き換えられていたら、書き込みも移動もしない。
+    private func checkAttachmentFolders(of name: String) throws {
+        let folders = [paths.attachments, paths.trashedAttachments]
+        for url in [paths.trash] + folders + folders.map({ $0.appending(path: name) }) {
+            // 属性は、リンクの先ではなくリンクそのものを調べる。
+            guard let type = try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType else { continue }
+            guard type == .typeDirectory else { throw ToddError(.failed, "フォルダが、フォルダではないものに置き換えられています: \(url.path)") }
+        }
+    }
+
+    /// 移す先に同じタスクのフォルダが残っていれば、中のファイルを加える。
+    private func moveAttachments(of id: String, from source: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        let old = source.appending(path: id, directoryHint: .isDirectory), new = destination.appending(path: id, directoryHint: .isDirectory)
+        guard manager.fileExists(atPath: old.path) else { return }
+        try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+        guard manager.fileExists(atPath: new.path) else { return try manager.moveItem(at: old, to: new) }
+        for name in try manager.contentsOfDirectory(atPath: old.path) {
+            try manager.moveItem(at: old.appending(path: name), to: Attachment.available(name, in: new))
+        }
+        try manager.removeItem(at: old)
+    }
+
+    // MARK: 添付
+
+    /// ファイルをコピーして添付する。本文は変えないので、返されたリンクを呼び出し側で入れる。
+    ///
+    /// 1つでも添付できなければ、どれも添付しない。
+    public func attach(_ files: [URL], to target: Attachment.Target) throws -> [Attachment] {
+        let sources = try files.map { file in
+            // リンクなら、指している先の内容をコピーする。
+            guard let path = Files.realPath(file) else { throw ToddError(.notFound, "ファイルが見つかりません: \(file.path)") }
+            let type = try FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType
+            guard type != .typeDirectory else {
+                throw ToddError(.invalidInput, "フォルダは添付できません。圧縮してから添付してください: \(file.lastPathComponent)")
+            }
+            guard type == .typeRegular else { throw ToddError(.invalidInput, "ファイルではないため、添付できません: \(file.lastPathComponent)") }
+            return (name: try Attachment.fileName(file.lastPathComponent), url: URL(filePath: path))
+        }
+        return try attach(sources.map(\.name), to: target) { try FileManager.default.copyItem(at: sources[$0].url, to: $1) }
+    }
+
+    /// 貼り付けた画像を、日時から名前を付けて添付する。
+    public func attach(png: Data, to target: Attachment.Target) throws -> Attachment {
+        let time = Timestamp.format(now(), timeZone: timeZone).prefix(19).filter(\.isNumber)
+        return try attach(["image-\(time.prefix(8))-\(time.suffix(6)).png"], to: target) { try png.write(to: $1) }[0]
+    }
+
+    private func attach(_ names: [String], to target: Attachment.Target, copy: (Int, URL) throws -> Void) throws -> [Attachment] {
+        // 大きいファイルのコピーでほかの保存を待たせないように、ロックを取る前に、同期フォルダの外へコピーしておく。
+        let manager = FileManager.default
+        let draft = paths.temporary.appending(path: UUIDv7.generate(), directoryHint: .isDirectory)
+        defer { try? manager.removeItem(at: draft) }
+        try manager.createDirectory(at: draft, withIntermediateDirectories: true)
+        for index in names.indices { try copy(index, draft.appending(path: "\(index)")) }
+
+        return try locked {
+            if case .task(let id) = target, !manager.fileExists(atPath: paths.taskFile(id).path) { throw Self.missing(id) }
+            let folder = paths.attachments.appending(path: target.folder, directoryHint: .isDirectory)
+            try checkAttachmentFolders(of: target.folder)
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            var added: [Attachment] = []
+            do {
+                for (index, name) in names.enumerated() {
+                    let url = Attachment.available(name, in: folder)
+                    try manager.moveItem(at: draft.appending(path: "\(index)"), to: url)
+                    added.append(Attachment(url: url, in: target.folder))
+                }
+            } catch {
+                discard(added)
+                throw error
+            }
+            return added
+        }
+    }
+
+    /// 本文に入れられなかった添付を取り消す。渡すのは、`attach` が返したばかりのものに限る。
+    public func discard(_ attachments: [Attachment]) {
+        for attachment in attachments { try? FileManager.default.removeItem(at: attachment.url) }
     }
 
     // MARK: 設定とグループ
