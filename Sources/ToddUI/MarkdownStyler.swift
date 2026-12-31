@@ -5,6 +5,15 @@ import ToddCore
 @MainActor
 enum MarkdownStyler {
     static let taskLinkScheme = "todd-task"
+    /// 添付のリンクは相対パスなので、クリックを受け取れるように、このスキームを付ける。
+    static let attachmentScheme = "todd-attachment"
+
+    private static func destination(_ text: String) -> URL? {
+        guard text.hasPrefix(Attachment.linkPrefix) else { return URL(string: text).flatMap { $0.scheme == nil ? nil : $0 } }
+        // 日本語が混じったままURLにすると、すでに置き換えてある文字まで、もう一度置き換えられる。
+        return text.removingPercentEncoding?.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+            .flatMap { URL(string: "\(attachmentScheme):\($0)") }
+    }
 
     static func baseAttributes(_ appearance: AppearanceConfiguration, size: CGFloat = 14) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
@@ -54,7 +63,7 @@ enum MarkdownStyler {
             storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: size), range: match.range(at: 2))
         }
         each(link) { match in
-            guard let url = URL(string: (text as NSString).substring(with: match.range(at: 2))), url.scheme != nil else { return }
+            guard let url = destination((text as NSString).substring(with: match.range(at: 2))) else { return }
             dim(match.range)
             storage.addAttribute(.link, value: url, range: match.range(at: 1))
         }

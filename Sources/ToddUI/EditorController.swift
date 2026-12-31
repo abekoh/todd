@@ -36,6 +36,7 @@ final class EditorController {
 
     @ObservationIgnored var openTask: (String) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
+    @ObservationIgnored var openAttachment: (String) -> Void = { _ in }
     @ObservationIgnored var dropEntry: (String) -> Void = { _ in }
     @ObservationIgnored var titleOfTask: (String) -> String? = { _ in nil }
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
@@ -53,6 +54,12 @@ final class EditorController {
         for pane in panes {
             pane.openLink = { [weak self] in self?.open(link: $0) }
             if pane.scrollView == nil { pane.textView.dropEntry = { [weak self] in self?.dropEntry($0) } }
+            if pane.kind == .note || pane.kind == .daily {
+                pane.textView.attach = { [weak self, weak pane] in
+                    guard let self, let pane else { return }
+                    attach($0, in: pane)
+                }
+            }
             // 書きかけのYAMLを保存すると、タスクが別の場所へ動くことがあるので、欄を離れるまで待つ。
             if pane.kind == .frontmatter {
                 pane.ended = { [weak self] in Task { await self?.saveFrontmatter() } }
@@ -67,8 +74,48 @@ final class EditorController {
     private func open(link url: URL) {
         if url.scheme == MarkdownStyler.taskLinkScheme {
             openTask(String(url.absoluteString.dropFirst(MarkdownStyler.taskLinkScheme.count + 1)))
+        } else if url.scheme == MarkdownStyler.attachmentScheme {
+            openAttachment(String(url.absoluteString.dropFirst(MarkdownStyler.attachmentScheme.count + 1)))
         } else {
             openLink(url)
+        }
+    }
+
+    // MARK: 添付
+
+    /// コピーが終わったら、カーソルの位置にリンクを入れる。その間に別の文書やNoteを開いていたら、添付を取り消す。
+    private func attach(_ content: PaneTextView.AttachmentContent, in pane: TextPane) {
+        let target: Attachment.Target
+        switch document {
+        case .task(let id): target = .task(id)
+        case .daily(let date): target = .daily(date)
+        case nil: return
+        }
+        let document = document, loads = pane.loads, service = service
+        Task {
+            do {
+                let added = try await service.performAside { store in
+                    switch content {
+                    case .files(let files): return try store.attach(files, to: target)
+                    case .image(let data):
+                        // 画面の画像はTIFFで渡されることが多いので、PNGにそろえる。
+                        guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else {
+                            throw ToddError(.invalidInput, "クリップボードの画像を読み取れません")
+                        }
+                        return [try store.attach(png: png, to: target)]
+                    }
+                }
+                // 文書の切り替えと重ならないように、順番を待って入れる。
+                await enqueue { [self] in
+                    guard self.document == document, pane.loads == loads, pane.textView.isEditable else {
+                        try? await service.performAside { $0.discard(added) }
+                        return reportError(ToddError(.failed, "コピーしている間に表示が切り替わったため、添付を取りやめました。もう一度添付してください"))
+                    }
+                    pane.insert(added.map(\.link).joined(separator: "\n"))
+                }
+            } catch {
+                reportError(error)
+            }
         }
     }
 

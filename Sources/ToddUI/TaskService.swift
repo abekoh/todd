@@ -12,6 +12,11 @@ actor TaskService {
     func perform<Value: Sendable>(_ work: @Sendable (TaskStore) throws -> Value) throws -> Value {
         try work(store)
     }
+
+    /// ほかの読み書きを待たせずに行う。時間のかかる、ファイルのコピーに使う。
+    nonisolated func performAside<Value: Sendable>(_ work: @escaping @Sendable (TaskStore) throws -> Value) async throws -> Value {
+        try await Task.detached { [store] in try work(store) }.value
+    }
 }
 
 /// フォルダの中の変更を監視する。

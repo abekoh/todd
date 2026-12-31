@@ -192,6 +192,13 @@ struct LocalStateFile {
 }
 
 enum Files {
+    /// リンクをすべてたどった場所。なければ `nil`
+    static func realPath(_ url: URL) -> String? {
+        guard let path = realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        return String(cString: path)
+    }
+
     static func readIfExists(_ url: URL) throws -> Data? {
         do {
             return try Data(contentsOf: url)
