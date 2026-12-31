@@ -32,6 +32,7 @@ struct TaskOutlineView: NSViewRepresentable {
     let tree: [GroupNode]
     var trash: [TrashNode] = []
     let selection: OutlineKey?
+    let collapsed: Set<String>
     var drafts: [String: ChatController.DraftState] = [:]
     var appearance = AppearanceConfiguration()
 
@@ -41,34 +42,30 @@ struct TaskOutlineView: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.appearance = appearance
-        context.coordinator.update(tree: tree, trash: trash, selection: selection, drafts: drafts)
+        context.coordinator.update(tree: tree, trash: trash, selection: selection, collapsed: collapsed, drafts: drafts)
     }
 }
 
 @MainActor
 final class OutlineCoordinator: NSObject {
-    private static let collapsedKey = "collapsedRows"
-
     let scrollView = NSScrollView()
     let outline: NSOutlineView = TaskList()
     var appearance = AppearanceConfiguration() { didSet { if appearance != oldValue { AccentRowView.apply(appearance, to: outline) } } }
     private let model: AppModel
-    private let defaults: UserDefaults
     private var tree: [GroupNode]?
     private var trash: [TrashNode] = []
     private var drafts: [String: ChatController.DraftState] = [:]
     private var roots: [OutlineRow] = []
     private var rows: [OutlineKey: OutlineRow] = [:]
-    /// 閉じている行。Doneと完了日は、利用者が開くまで閉じておく。
+    /// 閉じている行
     private var collapsed: Set<String>
     private var isUpdating = false
     /// 処理中のクリックで選択された行。開いているグループを、選んだだけで閉じないために使う。
     private var newlySelected: OutlineKey?
 
-    init(model: AppModel, defaults: UserDefaults = .standard) {
+    init(model: AppModel) {
         self.model = model
-        self.defaults = defaults
-        collapsed = Set(defaults.stringArray(forKey: Self.collapsedKey) ?? ["group:done"])
+        collapsed = model.collapsedRows
         super.init()
 
         let column = NSTableColumn(identifier: .init("title"))
@@ -96,15 +93,19 @@ final class OutlineCoordinator: NSObject {
         scrollView.drawsBackground = false
     }
 
-    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, drafts: [String: ChatController.DraftState] = [:]) {
+    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, collapsed: Set<String>? = nil, drafts: [String: ChatController.DraftState] = [:]) {
         isUpdating = true
         defer { isUpdating = false }
+        let collapsed = collapsed ?? model.collapsedRows, isFolded = collapsed != self.collapsed
+        self.collapsed = collapsed
         if tree != self.tree || trash != self.trash || drafts != self.drafts {
             self.tree = tree
             self.trash = trash
             self.drafts = drafts
             rebuild(tree)
             outline.reloadData()
+            restoreExpansion(roots)
+        } else if isFolded {
             restoreExpansion(roots)
         }
         select(selection)
@@ -192,8 +193,10 @@ final class OutlineCoordinator: NSObject {
 
     private func setCollapsed(_ notification: Notification, _ isCollapsed: Bool) {
         guard !isUpdating, let row = notification.userInfo?["NSObject"] as? OutlineRow else { return }
-        if isCollapsed != (row.key == .trash) { collapsed.insert(row.key.storageKey) } else { collapsed.remove(row.key.storageKey) }
-        defaults.set(collapsed.sorted(), forKey: Self.collapsedKey)
+        let key = row.key.storageKey, isStored = isCollapsed != (row.key == .trash)
+        guard isStored != collapsed.contains(key) else { return }
+        if isStored { collapsed.insert(key) } else { collapsed.remove(key) }
+        model.setRow(key, isStored: isStored)
     }
 }
 

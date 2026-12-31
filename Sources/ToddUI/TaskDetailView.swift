@@ -22,26 +22,10 @@ struct TaskDetailView: View {
     }
 }
 
-/// 見出しの開閉。どのタスクでも同じ状態にし、このMacに覚えておく。
+/// 見出しの開閉。どのタスクでも同じ状態にし、Mac間で共有する。
 enum SectionFolding {
-    static let key = "collapsedSections"
     static let frontmatter = "Frontmatter"
-    static let standard = frontmatter
-
-    static func contains(_ collapsed: String, _ name: String) -> Bool { names(collapsed).contains(name) }
-
-    static func toggled(_ collapsed: String, _ name: String) -> String {
-        joined(names(collapsed).symmetricDifference([name]))
-    }
-
-    /// 1つでも開いていればすべて閉じ、そうでなければ開く。Frontmatterは、ふだん使わないので変えない。
-    static func toggledAll(_ collapsed: String) -> String {
-        let all = Set(FixedSection.allCases.map(\.rawValue)), names = names(collapsed)
-        return joined(all.isSubset(of: names) ? names.subtracting(all) : names.union(all))
-    }
-
-    private static func names(_ collapsed: String) -> Set<String> { Set(collapsed.split(separator: ",").map(String.init)) }
-    private static func joined(_ names: Set<String>) -> String { names.sorted().joined(separator: ",") }
+    static let standard: Set<String> = [frontmatter]
 }
 
 private struct FixedSections: View {
@@ -51,9 +35,9 @@ private struct FixedSections: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                FoldingSection(name: SectionFolding.frontmatter) { FrontmatterField(editor: model.editor, appearance: model.appearance) }
+                FoldingSection(model: model, name: SectionFolding.frontmatter) { FrontmatterField(editor: model.editor, appearance: model.appearance) }
                 ForEach(FixedSection.allCases, id: \.self) { section in
-                    FoldingSection(name: section.rawValue) { content(section) }
+                    FoldingSection(model: model, name: section.rawValue) { content(section) }
                 }
             }
             // 下のボタンや、右側のタブと同じ幅にそろえる。
@@ -86,14 +70,14 @@ private extension FixedSection {
 }
 
 private struct FoldingSection<Content: View>: View {
+    let model: AppModel
     let name: String
     @ViewBuilder let content: Content
-    @AppStorage(SectionFolding.key) private var collapsed = SectionFolding.standard
 
     var body: some View {
-        let isOpen = !SectionFolding.contains(collapsed, name)
+        let isOpen = !model.collapsedSections.contains(name)
         VStack(alignment: .leading, spacing: 4) {
-            Button { collapsed = SectionFolding.toggled(collapsed, name) } label: {
+            Button { model.collapseSections([name], isOpen) } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)

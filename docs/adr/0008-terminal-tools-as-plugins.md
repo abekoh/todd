@@ -1,5 +1,7 @@
 # AIの端末を動かすツールを、プラグインにする
 
+ツールの選択をMacごとに持つ点は、[ADR 0012](0012-share-settings-in-config-yaml.md) で改めた。
+
 [ADR 0007](0007-run-every-agent-in-herdr-core.md) で、すべてのAIをherdr core(`hc`)の端末で動かすと決めた。この種のツールは移り変わりが速く、あとで別のものに替える可能性がある。そこで、`hc` とHerdr.appに固有の処理をTODD本体から外し、[ADR 0003](0003-plugins-as-external-processes.md) と同じ外部プロセスのプラグインに移す。`hc` 版は同梱し、既定で使う。
 
 ## Considered Options

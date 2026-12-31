@@ -32,20 +32,6 @@ struct TimelineView: View {
                     Divider()
                 }
             }
-            ForEach(timeline.changedPlugins) { plugin in
-                let configuration = timeline.configuration(of: plugin)
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("\(plugin.name)の設定が変わったため、取得を止めています", systemImage: "hand.raised.fill")
-                    settings(configuration, plugin)
-                    HStack {
-                        Button("この設定で再開") { timeline.approve(plugin, configuration) }
-                        Button("無効にする") { timeline.disable(plugin) }
-                    }
-                    .controlSize(.small)
-                }
-                .font(.callout).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                Divider()
-            }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(model.appearance.textStyle)
@@ -102,17 +88,17 @@ struct TimelineView: View {
     @ViewBuilder private var content: some View {
         if !timeline.visible.isEmpty {
             TimelineTable(model: model, entries: timeline.visible, appearance: model.appearance)
-        } else if timeline.entries.isEmpty, timeline.enabledPlugins.isEmpty, timeline.changedPlugins.isEmpty {
+        } else if timeline.entries.isEmpty, timeline.enabledPlugins.isEmpty {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
             } description: {
-                Text(timeline.catalog.timeline.isEmpty ? "使えるプラグインがありません" : "有効にすると、取得した内容をこのMacに保存します")
+                Text(timeline.catalog.timeline.isEmpty ? "使えるプラグインがありません" : "有効にすると、すべてのMacで取得を始め、内容を保存します")
             } actions: {
                 ForEach(timeline.disabledPlugins) { plugin in
                     let configuration = timeline.configuration(of: plugin)
                     VStack(spacing: 6) {
                         settings(configuration, plugin)
-                        Button("この設定で\(plugin.name)を有効にする") { timeline.approve(plugin, configuration) }
+                        Button("この設定で\(plugin.name)を有効にする") { model.enable(plugin, true) }
                     }
                 }
             }

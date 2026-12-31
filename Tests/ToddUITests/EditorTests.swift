@@ -290,13 +290,6 @@ import Testing
         #expect(editor.note.textView(note, clickedOnLink: link, at: 0))
         #expect(try scratch.store.paths.attachment(at: #require(opened)).lastPathComponent == added.name)
     }
-
-    @Test func headingsFoldTogether() {
-        let closed = SectionFolding.toggledAll(SectionFolding.standard)
-        #expect(FixedSection.allCases.allSatisfy { SectionFolding.contains(closed, $0.rawValue) })
-        #expect(SectionFolding.toggledAll(closed) == SectionFolding.standard)
-        #expect(SectionFolding.toggled(SectionFolding.standard, "Frontmatter") == "")
-    }
 }
 
 extension NSTextView {

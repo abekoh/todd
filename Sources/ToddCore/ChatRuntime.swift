@@ -34,15 +34,17 @@ public struct ChatRuntime: Sendable {
     public let environment: [String: String]
     /// 作業場の操作には端末が要らないので、使えない理由は、端末を使うときに知らせる。
     private let loaded: Result<TerminalPlugin, any Error>
-    /// 起動したときに選ばれていたプラグイン
+    private let selection: TerminalSelection
+    /// 作ったときに使用中だったプラグインと、その設定
     public let choice: TerminalSelection.Choice?
     private var repositories: GhqRepositories { GhqRepositories(paths: tasks.paths, environment: environment) }
     public var workspaces: Workspaces { Workspaces(tasks: tasks, environment: environment) }
 
     public init(tasks: TaskStore, chats: ChatStore, cli: String, environment: [String: String]) {
         (self.tasks, self.chats, self.cli, self.environment) = (tasks, chats, cli, environment)
-        let selection = TerminalSelection(paths: tasks.paths)
-        choice = try? selection.read()
+        let selection = TerminalSelection(tasks: tasks)
+        self.selection = selection
+        choice = try? selection.current()
         loaded = Result { try selection.load(environment: environment) }
     }
 
@@ -110,6 +112,7 @@ public struct ChatRuntime: Sendable {
         // 端末を動かすツールがAIの中から起動されていると、そのAIに固有の値を引き継いでしまう。
         let inherited = AgentEnvironment.hostVariables.filter { environment[$0] == nil }
         let placement = Self.place(tab, try tasks.snapshot())
+        try begin()
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
             command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added).arguments, folder: folder,
@@ -247,10 +250,17 @@ public struct ChatRuntime: Sendable {
         }
     }
 
+    /// 使用中のプラグインを記録する。
+    public func begin() throws {
+        _ = try plugin()
+        if let choice { try selection.begin(choice) }
+    }
+
     /// いまのプラグインで動くAIを止めて、別のプラグインに切り替える。タブと会話は残る。
     ///
+    /// `id` が `nil` なら、`config.yaml` で選ばれているものに合わせる。
     /// いまのプラグインが壊れていても切り替えられるように、`force` なら、止められなくても続ける。
-    public func switchTerminal(to plugin: Plugin, _ configuration: PluginConfiguration?, force: Bool = false) throws {
+    public func switchTerminal(to id: String? = nil, force: Bool = false) throws {
         func stopAll() throws {
             do {
                 for id in try agents().keys { try terminate(id) }
@@ -259,9 +269,10 @@ public struct ChatRuntime: Sendable {
             }
         }
         try stopAll()
-        try TerminalSelection(paths: tasks.paths).choose(plugin, configuration)
+        if let id, try selection.configured().plugin != id { try tasks.updateConfiguration { $0.terminal = id } }
+        try selection.release()
         // 止めている間に、アプリが起動したAIも止める。同じプラグインなら、切り替え後に起動したものと区別できないので残す。
-        if plugin.id != choice?.plugin { try stopAll() }
+        if try selection.configured().plugin != choice?.plugin { try stopAll() }
     }
 
     /// 作業のAIの状態から、タスクの待ち状態を決める。

@@ -14,8 +14,12 @@ final class ChatController {
     enum DraftState: Equatable { case running, failed }
 
     struct SwitchRequest {
-        let plugin: Plugin
-        let configuration: PluginConfiguration?
+        /// `config.yaml` の変更に合わせるときの、その内容。画面から選んだときは `nil`。
+        let following: TerminalSelection.Choice?
+        let plugin: String
+        let name: String
+        /// 切り替える先が、このMacにないか
+        let isMissing: Bool
         /// 止めることになるAI。いまのプラグインに尋ねられなければ `nil`。
         let running: [String]?
         let isFromSettings: Bool
@@ -41,12 +45,16 @@ final class ChatController {
     /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
     private(set) var openLabel: String?
     /// 確認を待っている、端末のプラグインの切り替え
-    var switchRequest: SwitchRequest?
+    private(set) var switchRequest: SwitchRequest?
+    /// `config.yaml` で選ばれているが、まだ切り替えていないもの
+    private(set) var pendingTerminal: TerminalSelection.Choice?
 
     /// 作業のAIが止まったことを、オーナーに知らせる。
     @ObservationIgnored var notify: (WorkAlert) -> Void = { _ in }
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
+    /// 設定のウィンドウを操作しているか
+    @ObservationIgnored var isSettingsActive: () -> Bool = { false }
     @ObservationIgnored var timelineReference: (String) -> String? = { _ in nil }
 
     @ObservationIgnored private let paths: ToddPaths
@@ -63,7 +71,11 @@ final class ChatController {
     @ObservationIgnored private var agent = ChatAgent.claude
     @ObservationIgnored private var environment: [String: String]?
     @ObservationIgnored private var isConnecting = false
-    /// 最後に接続を試みたときに選ばれていたプラグイン
+    /// オーナーが切り替えを見送ったもの。同じ内容では、また尋ねない。
+    @ObservationIgnored private var declined: TerminalSelection.Choice?
+    /// 切り替えの途中か。古いプラグインで新しくAIを起動しないようにする。
+    @ObservationIgnored private var isSwitching = false
+    /// 最後に接続を試みたときに使用中だったプラグイン
     private var choice: TerminalSelection.Choice?
     @ObservationIgnored private var nextArrange = Date.distantPast
     @ObservationIgnored private var attention = AttentionTracker()
@@ -130,6 +142,7 @@ final class ChatController {
             let (skipped, idle) = try await background {
                 let skipped = try AssistantGuide.install(paths)
                 let live = Set(try runtime.agents().filter(\.value.isLive).keys)
+                try runtime.begin()
                 try store.recover(live: live)
                 try store.ensureResident(agent: agent)
                 // 作業は数が多くなるので、止まっていたら、オーナーが再開するまで動かさない。
@@ -143,6 +156,8 @@ final class ChatController {
                 let names = skipped.joined(separator: "、")
                 reportError(ToddError(.failed, "AI向けの指示を置けませんでした。同じ名前のファイルがあります: \(names)"))
             }
+            // 続く同期の中で、端末のツールを切り替えてつなぎ直すことがある。
+            isConnecting = false
             await sync()
         } catch {
             unavailable = (error as? ToddError)?.message ?? error.localizedDescription
@@ -174,12 +189,7 @@ final class ChatController {
     /// 重なった要求はまとめ、最後の要求より後の記録を必ず読む。
     func sync() async {
         guard environment?.isEmpty == false, !isConnecting || runtime != nil else { return }
-        // CLIで切り替えられたときも、ここで気付く。
-        let selection = TerminalSelection(paths: paths)
-        if let choice, let current = try? await background({ try selection.read() }), current != choice, choice == self.choice {
-            disconnect()
-            await connect()
-        }
+        await checkTerminal()
         guard runtime != nil else { return }
         needsSync = true
         if let syncing { return await syncing.value }
@@ -200,6 +210,64 @@ final class ChatController {
         }
         syncing = task
         await task.value
+    }
+
+    /// 端末のツールが、CLIや、ほかのMacから同期された設定で変わったことに気付く。
+    private func checkTerminal() async {
+        let selection = TerminalSelection(tasks: tasks)
+        guard !isSwitching, let choice,
+              let (current, configured) = try? await background({ (try selection.current(), try selection.configured()) }),
+              choice == self.choice, !isSwitching else { return }
+        guard current == choice else { return await reconnect() }
+        let pending = configured == choice ? nil : configured
+        if pending != pendingTerminal { pendingTerminal = pending }
+        if let following = switchRequest?.following, following != pending { switchRequest = nil }
+        guard let pending else { return declined = nil }
+        if switchRequest == nil { await follow(pending, asking: pending != declined) }
+    }
+
+    private func reconnect() async {
+        (pendingTerminal, declined) = (nil, nil)
+        if switchRequest?.following != nil { switchRequest = nil }
+        disconnect()
+        await connect()
+    }
+
+    /// `config.yaml` に合わせて切り替える。動いているAIがあれば、止めてよいかを確かめる。
+    private func follow(_ next: TerminalSelection.Choice, asking: Bool) async {
+        guard let environment, launching.isEmpty else { return }
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment), changes = changes
+        let running = try? await background { try runtime.runningNames() }
+        // 問い合わせている間にAIを起動していたら、次の同期で調べ直す。
+        guard switchRequest == nil, pendingTerminal == next, launching.isEmpty, changes == self.changes else { return }
+        let request = request(next.plugin, following: next, running: running, isFromSettings: isSettingsActive())
+        if running == [] { await perform(request) } else if asking { switchRequest = request }
+    }
+
+    private func request(_ id: String, following: TerminalSelection.Choice?, running: [String]?, isFromSettings: Bool) -> SwitchRequest {
+        let plugin = terminalPlugins.first { $0.id == id }
+        return SwitchRequest(
+            following: following, plugin: id, name: plugin?.name ?? Plugin.visible(id), isMissing: plugin == nil, running: running, isFromSettings: isFromSettings
+        )
+    }
+
+    private func perform(_ request: SwitchRequest) async {
+        guard let environment, !isSwitching else { return }
+        isSwitching = true
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+        do {
+            try await background {
+                try runtime.switchTerminal(to: request.following == nil ? request.plugin : nil, force: request.running == nil)
+            }
+        } catch {
+            // 同じ失敗を繰り返さないように、設定画面からやり直すまで尋ねない。
+            declined = request.following
+            isSwitching = false
+            return reportError(error)
+        }
+        // 古いプラグインでAIを起動し直さないように、すぐにつなぎ直す。
+        isSwitching = false
+        await reconnect()
     }
 
     private func reconcile() async throws {
@@ -296,7 +364,7 @@ final class ChatController {
     }
 
     private func launch(_ tab: ChatTab) {
-        guard let runtime, launching.insert(tab.id).inserted else { return }
+        guard let runtime, !isSwitching, launching.insert(tab.id).inserted else { return }
         stopped[tab.id] = nil
         let size = lastSize
         Task {
@@ -418,29 +486,29 @@ final class ChatController {
         }
     }
 
-    /// 切り替えてよいかを、動いているAIを示して確かめる。
-    func requestSwitch(to plugin: Plugin, _ configuration: PluginConfiguration?, fromSettings: Bool = false) {
-        guard let environment else { return }
-        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+    /// 端末のツールを切り替える。動いているAIがあれば、一覧を示して確かめる。
+    func requestSwitch(to id: String, fromSettings: Bool = false) {
+        guard let environment, !isSwitching else { return }
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment), tasks = tasks
         Task {
+            // 使用中のものに戻すだけなら、AIを止めなくてよい。
+            if id == choice?.plugin, id != pendingTerminal?.plugin {
+                do { try await background { try tasks.updateConfiguration { $0.terminal = id } } } catch { reportError(error) }
+                return await sync()
+            }
             let running = try? await background { try runtime.runningNames() }
-            switchRequest = SwitchRequest(plugin: plugin, configuration: configuration, running: running, isFromSettings: fromSettings)
+            let request = request(id, following: nil, running: running, isFromSettings: fromSettings)
+            guard running == [] else { return switchRequest = request }
+            await perform(request)
         }
     }
 
-    func confirmSwitch(_ request: SwitchRequest) {
-        guard let environment else { return }
-        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
-        Task {
-            do {
-                try await background {
-                    try runtime.switchTerminal(to: request.plugin, request.configuration, force: request.running == nil)
-                }
-            } catch {
-                reportError(error)
-            }
-            await sync()
-        }
+    func confirmSwitch(_ request: SwitchRequest) { Task { await perform(request) } }
+
+    /// 確認を閉じる。同期で伝わった変更は、設定画面から切り替えるか、AIがいなくなるまで待たせる。
+    func dismissSwitch() {
+        if let following = switchRequest?.following { declined = following }
+        switchRequest = nil
     }
 
     func clean(_ task: String) {
@@ -500,12 +568,8 @@ final class ChatController {
 
     /// このMacで使える端末のプラグイン
     @ObservationIgnored private(set) lazy var terminalPlugins = PluginCatalog(paths: paths).terminals
-    /// 使うと決めたプラグインと、そのときの設定
-    var terminalChoice: TerminalSelection.Choice? {
-        _ = choice // 切り替わったときに、表示を更新するため
-        return try? TerminalSelection(paths: paths).read()
-    }
-    var terminalPlugin: String? { terminalChoice?.plugin }
+    /// このMacで使用中のプラグイン
+    var terminalPlugin: String? { choice?.plugin }
 
     /// 画面に端末を出すタブ。作業は含めない。
     var chats: [ChatTab] { tabs.filter { $0.kind != .work } }

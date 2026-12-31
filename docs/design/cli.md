@@ -72,8 +72,8 @@
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
 | `todd hook [--agent claude\|codex]` | AIのhookから呼ばれる内部用のコマンド。`--agent` は、設定画面で登録したhookが付ける |
 | `todd plugin list` | プラグインの一覧、設定、最後のエラー |
-| `todd plugin enable\|disable <id>` | 有効にする、無効にする。有効にするときは設定を見せて確認する。チャットからは有効にできない |
-| `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。チャットからは切り替えられない |
+| `todd plugin enable\|disable <id>` | 有効にする、無効にする。すべてのMacに反映する。有効にするときは設定を見せて確認する。Codexのチャットからは有効にできない |
+| `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。Claude Codeのチャットからは選ぶだけで、アプリが確認して切り替える。Codexのチャットからは使えない |
 | `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |
 | `todd config get\|set` | 設定。項目は `showToddEvents`、`dayStartHour`、`agent`、`mode`、`theme`、`accent`、`colors`、`dataRoot`。`showToddEvents` を `false` にすると画面とCLIの一覧からTODDの項目を除く。`colors` には[配色の文字列](data.md#設定)を渡す |
 | `todd sync` | タイムラインの記録を、ほかのMacとすぐに合わせる。アプリの起動中は自動で行う |

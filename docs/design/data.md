@@ -33,7 +33,7 @@
   tmp/                    書き込み途中のファイル
 ```
 
-AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は隣の `TODD-settings/plugins.json` に、AIの端末に使うプラグインは `TODD-settings/terminal.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
+AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。使用中の端末プラグインは、隣の `TODD-settings/terminal-in-use.json` に記録する。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
 
 worktreeは `~/worktrees/<リポジトリ>/<ブランチ>` に、リポジトリのないタスクの作業フォルダは `~/workspaces/` に作り、同期フォルダには入れない。どちらにも、タスクのIDとリポジトリの名前を書いた `.todd` を置く。ブランチ名の `/` は、フォルダ名では `-` に置き換える。以前の版が同期フォルダの `work/<UUIDv7>/` に作ったフォルダは、移さずに使い続ける。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
 
@@ -212,7 +212,28 @@ repositories:
 
 `showToddEvents` はTODDの出来事を表示するかどうかを表す。既定値は `true`。
 
-`config.yaml` にはグループ、種類、外観、日付の切り替え時刻、既定のAI、プラグインの設定を書く。同期されるファイルなので、パスワードやトークンは書かない。認証は `gws` や `gh` など、プラグインが使う道具に任せる。
+`config.yaml` にはグループ、種類、外観、開閉と表示、日付の切り替え時刻、既定のAI、AIの端末に使うツール、プラグインの有効化と設定を書く。同期されるファイルなので、パスワードやトークンは書かない。認証は `gws` や `gh` など、プラグインが使う道具に任せる。
+
+プラグイン、端末のツール、開閉と表示は、次の形で書く。どれも省略できる。
+
+```yaml
+terminal: hc          # AIの端末に使うプラグイン。省くと同梱の hc
+plugins:
+- id: gmail
+  enabled: true       # 省くと無効
+  settings:
+    query: in:inbox
+layout:
+  showTimeline: true
+  collapsedSections:  # 閉じている、タスク詳細の見出し
+  - Frontmatter
+  collapsedRows:      # 閉じている、ツリーの行
+  - group:done
+```
+
+開閉の操作は画面にすぐ反映し、0.5秒落ち着いてからまとめて書く。書くときは、最新のファイルに操作の分だけを加え、待っている間に届いたほかのMacの変更を残す。
+
+以前の版は、有効にしたプラグインを `TODD-settings/plugins.json` に、端末のツールを `TODD-settings/terminal.json` に、開閉と表示をUserDefaultsに記録していた。アプリの起動時に、`config.yaml` にまだない項目だけを移し、書き込みに成功したら古い記録を消す。`plugins.json` があるMacでは、有効でないプラグインにも `enabled: false` と書く。書かないと、別のMacの移行で有効に戻ってしまうためである。有効にしたあとで設定が変わり、確認を待っていたものも `false` とする。
 
 外観は次の形で書く。どれも省略でき、知らない値は既定とみなす。
 

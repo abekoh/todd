@@ -7,7 +7,6 @@ public struct MainView: View {
 
     @State private var columns = NavigationSplitViewVisibility.all
     @Environment(\.controlActiveState) private var activeState
-    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     public init(model: AppModel) {
         self.model = model
@@ -21,7 +20,7 @@ public struct MainView: View {
         } detail: {
             // タイトルバーの帯を出さず、詳細をウィンドウの上端から表示する。
             // サイドバーを隠している間は、左上のウィンドウボタンと重なるので帯の高さを空ける。
-            SidePaneLayout(isPresented: showsTimeline) {
+            SidePaneLayout(isPresented: model.showsTimeline) {
                 BottomPaneLayout {
                     DetailView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .foregroundStyle(model.appearance.textStyle)
@@ -30,7 +29,7 @@ public struct MainView: View {
                     ChatView(model: model)
                 }
             } side: {
-                TimelineView(model: model) { showsTimeline = false }
+                TimelineView(model: model) { model.showTimeline(false) }
             }
             .ignoresSafeArea(.container, edges: columns == .detailOnly ? [] : .top)
         }
@@ -84,8 +83,6 @@ extension View {
         } message: { Text($0) }
     }
 }
-
-enum TimelineVisibility { static let key = "showsTimeline" }
 
 /// 左右に分け、右の幅を覚えておく。ウィンドウの大きさを変えたときは、左が伸び縮みする。
 private struct SidePaneLayout<Main: View, Side: View>: View {
@@ -153,10 +150,9 @@ private struct BottomPaneLayout<Top: View, Bottom: View>: View {
 
 private struct SidebarView: View {
     let model: AppModel
-    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, drafts: model.chat.draftStates, appearance: model.appearance)
+        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, collapsed: model.collapsedRows, drafts: model.chat.draftStates, appearance: model.appearance)
             .background { if let sidebar { sidebar.ignoresSafeArea() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -168,8 +164,8 @@ private struct SidebarView: View {
                             .help("タスクの状態を再チェック")
                         Spacer()
                         if !model.problems.isEmpty { ProblemsButton(problems: model.problems) }
-                        if !showsTimeline {
-                            Button("タイムラインを表示", systemImage: "sidebar.right") { showsTimeline = true }
+                        if !model.showsTimeline {
+                            Button("タイムラインを表示", systemImage: "sidebar.right") { model.showTimeline(true) }
                                 .help("タイムラインを表示")
                         }
                     }
@@ -509,8 +505,6 @@ private struct NameSheet: View {
 
 public struct TaskMenu: Commands {
     let model: AppModel?
-    @AppStorage(TimelineVisibility.key) private var showsTimeline = true
-    @AppStorage(SectionFolding.key) private var collapsed = SectionFolding.standard
 
     public init(model: AppModel?) {
         self.model = model
@@ -529,14 +523,14 @@ public struct TaskMenu: Commands {
         }
         SidebarCommands()
         CommandGroup(after: .sidebar) {
-            Button(showsTimeline ? "タイムラインを隠す" : "タイムラインを表示") { showsTimeline.toggle() }
+            Button(model?.showsTimeline != false ? "タイムラインを隠す" : "タイムラインを表示") { model.map { $0.showTimeline(!$0.showsTimeline) } }
                 .keyboardShortcut("t", modifiers: [.command, .option])
         }
         CommandMenu("タスク") {
             Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする") { model?.toggleSelectedTask() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model?.selectedTask == nil)
-            Button("見出しをすべて開閉") { collapsed = SectionFolding.toggledAll(collapsed) }
+            Button("見出しをすべて開閉") { model?.toggleAllSections() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("再チェック") { Task { await model?.recheck() } }.keyboardShortcut("r")
             Divider()

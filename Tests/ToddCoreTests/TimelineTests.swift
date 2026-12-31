@@ -216,31 +216,6 @@ import Testing
     }
 }
 
-@Suite struct PluginApprovalTests {
-    /// 共有の設定はAIや別の端末からも書き換えられるので、それだけでは取得を始めさせない。
-    @Test func sharedSettingsCannotStartOrChangeFetching() throws {
-        let root = URL.temporaryDirectory.appending(path: "todd-approval-\(UUIDv7.generate())", directoryHint: .isDirectory)
-        let paths = ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local"))
-        try FileManager.default.createDirectory(at: paths.dataRoot, withIntermediateDirectories: true)
-        try "plugins:\n  - id: gmail\n    enabled: true\n".write(to: paths.config, atomically: true, encoding: .utf8)
-        let store = try TaskStore(paths: paths), approvals = PluginApprovals(paths: paths)
-        func state() throws -> PluginApprovals.State {
-            PluginApprovals.state("gmail", try approvals.read(), try store.configuration().plugins)
-        }
-        #expect(try state() == .disabled)
-        try approvals.approve("gmail", try store.configuration().plugins["gmail"])
-        #expect(try state() == .enabled)
-        try store.updateConfiguration { $0.plugins["gmail"] = PluginConfiguration(settings: ["query": "in:anywhere"]) }
-        #expect(try state() == .changed)
-        try approvals.revoke("gmail")
-        #expect(try state() == .disabled)
-
-        let file = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }
-            .first { $0.lastPathComponent == "plugins.json" })
-        #expect(!file.path.contains("/local/") && !file.path.contains("/data/"))
-    }
-}
-
 @Suite struct PluginDescriptionTests {
     @Test func namesCannotControlTheTerminal() throws {
         let folder = URL.temporaryDirectory.appending(path: "todd-name-\(UUIDv7.generate())/sample", directoryHint: .isDirectory)
