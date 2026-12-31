@@ -321,3 +321,153 @@ import Testing
         #expect(error?.message.contains("gws auth login") == true)
     }
 }
+
+/// 同梱のGitHubプラグインを、`gh` の代わりのスクリプトで動かす。
+@Suite struct GitHubPluginTests {
+    let root = URL.temporaryDirectory.appending(path: "todd-github-\(UUIDv7.generate())", directoryHint: .isDirectory)
+    let store: TimelineStore
+    let plugin: Plugin
+    let environment: [String: String]
+
+    init() throws {
+        let manager = FileManager.default
+        let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let folder = root.appending(path: "plugins/github", directoryHint: .isDirectory), bin = root.appending(path: "bin")
+        try manager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.createDirectory(at: bin, withIntermediateDirectories: true)
+        try manager.copyItem(at: repository.appending(path: "Plugins/github"), to: folder)
+        let built = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "github-plugin")
+        try manager.copyItem(at: built, to: folder.appending(path: "github-plugin"))
+        plugin = try Plugin(folder: folder)
+        store = try TimelineStore(paths: ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local")))
+        environment = ["PATH": "\(bin.path):/usr/bin:/bin"]
+    }
+
+    private final class Marker {}
+
+    private func subject(_ number: Int, _ events: String = "", type: String = "PullRequest", age: TimeInterval = 60) -> String {
+        """
+        {"__typename":"\(type)","number":\(number),"title":"件名 \(number)","url":"https://github.com/o/r/issues/\(number)",
+        "updatedAt":"\(Date(timeIntervalSinceNow: -age).formatted(.iso8601))","bodyText":"本文","author":{"login":"author"},
+        "repository":{"nameWithOwner":"o/r"},"timelineItems":{"nodes":[\(events)]}}
+        """
+    }
+
+    /// `pages` を順に返す `gh`。queryを除いた引数を1行ずつ記録する。
+    private func setPages(_ pages: [[String]], errors: String = "", status: Int = 0) throws {
+        for (index, nodes) in pages.enumerated() {
+            let next = index + 1 < pages.count
+            try """
+                {"data":{"search":{"pageInfo":{"hasNextPage":\(next),"endCursor":"p\(index + 1)"},"nodes":[\(nodes.joined(separator: ","))]}}\(errors)}
+                """.write(to: root.appending(path: "p\(index).json"), atomically: true, encoding: .utf8)
+        }
+        try setScript("""
+            page=p0
+            for argument in "$@"; do case "$argument" in page=*) page=${argument#page=} ;; esac; done
+            cat '\(root.path)'/$page.json; exit \(status)
+            """)
+    }
+
+    private func setScript(_ script: String) throws {
+        let gh = root.appending(path: "bin/gh")
+        try """
+            #!/bin/sh
+            for argument in "$@"; do case "$argument" in query=*) ;; *) printf '%s ' "$argument" ;; esac; done >> '\(root.path)/log'
+            echo >> '\(root.path)/log'
+            \(script)
+            """.write(to: gh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+    }
+
+    private func calls() throws -> [String] {
+        try String(contentsOf: root.appending(path: "log"), encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
+    private func fetch(_ settings: [String: String] = [:]) throws {
+        try store.fetch(plugin, PluginConfiguration(settings: settings), environment: environment, force: true)
+    }
+
+    @Test func showsTheLatestEvent() throws {
+        let merged = #"{"__typename":"MergedEvent","actor":{"login":"m"}},{"__typename":"ClosedEvent","actor":{"login":"m"}}"#
+        let review = #"{"__typename":"PullRequestReview","state":"CHANGES_REQUESTED","bodyText":"","author":{"login":"r"},"comments":{"nodes":[{"bodyText":"ここ"}]}}"#
+        let pending = #"{"__typename":"PullRequestReview","state":"PENDING","bodyText":"書きかけ","author":{"login":"me"}}"#
+        let commit = #"{"__typename":"PullRequestCommit","commit":{"messageHeadline":"fix","author":{"name":"n","user":null}}}"#
+        let comment = #"{"__typename":"IssueComment","bodyText":"こんにちは","author":null}"#
+        try setPages([[
+            subject(1, merged), subject(2, "\(review),\(pending)"), subject(3, commit), subject(4, comment, type: "Issue"), subject(5, type: "Issue"), "null",
+        ]])
+        try fetch()
+        let entries = Dictionary(uniqueKeysWithValues: try store.entries().map { ($0.title, $0) })
+        #expect(entries.count == 5)
+        #expect(entries["件名 1"]?.summary == "o/r#1(PR) マージ" && entries["件名 1"]?.author == "m")
+        #expect(entries["件名 2"]?.summary == "o/r#2(PR) 変更を依頼\nここ" && entries["件名 2"]?.author == "r")
+        #expect(entries["件名 3"]?.summary == "o/r#3(PR) コミットを追加\nfix" && entries["件名 3"]?.author == "n")
+        #expect(entries["件名 4"]?.summary == "o/r#4(Issue) コメント\nこんにちは" && entries["件名 4"]?.author == nil)
+        #expect(entries["件名 5"]?.summary == "o/r#5(Issue) 作成\n本文" && entries["件名 5"]?.author == "author")
+        #expect(entries["件名 5"]?.url == "https://github.com/o/r/issues/5")
+    }
+
+    @Test func movesUpdatedOnesToTheTop() throws {
+        try setPages([[subject(1, age: 60), subject(2, age: 7200)]])
+        try fetch()
+        #expect(try store.entries().map(\.title) == ["件名 1", "件名 2"])
+        let id = try #require(try store.entries().last?.id)
+        try setPages([[subject(2, age: 0), subject(1, age: 60)]])
+        try fetch()
+        #expect(try store.entries().map(\.title) == ["件名 2", "件名 1"])
+        #expect(try store.entries().first?.id == id)
+    }
+
+    @Test func readsEveryPageAndThenOnlyRecentUpdates() throws {
+        try setPages([[subject(1)], [subject(2)], [subject(3)]])
+        try fetch()
+        #expect(try store.entries().count == 3)
+        let first = try calls()
+        #expect(first.count == 3 && !first[0].contains("page=") && first[1].contains("page=p1") && first[2].contains("page=p2"))
+        // ページの途中で条件が変わると、続きの位置がずれる。
+        func since(_ call: String) throws -> Date {
+            try Date(String(try #require(call.firstMatch(of: /updated:>=(\S+)/)).1), strategy: .iso8601)
+        }
+        #expect(try since(first[0]) == since(first[2]))
+        #expect(try abs(since(first[0]).timeIntervalSinceNow + 30 * 24 * 3600) < 60)
+        try setPages([[]])
+        try fetch()
+        #expect(try abs(since(#require(calls().last)).timeIntervalSinceNow + 24 * 3600) < 60)
+    }
+
+    @Test func passesTheHostAndQueryToGh() throws {
+        try setPages([[]])
+        try fetch()
+        #expect(try calls().last?.contains("api graphql --hostname github.com ") == true)
+        #expect(try calls().last?.contains("search=(involves:@me OR review-requested:@me) updated:>=") == true)
+
+        try fetch(["host": "ghe.example.com", "query": "author:@me"])
+        #expect(try calls().last?.contains("--hostname ghe.example.com ") == true)
+        // 接続先を変えたら、30日前から取り直す。
+        let start = Date(timeIntervalSinceNow: -30 * 24 * 3600).formatted(.iso8601).prefix(10)
+        #expect(try calls().last?.contains("search=(author:@me) updated:>=\(start)") == true)
+
+        let count = try calls().count
+        for host in ["https://ghe.example.com", "--help", "a b"] {
+            #expect(throws: ToddError.self) { try fetch(["host": host]) }
+        }
+        #expect(try calls().count == count)
+    }
+
+    @Test func explainsFailures() throws {
+        for (script, reason) in [
+            ("exit 4", "gh auth login --hostname ghe.example.com"),
+            ("echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1", "gh auth login --hostname ghe.example.com"),
+            (#"echo '{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}'; exit 1"#, "利用上限"),
+            ("echo 'error connecting to ghe.example.com' >&2; exit 1", "error connecting"),
+        ] {
+            try setScript(script)
+            let error = #expect(throws: ToddError.self) { try fetch(["host": "ghe.example.com"]) }
+            #expect(error?.message.contains(reason) == true)
+        }
+        // 一部の組織だけ読めないときは、読めた分を使う。
+        try setPages([["null", subject(1)]], errors: #","errors":[{"type":"FORBIDDEN","message":"SAML"}]"#, status: 1)
+        try fetch(["host": "ghe.example.com"])
+        #expect(try store.entries().count == 1)
+    }
+}

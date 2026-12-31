@@ -22,7 +22,8 @@
 ## v0.2以降
 
 - Obsidianプラグイン
-- GitHub、JIRA、Confluence、Slackのプラグイン
+- GitHubプラグイン(実装済み。GitHub Enterpriseの実機での確認が残っている)
+- JIRA、Confluence、Slackのプラグイン
 - 他人待ちの自動判定(PRのレビュー状況など)
 
 繰り返しタスク、期限の通知、全文検索はv0.1に含めない。時期は決めていない。

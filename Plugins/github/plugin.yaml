@@ -1,0 +1,21 @@
+id: github
+name: GitHub
+version: 0.1.0
+protocolVersion: 1
+icon: arrow.triangle.pull
+executable: ./github-plugin
+requires: [gh]
+setup: GitHub CLI(https://cli.github.com)をインストールしてください
+fetchInterval: 300
+settings:
+  - key: host
+    label: ホスト
+    type: string
+    default: github.com
+  - key: query
+    label: 検索条件
+    type: string
+    default: "involves:@me OR review-requested:@me"
+links:
+  - pattern: "https://github.com/*"
+    label: GitHub
