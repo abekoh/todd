@@ -18,6 +18,8 @@ binaries=$(swift build -c "$configuration" --show-bin-path)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
 cp -f "$binaries/ToddApp" "$app/Contents/MacOS/ToddApp"
 cp -f "$binaries/todd" "$app/Contents/Helpers/todd"
+mkdir -p "$app/Contents/Resources"
+cp -f Resources/TODD.icns "$app/Contents/Resources/TODD.icns"
 rm -rf "$app/Contents/Resources/plugins"
 mkdir -p "$app/Contents/Resources/plugins"
 for plugin in gmail github hc; do
@@ -31,6 +33,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>ja</string>
     <key>CFBundleExecutable</key><string>ToddApp</string>
+    <key>CFBundleIconFile</key><string>TODD</string>
     <key>CFBundleIdentifier</key><string>dev.todd.TODD</string>
     <key>CFBundleName</key><string>TODD</string>
     <key>CFBundlePackageType</key><string>APPL</string>
