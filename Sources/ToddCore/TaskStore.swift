@@ -34,7 +34,7 @@ public final class TaskStore: Sendable {
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
 
-    public init(paths: ToddPaths, timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = { Date() }) throws {
+    public init(paths: ToddPaths, timeZone: TimeZone = .autoupdatingCurrent, now: @escaping @Sendable () -> Date = { Date() }) throws {
         self.paths = paths
         self.timeZone = timeZone
         self.now = now
@@ -59,6 +59,18 @@ public final class TaskStore: Sendable {
     }
 
     public func body(of id: String) throws -> TaskBody { try file(id).body }
+
+    /// 詳細の画面に出す内容
+    public struct Content: Equatable, Sendable {
+        /// ファイルに書かれているままのfrontmatter
+        public let frontmatter: String
+        public let body: TaskBody
+    }
+
+    public func content(of id: String) throws -> Content {
+        guard let text = try Files.readText(paths.taskFile(id)) else { throw Self.missing(id) }
+        return Content(frontmatter: TaskFile.frontmatterText(of: text), body: try TaskFile(parsing: text).body)
+    }
 
     public func backlinks(to id: String) throws -> [String] { try index.backlinks(to: id) }
 
@@ -85,6 +97,7 @@ public final class TaskStore: Sendable {
             )
             let siblings = try place(&item, in: destination, snapshot)
             var file = TaskFile(item: item, body: body)
+            log("タスクを作成した", in: &file)
             try reorder(&file, among: siblings, at: .last)
             try save(file)
             return item.id
@@ -129,14 +142,163 @@ public final class TaskStore: Sendable {
         }
     }
 
-    /// 編集画面の内容を保存する。`base` は編集を始めたときの本文で、その後にほかで変わった項目は残す。
-    public func saveBody(_ id: String, _ mine: TaskBody, base: TaskBody) throws -> TaskBody {
-        var saved = mine
-        _ = try update(id) { file, _ in
-            saved = mine.merging(file.body, base: base)
-            file.body = saved
+    /// 画面で編集したfrontmatterを保存する。`base` は編集を始めたときの内容で、その後にほかで変わった項目は残す。
+    @discardableResult
+    public func saveFrontmatter(_ id: String, _ text: String, base: String) throws -> TaskItem {
+        try update(id) { file, snapshot in
+            let old = file.item
+            try file.applyFrontmatter(text, base: base)
+            let new = file.item
+            _ = try Self.validTitle(new.title)
+            // 完了の操作と同じ条件を満たさなければ、親と子の状態が食い違う。
+            if !old.isDone, new.isDone, snapshot.subtasks(of: id).contains(where: { !$0.isDone }) {
+                throw ToddError(.invalidInput, "未完了のサブタスクがあります。「Done」のボタンで完了にしてください")
+            }
+            if old.isDone, !new.isDone, snapshot.parent(of: old)?.isDone == true {
+                throw ToddError(.invalidInput, "親のタスクが完了しています。先に親の完了を取り消してください")
+            }
+            if new.parent != nil, new.group != nil {
+                throw ToddError(.invalidInput, "サブタスクは親と同じグループに入るので、groupは指定できません")
+            }
+        }
+    }
+
+    // MARK: ログ
+
+    /// ログに1行加える。`from` は、操作が行われた場所。
+    @discardableResult
+    public func addLog(_ id: String, from: String, _ detail: String) throws -> TaskItem {
+        let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !detail.isEmpty, detail.count <= 500 else {
+            throw ToddError(.invalidInput, "ログは1文字以上500文字以内で書いてください")
+        }
+        return try update(id) { file, _ in try file.body.appendLog(entry(from, detail)) }
+    }
+
+    private func entry(_ from: String, _ detail: String) -> LogEntry {
+        LogEntry(timestamp: Timestamp.log(now(), timeZone: timeZone), from: from, detail: detail)
+    }
+
+    /// TODDの操作を記録する。本文が壊れていて書けなくても、操作そのものは続ける。
+    private func log(_ detail: String, in file: inout TaskFile) { try? file.body.appendLog(entry("TODD", detail)) }
+
+    /// 完了と置き場所の変化を記録する。並べ替えは記録しない。
+    private func logTransition(from old: TaskItem, in file: inout TaskFile, _ snapshot: TaskSnapshot) {
+        let new = file.item
+        if old.isDone != new.isDone {
+            log(new.isDone ? "完了にした" : "完了を取り消した", in: &file)
+        } else if new.parent != old.parent, let parent = snapshot.parent(of: new) {
+            log("「\(parent.title)」のサブタスクにした", in: &file)
+        } else if new.parent != old.parent || (!new.isDone && snapshot.group(of: new) != snapshot.group(of: old)) {
+            let group = snapshot.group(of: new)
+            log("\(snapshot.configuration.groups.first { $0.id == group }?.name ?? group.identifier)に移した", in: &file)
+        }
+    }
+
+    // MARK: メモ
+
+    /// 画面で編集したメモを保存し、保存した位置を返す。
+    ///
+    /// `base` は編集を始めたときのメモで、ほかでメモが増減していても、同じものを探して書き換える。
+    /// 途中に `---` があれば、そこから後ろを次のメモに分け、最後のメモの位置を返す。
+    public func saveMemo(_ id: String, _ text: String, base: TaskMemo, at index: Int) throws -> Int {
+        let parts = try TaskBody.memos(in: text)
+        var saved = index
+        try editMemos(id) { memos in
+            let isSame = { (memo: TaskMemo) in memo.title == base.title && memo.isAIGenerated == base.isAIGenerated }
+            let target = memos.indices.contains(index) && memos[index] == base ? index
+                : memos.firstIndex(of: base)
+                ?? (memos.indices.contains(index) && isSame(memos[index]) ? index : memos.firstIndex(where: isSame))
+            if let target {
+                memos.replaceSubrange(target...target, with: parts)
+                saved = target + parts.count - 1
+            } else {
+                memos += parts
+                saved = memos.count - 1
+            }
         }
         return saved
+    }
+
+    /// オーナーのメモを末尾に加え、その位置を返す。
+    public func addMemo(_ id: String) throws -> Int {
+        var added = 0
+        try editMemos(id) { memos in
+            let titles = Set(memos.compactMap(\.title))
+            var number = memos.count { !$0.isAIGenerated } + 1
+            while titles.contains("Memo \(number)") { number += 1 }
+            memos.append(TaskMemo("# Memo \(number)"))
+            added = memos.count - 1
+        }
+        return added
+    }
+
+    /// メモを消す。`memo` は画面に出していた内容で、ほかで変わっていれば消さない。
+    public func deleteMemo(_ id: String, _ memo: TaskMemo, at index: Int) throws {
+        try editMemos(id) { memos in
+            guard index > 0 else { throw ToddError(.invalidInput, "先頭のメモは消せません") }
+            guard memos.indices.contains(index), memos[index] == memo else {
+                throw ToddError(.failed, "メモがほかで変わっています。内容を確かめてから、もう一度消してください")
+            }
+            memos.remove(at: index)
+        }
+    }
+
+    /// `index` のメモを `destination` の位置へ動かす。先頭のメモは動かさない。
+    public func moveMemo(_ id: String, _ memo: TaskMemo, from index: Int, to destination: Int) throws {
+        try editMemos(id) { memos in
+            guard index > 0, destination > 0, memos.indices.contains(index), memos.indices.contains(destination), memos[index] == memo else {
+                throw ToddError(.failed, "メモを動かせませんでした")
+            }
+            memos.insert(memos.remove(at: index), at: destination)
+        }
+    }
+
+    /// AIがメモを書く。同じ題のメモがあれば置き換える。
+    ///
+    /// `ownedByOwner` なら、オーナーのメモを書き換える。このとき、メモを新しくは作らない。
+    @discardableResult
+    public func writeMemo(_ id: String, title: String, content: String, ownedByOwner: Bool = false) throws -> TaskItem {
+        let title = title.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, title.count <= 100, !title.contains(where: \.isNewline) else {
+            throw ToddError(.invalidInput, "メモの題は、空でない1行で指定してください")
+        }
+        guard try TaskBody.memos(in: content).count == 1 else {
+            throw ToddError(.invalidInput, "メモの中では「---」を使えません。次のメモとの区切りになります。線を引くには「***」を使ってください")
+        }
+        return try editMemos(id) { memos in
+            let index = memos.firstIndex { $0.title == title && $0.isAIGenerated != ownedByOwner }
+            if ownedByOwner {
+                guard let index else { throw ToddError(.notFound, "オーナーのメモが見つかりません: \(title)") }
+                let body = TaskBody.trimmed(content)
+                memos[index] = TaskMemo(body.hasPrefix("# ") ? body : "# \(title)\n\n\(body)")
+                guard !memos[index].isAIGenerated else { throw ToddError(.invalidInput, "オーナーのメモには \(TaskMemo.aiTag) を付けられません") }
+            } else {
+                let memo = TaskMemo(aiTitle: title, content: content)
+                if let index { memos[index] = memo } else { memos.append(memo) }
+            }
+        }
+    }
+
+    /// AIが書いたメモを消す。
+    @discardableResult
+    public func deleteAIMemo(_ id: String, title: String) throws -> TaskItem {
+        try editMemos(id) { memos in
+            guard let index = memos.firstIndex(where: { $0.title == title && $0.isAIGenerated }) else {
+                throw ToddError(.notFound, "AIが書いたメモが見つかりません: \(title)")
+            }
+            memos.remove(at: index)
+        }
+    }
+
+    @discardableResult
+    private func editMemos(_ id: String, _ change: (inout [TaskMemo]) throws -> Void) throws -> TaskItem {
+        try update(id) { file, _ in
+            let before = file.body.memos
+            var memos = file.body.completeMemos
+            try change(&memos)
+            if memos != before { file.body.setMemos(memos) }
+        }
     }
 
     /// 保存できなかった編集内容を、このMacのフォルダに残す。
@@ -157,12 +319,12 @@ public final class TaskStore: Sendable {
         }
     }
 
-    /// 状況のうち、1つのリポジトリの行だけを書き換える。同時に動くAIが、互いの行を消さないようにするために使う。
+    /// Statusのうち、1つのリポジトリの行だけを書き換える。同時に動くAIが、互いの行を消さないようにするために使う。
     @discardableResult
     public func setStatus(_ id: String, of repository: String, to content: String) throws -> TaskItem {
         let content = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty, !content.contains(where: \.isNewline) else {
-            throw ToddError(.invalidInput, "リポジトリごとの状況は、空でない1行で書いてください")
+            throw ToddError(.invalidInput, "リポジトリごとのStatusは、空でない1行で書いてください")
         }
         return try update(id) { file, _ in
             let repositories = file.item.workspaces.repositories
@@ -170,13 +332,13 @@ public final class TaskStore: Sendable {
                 throw ToddError(.notFound, "このタスクの作業場にないリポジトリです: \(repository)")
             }
             let prefix = "- \(TaskWorkspace.label(of: repository, among: repositories)): "
-            var lines = (file.body.section(.situation) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }
+            var lines = (file.body.section(.status) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }
             if let index = lines.firstIndex(where: { $0.hasPrefix(prefix) }) { lines[index] = prefix + content } else { lines.append(prefix + content) }
-            try file.body.setSection(.situation, to: lines.joined(separator: "\n"))
+            try file.body.setSection(.status, to: lines.joined(separator: "\n"))
         }
     }
 
-    /// 参考リンクを追加する。同じURLがすでにあれば何もしない。
+    /// リンクを追加する。同じURLがすでにあれば何もしない。
     @discardableResult
     public func addLink(_ id: String, url: String, title: String? = nil) throws -> TaskItem {
         guard let parsed = URL(string: url), parsed.scheme != nil, !url.contains(where: \.isWhitespace) else {
@@ -186,6 +348,24 @@ public final class TaskStore: Sendable {
         return try update(id) { file, _ in
             if file.body.section(.links)?.contains("](\(destination))") == true { return }
             try file.body.appendToSection(.links, "- " + TaskBody.link(url: url, title: title ?? url))
+        }
+    }
+
+    /// リンクのURLと題名を変える。
+    @discardableResult
+    public func updateLink(_ id: String, _ link: TaskBody.ReferenceLink, url: String, title: String?) throws -> TaskItem {
+        guard let parsed = URL(string: url), parsed.scheme != nil, !url.contains(where: \.isWhitespace) else {
+            throw ToddError(.invalidInput, "URLの形式が正しくありません: \(url)")
+        }
+        return try replaceLink(id, link, with: "- " + TaskBody.link(url: url, title: title ?? url))
+    }
+
+    @discardableResult
+    public func deleteLink(_ id: String, _ link: TaskBody.ReferenceLink) throws -> TaskItem { try replaceLink(id, link, with: nil) }
+
+    private func replaceLink(_ id: String, _ link: TaskBody.ReferenceLink, with line: String?) throws -> TaskItem {
+        try update(id) { file, _ in
+            guard try file.body.replaceLink(link, with: line) else { throw ToddError(.failed, "リンクがほかで変わっています。もう一度操作してください") }
         }
     }
 
@@ -229,8 +409,10 @@ public final class TaskStore: Sendable {
             // 途中で失敗しても「完了した親の下に未完了が残る」状態にならないよう、親を最後に書く。
             for target in open.map(\.id) + [id] {
                 var file = try file(target)
+                let old = file.item
                 file.item.doneAt = doneAt
                 file.item.waiting = nil
+                logTransition(from: old, in: &file, snapshot)
                 try save(file)
             }
             return id
@@ -392,6 +574,7 @@ public final class TaskStore: Sendable {
                 file.item.group = StoredGroup.later
                 file.item.order = OrderKey.between(last, nil) ?? file.item.order
                 last = file.item.order
+                if !member.isDone { log("グループが削除され、Laterに移した", in: &file) }
                 try save(file)
             }
             try changeConfiguration { $0.groups.removeAll { $0.id == id } }
@@ -502,9 +685,11 @@ public final class TaskStore: Sendable {
     private func update(_ id: String, _ change: (inout TaskFile, TaskSnapshot) throws -> Void) throws -> TaskItem {
         try write { snapshot in
             var file = try file(id)
-            let before = try file.serialized()
+            let before = try file.serialized(), old = file.item
             try change(&file, snapshot)
-            if try file.serialized() != before { try save(file) }
+            guard try file.serialized() != before else { return id }
+            logTransition(from: old, in: &file, snapshot)
+            try save(file)
             return id
         }
     }

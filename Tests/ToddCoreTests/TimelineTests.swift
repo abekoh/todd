@@ -140,7 +140,7 @@ import Testing
         #expect(a.title == "a ]52;c;x b c](https://evil.example) \\")
         #expect(b.title == "(件名なし)" && b.url == nil)
 
-        // 件名に記号があっても、参考リンクは元の項目を指す。
+        // 件名に記号があっても、リンクは元の項目を指す。
         let tasks = try TaskStore(paths: paths)
         let task = try store.addTask(from: a, to: tasks)
         #expect(try store.resolve(a.id).task == task.id)
@@ -163,8 +163,8 @@ import Testing
         let catalog = PluginCatalog(folders: [paths.plugins])
         #expect(catalog.plugins == [good])
         #expect(catalog.problems.count == 2)
-        #expect(catalog.label(for: URL(string: "https://mail.example.com/1")!) == "Mail")
-        #expect(catalog.label(for: URL(string: "https://example.com/https://mail.example.com/")!) == nil)
+        #expect(catalog.plugin(for: URL(string: "https://mail.example.com/1")!)?.label(for: URL(string: "https://mail.example.com/1")!) == "Mail")
+        #expect(catalog.plugin(for: URL(string: "https://example.com/https://mail.example.com/")!) == nil)
         #expect(try good.settings(PluginConfiguration(settings: ["mode": "b"])) == ["mode": .string("b")])
         #expect(throws: ToddError.self) { try good.settings(PluginConfiguration(settings: ["mode": "c"])) }
     }

@@ -75,10 +75,10 @@ struct CommandLineTool: ~Copyable {
         let id = try #require(try added.object()["id"] as? String)
         #expect(try added.object()["group"] as? String == "today")
 
-        #expect(try todd.run("task", "section", String(id.suffix(8)), "状況", "--body-file", "-", input: "着手した\n").status == 0)
+        #expect(try todd.run("task", "section", String(id.suffix(8)), "Status", "--body-file", "-", input: "着手した\n").status == 0)
         #expect(try todd.run("select", id).status == 0)
         let current = try todd.run("current", "--json").object()
-        #expect((current["body"] as? String)?.contains("## 状況\n着手した\n") == true)
+        #expect((current["body"] as? String)?.contains("## Status\n着手した\n") == true)
 
         #expect(try todd.run("task", "wait", "current", "ai").status == 0)
         #expect(try todd.run("task", "list", "--waiting", "ai", "--json").array().count == 1)
@@ -155,8 +155,8 @@ struct CommandLineTool: ~Copyable {
         try todd.addTab("work", "work", task: id)
         try todd.addTab("resident", "resident")
         for tab in ["draft", "work"] {
-            #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: tab).status == 0)
-            #expect(try todd.run("task", "section", other, "状況", "--body-file", "-", input: "b", tab: tab).status == 2)
+            #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: tab).status == 0)
+            #expect(try todd.run("task", "section", other, "Status", "--body-file", "-", input: "b", tab: tab).status == 2)
             #expect(try todd.run("task", "--help", tab: tab).status == 0)
             for command in [["task", "done", id], ["task", "delete", id], ["task", "add", "--title", "x"], ["workspace", "start", id]] {
                 #expect(try todd.run(command, tab: tab).status == 2)
@@ -173,12 +173,12 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run(["workspace", "set", id] + locate, tab: "locating").status == 0)
         #expect(try todd.run(["workspace", "set", another] + locate, tab: "locating").status == 2)
         #expect(try todd.run("workspace", "unset", id, "--repository", "located", tab: "locating").status == 2)
-        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "locating").status == 2)
-        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "grill").status == 0)
+        #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: "locating").status == 2)
+        #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: "grill").status == 0)
         #expect(try todd.run("workspace", "unset", id, "--repository", "located", tab: "grill").status == 0)
         #expect(try todd.run("grill", "finish", id, tab: "locating").status == 0)
         // 記録のないタブには、狭い方の制限をかける。
-        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "unknown").status == 2)
+        #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: "unknown").status == 2)
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
     }
 
@@ -202,10 +202,22 @@ struct CommandLineTool: ~Copyable {
         func write(_ arguments: String...) throws -> Int32 {
             try todd.run(["task", "section", id] + arguments + ["--body-file", "-"], input: "x", tab: "work").status
         }
-        #expect(try write("状況", "--repository", web) == 0 && write("ログ", "--append") == 0)
-        #expect(try write("状況") == 2 && write("ログ") == 2 && write("Next Action") == 2 && write("状況", "--repository", "example.com/me/app") == 2)
+        func memo(_ title: String, _ options: String...) throws -> Int32 {
+            try todd.run(["task", "memo", "set", id, "--title", title, "--body-file", "-"] + options, input: "x", tab: "work").status
+        }
+        #expect(try write("Status", "--repository", web) == 0 && memo("Plan: web") == 0)
+        #expect(try memo("Plan") == 2 && memo("Plan: app") == 2 && memo("Memo", "--owner") == 2)
+        #expect(try todd.run("task", "log", id, "--body-file", "-", input: "設計を終えた\n", tab: "work").status == 0)
+        #expect(try todd.run("task", "log", id, "--body-file", "-", input: "頼まれた").status == 0)
+        #expect(try todd.run("task", "log", other, "--body-file", "-", input: "x", tab: "work").status == 2)
+        let shown = try todd.run("task", "show", id, "--json").object()
+        #expect((shown["memos"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Memo", "Plan: web"])
+        // 場所と、担当のリポジトリの名前は、AIに書かせずに付ける。
+        let body = try #require(shown["body"] as? String)
+        #expect(body.contains(" | hc | web: 設計を終えた |") && body.contains(" | TODD | 頼まれた |"))
+        #expect(try write("Status") == 2 && write("Logs") != 0 && write("Next Action") == 2 && write("Status", "--repository", "example.com/me/app") == 2)
         #expect(try todd.run("workspace", "unset", id, "--repository", "web").status == 0)
-        #expect(try write("Next Action") == 0)
+        #expect(try write("Next Action") == 0 && write("Logs") != 0 && memo("Plan") == 0)
     }
 
     @Test func workspacesNeedTheApp() throws {

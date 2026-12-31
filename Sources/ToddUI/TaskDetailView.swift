@@ -1,0 +1,467 @@
+import AppKit
+import SwiftUI
+import ToddCore
+
+/// タスクの詳細。左に固定項目、右にメモを、同じ幅で並べる。
+struct TaskDetailView: View {
+    let model: AppModel
+    let item: TaskItem
+
+    var body: some View {
+        HStack(spacing: 0) {
+            FixedSections(model: model, item: item)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { TimelineDropArea { model.addLink(entry: $0) } }
+            Divider()
+            MemoTabs(model: model)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxHeight: .infinity)
+        // 本文のリンクと同じく、安全な種類だけを開く。
+        .environment(\.openURL, OpenURLAction { model.openLink($0); return .handled })
+    }
+}
+
+/// 見出しの開閉。どのタスクでも同じ状態にし、このMacに覚えておく。
+enum SectionFolding {
+    static let key = "collapsedSections"
+    static let frontmatter = "Frontmatter"
+    static let standard = frontmatter
+
+    static func contains(_ collapsed: String, _ name: String) -> Bool { names(collapsed).contains(name) }
+
+    static func toggled(_ collapsed: String, _ name: String) -> String {
+        joined(names(collapsed).symmetricDifference([name]))
+    }
+
+    /// 1つでも開いていればすべて閉じ、そうでなければ開く。Frontmatterは、ふだん使わないので変えない。
+    static func toggledAll(_ collapsed: String) -> String {
+        let all = Set(FixedSection.allCases.map(\.rawValue)), names = names(collapsed)
+        return joined(all.isSubset(of: names) ? names.subtracting(all) : names.union(all))
+    }
+
+    private static func names(_ collapsed: String) -> Set<String> { Set(collapsed.split(separator: ",").map(String.init)) }
+    private static func joined(_ names: Set<String>) -> String { names.sorted().joined(separator: ",") }
+}
+
+private struct FixedSections: View {
+    let model: AppModel
+    let item: TaskItem
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                FoldingSection(name: SectionFolding.frontmatter) { FrontmatterField(editor: model.editor, appearance: model.appearance) }
+                ForEach(FixedSection.allCases, id: \.self) { section in
+                    FoldingSection(name: section.rawValue) { content(section) }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder private func content(_ section: FixedSection) -> some View {
+        switch section {
+        case .links: LinkList(model: model, task: item.id).id(item.id)
+        case .logs: LogTable(entries: model.editor.logs)
+        case .context, .goal, .status, .nextAction:
+            if let pane = model.editor.sections[section] { PaneField(pane: pane, prompt: section.prompt, appearance: model.appearance) }
+        }
+    }
+}
+
+private extension FixedSection {
+    var prompt: String {
+        switch self {
+        case .context: "背景や前提"
+        case .goal: "何ができたら完了か"
+        case .status: "終わったこと、残っていること、詰まっていること"
+        case .nextAction: "次にすること"
+        case .links, .logs: ""
+        }
+    }
+}
+
+private struct FoldingSection<Content: View>: View {
+    let name: String
+    @ViewBuilder let content: Content
+    @AppStorage(SectionFolding.key) private var collapsed = SectionFolding.standard
+
+    var body: some View {
+        let isOpen = !SectionFolding.contains(collapsed, name)
+        VStack(alignment: .leading, spacing: 6) {
+            Button { collapsed = SectionFolding.toggled(collapsed, name) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
+                    Text(name).font(.headline)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(isOpen ? "開いています" : "閉じています")
+            if isOpen { content.padding(.leading, 17) }
+        }
+    }
+}
+
+// MARK: 編集欄
+
+/// 内容に合わせて高さが変わる編集欄
+private struct PaneField: View {
+    let pane: TextPane
+    var prompt = ""
+    let appearance: AppearanceConfiguration
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            GrowingPane(pane: pane, revision: pane.revision)
+                .background(alignment: .topLeading) {
+                    if pane.isEmpty { Text(prompt).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 7).accessibilityHidden(true) }
+                }
+                .background(.quinary, in: .rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(pane.error == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color(nsColor: appearance.attention))) }
+            PaneError(pane: pane, appearance: appearance)
+        }
+    }
+}
+
+private struct PaneError: View {
+    let pane: TextPane
+    let appearance: AppearanceConfiguration
+
+    var body: some View {
+        if let error = pane.error {
+            Label("保存していません。\(error)", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout).foregroundStyle(Color(nsColor: appearance.attention)).textSelection(.enabled)
+        }
+    }
+}
+
+private struct FrontmatterField: View {
+    let editor: EditorController
+    let appearance: AppearanceConfiguration
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PaneField(pane: editor.frontmatter, appearance: appearance)
+            HStack {
+                Text("欄を離れるか、⌘Sを押すと保存します。\(TaskFile.managedKeys.filter { $0 != "deletedAt" }.joined(separator: "、"))は変えられません。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if editor.frontmatter.error != nil {
+                    Spacer()
+                    Button("元に戻す") { editor.revertFrontmatter() }.controlSize(.small)
+                }
+            }
+        }
+    }
+}
+
+private struct GrowingPane: NSViewRepresentable {
+    let pane: TextPane
+    /// 内容が変わったときに、高さを測り直させる。
+    let revision: Int
+
+    func makeNSView(context: Context) -> NSTextView { pane.textView }
+    func updateNSView(_ view: NSTextView, context: Context) { view.invalidateIntrinsicContentSize() }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return CGSize(width: width, height: pane.height(width: width))
+    }
+}
+
+struct ScrollingPane: NSViewRepresentable {
+    let pane: TextPane
+
+    func makeNSView(context: Context) -> NSScrollView { pane.scrollView! }
+    func updateNSView(_ view: NSScrollView, context: Context) {}
+}
+
+/// 左側のどこに落としても、タイムライン項目をLinksに加える。マウスの操作は下の欄に通す。
+private struct TimelineDropArea: NSViewRepresentable {
+    let drop: (String) -> Void
+
+    final class Area: NSView {
+        var drop: (String) -> Void = { _ in }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            guard let id = sender.draggingPasteboard.string(forType: .toddTimeline) else { return false }
+            drop(id)
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Area {
+        let view = Area()
+        view.registerForDraggedTypes([.toddTimeline])
+        return view
+    }
+
+    func updateNSView(_ view: Area, context: Context) { view.drop = drop }
+}
+
+// MARK: Links
+
+private struct LinkList: View {
+    let model: AppModel
+    let task: String
+    @State private var editing: String?
+    @State private var isAdding = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(model.editor.links.enumerated()), id: \.offset) { _, link in
+                if editing == link.line {
+                    LinkForm(url: link.url.absoluteString, title: link.title == link.url.absoluteString ? "" : link.title, action: "変更") { url, title in
+                        model.updateLink(link, url, title: title, in: task)
+                    } close: { editing = nil }
+                } else {
+                    LinkRow(model: model, link: link) { editing = link.line } delete: { model.deleteLink(link, in: task) }
+                }
+                Divider()
+            }
+            if isAdding {
+                LinkForm(action: "追加") { model.addLink($0, title: $1, to: task) } close: { isAdding = false }
+            } else {
+                Button("リンクを追加", systemImage: "plus") { isAdding = true }
+                    .buttonStyle(.borderless).padding(.horizontal, 8).padding(.vertical, 6)
+            }
+        }
+        .background(.quinary, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+    }
+}
+
+private struct LinkRow: View {
+    let model: AppModel
+    let link: TaskBody.ReferenceLink
+    let edit: () -> Void
+    let delete: () -> Void
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { model.openLink(link.url) } label: {
+                HStack(spacing: 8) {
+                    icon.frame(width: 16, height: 16)
+                    Text(link.title).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help(link.url.absoluteString)
+            // 題名を広く見せるため、操作はマウスを載せたときだけ場所を取る。ふだんは右クリックのメニューからも使える。
+            if isHovered {
+                Group {
+                    Button("編集", systemImage: "pencil", action: edit)
+                    Button("削除", systemImage: "trash", action: delete)
+                }
+                .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("ブラウザーで開く") { model.openLink(link.url) }
+            Button("リンクをコピー") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link.url.absoluteString, forType: .string)
+            }
+            Divider()
+            Button("編集", action: edit)
+            Button("削除", action: delete)
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let plugin = model.timeline.catalog.plugin(for: link.url) {
+            Image(systemName: plugin.manifest.icon).foregroundStyle(.secondary).help(plugin.name)
+        } else if let image = model.sites.icon(for: link.url) {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                // faviconには、明るい背景を前提にした黒いものが多い。
+                .padding(1).background(colorScheme == .dark ? .white.opacity(0.85) : .clear, in: .rect(cornerRadius: 3))
+        } else {
+            Image(systemName: link.url.scheme == "mailto" ? "envelope" : "globe").foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct LinkForm: View {
+    @State var url = ""
+    @State var title = ""
+    let action: String
+    let submit: (String, String) -> Void
+    let close: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("URL", text: $url).focused($isFocused).onSubmit(perform)
+            TextField("題名(省くと自動で付きます)", text: $title).onSubmit(perform)
+            HStack {
+                Spacer()
+                Button("キャンセル", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+                Button(action, action: perform).disabled(isEmpty)
+            }
+            .controlSize(.small)
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(8)
+        .onAppear { isFocused = true }
+    }
+
+    private var isEmpty: Bool { url.allSatisfy(\.isWhitespace) }
+
+    private func perform() {
+        guard !isEmpty else { return }
+        submit(url, title)
+        close()
+    }
+}
+
+// MARK: Logs
+
+private struct LogTable: View {
+    let entries: [LogEntry]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row { Text("Timestamp") } from: { Text("From") } detail: { Text("Detail") }
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Divider()
+            if entries.isEmpty {
+                Text("まだ記録がありません").font(.callout).foregroundStyle(.tertiary).padding(8)
+            }
+            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                row {
+                    Text(entry.timestamp).monospacedDigit().foregroundStyle(.secondary)
+                } from: {
+                    Text(entry.from)
+                } detail: {
+                    Text(Self.styled(entry.detail))
+                }
+                .font(.callout)
+                .background(index.isMultiple(of: 2) ? AnyShapeStyle(.clear) : AnyShapeStyle(.quinary))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .textSelection(.enabled)
+        .background(.quinary, in: .rect(cornerRadius: 6))
+        .clipShape(.rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+    }
+
+    private func row(
+        @ViewBuilder timestamp: () -> some View, @ViewBuilder from: () -> some View, @ViewBuilder detail: () -> some View
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            timestamp().lineLimit(1).frame(width: 112, alignment: .leading)
+            from().lineLimit(1).truncationMode(.tail).frame(width: 60, alignment: .leading)
+            detail().frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+    }
+
+    /// リンクや `コード` などの、行の中の記法だけを装飾する。
+    private static func styled(_ detail: String) -> AttributedString {
+        (try? AttributedString(markdown: detail, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(detail)
+    }
+}
+
+// MARK: メモ
+
+private struct MemoTabs: View {
+    let model: AppModel
+    @State private var deleting: Int?
+    private var editor: EditorController { model.editor }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(editor.memos.enumerated()), id: \.offset) { index, memo in tab(index, memo) }
+                    }
+                }
+                .scrollIndicators(.never)
+                Button("メモを追加", systemImage: "plus") { Task { await editor.addMemo() } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("メモを追加")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+            Divider()
+            ScrollingPane(pane: editor.memo)
+            PaneError(pane: editor.memo, appearance: model.appearance).padding(8)
+        }
+        .alert(
+            "「\(deleting.map(title) ?? "")」を削除しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
+        ) { index in
+            Button("削除", role: .destructive) { Task { await editor.deleteMemo(index) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { _ in Text("メモの内容は元に戻せません。") }
+    }
+
+    private func title(_ index: Int) -> String {
+        editor.memos.indices.contains(index) ? editor.memos[index].title ?? "無題" : ""
+    }
+
+    @ViewBuilder private func tab(_ index: Int, _ memo: TaskMemo) -> some View {
+        let isSelected = index == editor.memoIndex
+        let button = Button { Task { await editor.selectMemo(index) } } label: {
+            HStack(spacing: 4) {
+                if memo.isAIGenerated { Image(systemName: "sparkles").font(.caption).foregroundStyle(.secondary) }
+                Text(memo.title ?? "無題").lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(memo.isAIGenerated ? "AIが書いたメモ" : "")
+        if index == 0 {
+            button
+        } else {
+            button
+                .draggable(MemoDrag.text(index, in: editor.document))
+                .dropDestination(for: String.self) { items, _ in
+                    guard let source = items.first.flatMap({ MemoDrag.index($0, in: editor.document) }), source != index else { return false }
+                    Task { await editor.moveMemo(source, to: index) }
+                    return true
+                }
+                .contextMenu {
+                    Button("左へ移動") { Task { await editor.moveMemo(index, to: index - 1) } }.disabled(index == 1)
+                    Button("右へ移動") { Task { await editor.moveMemo(index, to: index + 1) } }.disabled(index == editor.memos.count - 1)
+                    Divider()
+                    Button("削除", role: .destructive) {
+                        if memo.hasContent || isSelected && editor.memo.isDirty { deleting = index } else { Task { await editor.deleteMemo(index) } }
+                    }
+                }
+        }
+    }
+}
+
+/// 並べ替えで運ぶ文字列。ほかから落とされた文字と区別する。
+private enum MemoDrag {
+    private static func prefix(_ document: EditorDocument?) -> String {
+        if case .task(let id) = document { "todd-memo:\(id):" } else { "todd-memo::" }
+    }
+
+    static func text(_ index: Int, in document: EditorDocument?) -> String { prefix(document) + String(index) }
+    static func index(_ text: String, in document: EditorDocument?) -> Int? {
+        text.hasPrefix(prefix(document)) ? Int(text.dropFirst(prefix(document).count)) : nil
+    }
+}

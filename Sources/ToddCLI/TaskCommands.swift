@@ -7,7 +7,7 @@ struct TaskCommand: ParsableCommand {
         commandName: "task",
         abstract: "タスクの操作",
         subcommands: [
-            List.self, Show.self, Add.self, Edit.self, Section.self, Move.self, Done.self,
+            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Memo.self, Move.self, Done.self,
             Reopen.self, Wait.self, Link.self, Delete.self, Restore.self,
         ]
     )
@@ -161,14 +161,15 @@ struct TaskCommand: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "固定項目の1つを置き換えるか、追記する")
 
         @Argument(help: "タスク") var task: String
-        @Argument(help: "項目: 背景、ゴール、状況、Next Action、参考リンク、ログ") var section: FixedSection
+        @Argument(help: "項目: Context、Goal、Links、Status、Next Action") var section: FixedSection
         @Flag(help: "置き換えずに追記する") var append = false
-        @Option(help: "状況のうち、このリポジトリの1行だけを置き換える") var repository: String?
+        @Option(help: "Statusのうち、このリポジトリの1行だけを置き換える") var repository: String?
         @Option(help: "内容を読むファイル。- で標準入力") var bodyFile: String
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            if repository != nil, section != .situation || append { throw ValidationError("--repository は、状況の置き換えにだけ使えます") }
+            if section == .logs { throw ValidationError("Logsには todd task log で書いてください") }
+            if repository != nil, section != .status || append { throw ValidationError("--repository は、Statusの置き換えにだけ使えます") }
         }
 
         func run() throws {
@@ -180,6 +181,71 @@ struct TaskCommand: ParsableCommand {
             try context.write(
                 try context.store.setSection(id, section, to: try readInput(bodyFile), append: append), output
             )
+        }
+    }
+
+    struct Log: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Logsに1行加える", discussion: "日時と、操作が行われた場所(From)は、TODDが書きます。"
+        )
+
+        @Argument(help: "タスク") var task: String
+        @Option(help: "したことを短く書いたファイル。- で標準入力") var bodyFile: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let context = try Context()
+            let item = try context.resolve(task, try context.store.snapshot())
+            let source = try LogSource(context.store.paths, item)
+            let detail = try readInput(bodyFile).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !detail.isEmpty else { throw ToddError(.invalidInput, "ログの内容がありません") }
+            try context.write(try context.store.addLog(item.id, from: source.from, source.prefix + detail), output)
+        }
+    }
+
+    struct Memo: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "メモの操作", subcommands: [List.self, Set.self, Remove.self])
+
+        struct List: ParsableCommand {
+            static let configuration = CommandConfiguration(abstract: "メモの一覧。内容は task show で読む")
+            @Argument(help: "タスク") var task: String
+            @OptionGroup var output: OutputOptions
+
+            func run() throws {
+                let context = try Context()
+                let memos = try context.store.body(of: try context.id(task)).memos.map(MemoOutput.init)
+                try output.write(memos, text: memos.map { "\($0.title)\($0.aiGenerated ? " (AI)" : "")" }.joined(separator: "\n"))
+            }
+        }
+
+        struct Set: ParsableCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "AIのメモを書く。同じ題のメモがあれば置き換える",
+                discussion: "\(TaskMemo.aiTag) の印と見出しは自動で付きます。オーナーのメモは、頼まれたときだけ --owner を付けて書き換えてください。"
+            )
+            @Argument(help: "タスク") var task: String
+            @Option(help: "メモの題") var title: String
+            @Flag(help: "オーナーのメモを書き換える") var owner = false
+            @Option(help: "内容を読むファイル。- で標準入力") var bodyFile: String
+            @OptionGroup var output: OutputOptions
+
+            func run() throws {
+                let context = try Context()
+                let id = try context.id(task)
+                try context.write(try context.store.writeMemo(id, title: title, content: try readInput(bodyFile), ownedByOwner: owner), output)
+            }
+        }
+
+        struct Remove: ParsableCommand {
+            static let configuration = CommandConfiguration(abstract: "AIが書いたメモを消す")
+            @Argument(help: "タスク") var task: String
+            @Option(help: "メモの題") var title: String
+            @OptionGroup var output: OutputOptions
+
+            func run() throws {
+                let context = try Context()
+                try context.write(try context.store.deleteAIMemo(try context.id(task), title: title), output)
+            }
         }
     }
 
@@ -269,7 +335,7 @@ struct TaskCommand: ParsableCommand {
     }
 
     struct Link: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "参考リンクを追加する")
+        static let configuration = CommandConfiguration(abstract: "Linksに追加する")
 
         @Argument(help: "タスク") var task: String
         @Option(help: "URL") var url: String
@@ -315,18 +381,38 @@ struct TaskCommand: ParsableCommand {
     }
 }
 
+struct MemoOutput: Encodable {
+    let title: String, aiGenerated: Bool, text: String
+
+    init(_ memo: TaskMemo) { (title, aiGenerated, text) = (memo.title ?? "", memo.isAIGenerated, memo.text) }
+}
+
+/// ログのFromと、内容の前に付ける名前。書いているAIの場所から決める。
+struct LogSource {
+    var from = "TODD", prefix = ""
+
+    init(_ paths: ToddPaths, _ item: TaskItem) throws {
+        guard let id = ProcessInfo.processInfo.environment["TODD_TAB_ID"], let tab = try ChatStore(paths: paths).tab(id), tab.kind == .work else { return }
+        let plugin = try TerminalSelection(paths: paths).read().plugin
+        from = PluginCatalog(paths: paths)[plugin]?.name ?? plugin
+        let repositories = item.workspaces.repositories
+        if let repository = tab.repository, repositories.count > 1 { prefix = TaskWorkspace.label(of: repository, among: repositories) + ": " }
+    }
+}
+
 enum TaskDetail {
     private struct Detail: Encodable {
         let task: TaskOutput
         let subtasks: [TaskOutput]
         let backlinks: [String]
         let body: String
+        let memos: [MemoOutput]
     }
 
     static func write(_ item: TaskItem, _ snapshot: TaskSnapshot, _ store: TaskStore, _ output: OutputOptions) throws {
         let task = TaskOutput(item, snapshot, store)
         let subtasks = snapshot.subtasks(of: item.id)
-        let body = try store.body(of: item.id).text
+        let content = try store.body(of: item.id), body = content.text
         var lines = ["\(item.title)", "ID: \(item.id)", "種類: \(item.type)", "グループ: \(task.groupName)"]
         if let parent = snapshot.parent(of: item) { lines.append("親: \(parent.line)") }
         if let waiting = item.waiting { lines.append("待ち状態: \(waiting.label)") }
@@ -336,7 +422,7 @@ enum TaskDetail {
         try output.write(
             Detail(
                 task: task, subtasks: subtasks.map { TaskOutput($0, snapshot, store) },
-                backlinks: try store.backlinks(to: item.id), body: body
+                backlinks: try store.backlinks(to: item.id), body: body, memos: content.memos.map(MemoOutput.init)
             ),
             text: lines.joined(separator: "\n") + "\n\n" + body
         )

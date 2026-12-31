@@ -145,7 +145,7 @@ import Testing
         try store.setStatus(item.id, of: "example.com/me/app", to: "始めた")
         try store.setStatus(item.id, of: "example.com/me/web", to: "調べている")
         try store.setStatus(item.id, of: "example.com/me/app", to: "終えた")
-        #expect(try store.body(of: item.id).section(.situation) == "- app: 終えた\n- web: 調べている")
+        #expect(try store.body(of: item.id).section(.status) == "- app: 終えた\n- web: 調べている")
         #expect(throws: ToddError.self) { try store.setStatus(item.id, of: "example.com/me/app", to: "a\nb") }
         #expect(throws: ToddError.self) { try store.setStatus(item.id, of: "example.com/me/none", to: "a") }
 

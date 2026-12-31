@@ -54,6 +54,36 @@ public struct TaskFile {
         "---\n" + (try frontmatter.serialized()) + "---\n" + body.text
     }
 
+    // MARK: frontmatterの編集
+
+    /// TODDが管理し、画面から直接は変えられない項目。書き換えると、タスクや作業場を見失う。
+    public static let managedKeys = ["id", "parent", "order", "workspaces", "registeredAt", "deletedAt"]
+
+    /// ファイルに書かれている、`---` で挟まれた部分。
+    static func frontmatterText(of text: String) -> String {
+        let lines = text.replacing("\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        guard let end = lines.dropFirst().firstIndex(of: "---") else { return "" }
+        return lines[1..<end].joined(separator: "\n")
+    }
+
+    /// 編集したfrontmatterのうち、`base` から変わった項目だけを取り込む。ほかで同時に変わった項目は残す。
+    mutating func applyFrontmatter(_ text: String, base: String) throws {
+        let mine = try YAMLMapping(parsing: text), base = try YAMLMapping(parsing: base)
+        let changed = (base.keys + mine.keys.filter { !base.keys.contains($0) }).filter { base[node: $0] != mine[node: $0] }
+        let managed = changed.filter(Self.managedKeys.contains)
+        guard managed.isEmpty else {
+            throw ToddError(.invalidInput, "TODDが管理する項目は変えられません: \(managed.joined(separator: "、"))")
+        }
+        var result = frontmatter
+        for key in changed { result[node: key] = mine[node: key] }
+        let item = try Self.readItem(result)
+        if item.group == StoredGroup.scheduled, item.scheduledOn == nil {
+            throw ToddError(.invalidInput, "groupがscheduledのときは、scheduledOnに日付が要ります")
+        }
+        if item.isDone, item.waiting != nil { throw ToddError(.invalidInput, "完了したタスクは待ち状態にできません") }
+        (frontmatter, parsedItem) = (result, item)
+    }
+
     private static func readWorkspaces(_ yaml: YAMLMapping) throws -> [TaskWorkspace] {
         switch yaml[node: "workspaces"] {
         case nil: return []

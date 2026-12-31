@@ -7,174 +7,223 @@ enum EditorDocument: Equatable, Sendable {
     case daily(LocalDate)
 }
 
-/// 編集欄と、その自動保存を受け持つ。
+/// 詳細に並ぶ編集欄の読み込みと、自動保存を受け持つ。
 ///
-/// 読み込みと保存は1つずつ順に行う。画面の文字列を変えるのは、利用者の入力と `replaceText` だけである。
+/// 読み込みと保存は1つずつ順に行う。保存するのは変わった欄だけなので、ほかの欄をAIが同時に書き換えても残る。
 @MainActor
 @Observable
-final class EditorController: NSObject {
-    private static let foldingKey = "fixedPartFolded"
+final class EditorController {
+    /// 編集できる固定項目。LinksとLogsは、文字としては編集しない。
+    static let editableSections: [FixedSection] = [.context, .goal, .status, .nextAction]
 
-    @ObservationIgnored let scrollView: NSScrollView
-    @ObservationIgnored let textView: NSTextView
+    @ObservationIgnored let sections: [FixedSection: TextPane]
+    @ObservationIgnored let frontmatter = TextPane(.frontmatter, label: "Frontmatter")
+    @ObservationIgnored let memo = TextPane(.memo, label: "メモ")
+    @ObservationIgnored let daily = TextPane(.daily, label: "Daily Note")
+    @ObservationIgnored private let panes: [TextPane]
+
     private(set) var document: EditorDocument?
-    /// 固定項目とメモの区切りがあり、開閉できるか
-    private(set) var canFold = false
-    private(set) var referenceLinks: [TaskBody.ReferenceLink] = []
-    var isFolded: Bool {
-        didSet {
-            defaults.set(isFolded, forKey: Self.foldingKey)
-            updateFolding()
-            textView.setSelectedRange(textView.selectedRange())
-        }
-    }
+    private(set) var links: [TaskBody.ReferenceLink] = []
+    private(set) var logs: [LogEntry] = []
+    private(set) var memos: [TaskMemo] = []
+    /// 開いているメモの位置
+    private(set) var memoIndex = 0
 
     /// 文字の配色
     @ObservationIgnored var appearance = AppearanceConfiguration() {
-        didSet {
-            guard appearance != oldValue else { return }
-            textView.insertionPointColor = appearance.palette == nil ? .textInsertionPointColor : appearance.accentColor ?? appearance.text
-            let link = appearance.palette == nil ? NSColor.linkColor : appearance.accentColor ?? .linkColor
-            textView.linkTextAttributes?[.foregroundColor] = link
-            restyle()
-        }
+        didSet { for pane in panes { pane.appearance = appearance } }
     }
 
     @ObservationIgnored var openTask: (String) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
+    @ObservationIgnored var dropEntry: (String) -> Void = { _ in }
     @ObservationIgnored var titleOfTask: (String) -> String? = { _ in nil }
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
 
     @ObservationIgnored private let service: TaskService
-    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let saveDelay: Duration
-    @ObservationIgnored private let undo = UndoManager()
-    /// 最後に読み書きしたファイルの内容
-    @ObservationIgnored private var saved = ""
-    /// 編集中の内容の元になった本文。保存時に、ほかでの変更と見分けるために使う。
-    @ObservationIgnored private var base = ""
-    @ObservationIgnored private(set) var isDirty = false
-    @ObservationIgnored private var concealed: [NSRange] = []
-    @ObservationIgnored private(set) var foldedLength = 0
     @ObservationIgnored private var delayedSave: Task<Void, Never>?
     @ObservationIgnored private var lastOperation: Task<Void, Never>?
 
-    init(service: TaskService, defaults: UserDefaults = .standard, saveDelay: Duration = .milliseconds(800)) {
+    init(service: TaskService, saveDelay: Duration = .milliseconds(800)) {
         self.service = service
-        self.defaults = defaults
         self.saveDelay = saveDelay
-        isFolded = defaults.bool(forKey: Self.foldingKey)
-
-        textView = NSTextView(usingTextLayoutManager: true)
-        scrollView = NSScrollView()
-        super.init()
-
-        textView.delegate = self
-        textView.textContentStorage?.delegate = self
-        textView.isRichText = false
-        textView.importsGraphics = false
-        textView.allowsUndo = true
-        textView.isEditable = false
-        textView.usesFindBar = true
-        textView.isIncrementalSearchingEnabled = true
-        // 「---」や引用符が別の文字に変わると、Markdownとして読めなくなる。
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
-        textView.isAutomaticLinkDetectionEnabled = false
-        textView.textContainerInset = NSSize(width: 16, height: 12)
-        textView.drawsBackground = false
-        textView.typingAttributes = MarkdownStyler.baseAttributes(appearance)
-        textView.minSize = .zero
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        textView.isVerticallyResizable = true
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel("本文")
-
-        scrollView.documentView = textView
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = false
+        sections = Dictionary(uniqueKeysWithValues: Self.editableSections.map { ($0, TextPane(.section($0), label: $0.rawValue)) })
+        panes = [frontmatter] + Self.editableSections.compactMap { [sections] in sections[$0] } + [memo, daily]
+        for pane in panes {
+            pane.openLink = { [weak self] in self?.open(link: $0) }
+            if pane.scrollView == nil { pane.textView.dropEntry = { [weak self] in self?.dropEntry($0) } }
+            // 書きかけのYAMLを保存すると、タスクが別の場所へ動くことがあるので、欄を離れるまで待つ。
+            if pane.kind == .frontmatter {
+                pane.ended = { [weak self] in Task { await self?.saveFrontmatter() } }
+            } else {
+                pane.changed = { [weak self] in self?.scheduleSave() }
+            }
+        }
     }
 
-    // MARK: 読み込みと保存
+    var isDirty: Bool { panes.contains(where: \.isDirty) }
+
+    private func open(link url: URL) {
+        if url.scheme == MarkdownStyler.taskLinkScheme {
+            openTask(String(url.absoluteString.dropFirst(MarkdownStyler.taskLinkScheme.count + 1)))
+        } else {
+            openLink(url)
+        }
+    }
+
+    // MARK: 読み込み
+
+    private enum Content: Sendable {
+        case task(TaskStore.Content)
+        case daily(String)
+        case none
+    }
 
     /// 編集中の内容を保存してから、別の文書を開く。
     func open(_ document: EditorDocument?) async {
         await enqueue { [self] in
             guard document != self.document else { return }
-            finishComposition()
-            textView.isEditable = false
-            await save()
+            delayedSave?.cancel()
+            for pane in panes {
+                pane.finishComposition()
+                pane.textView.isEditable = false
+            }
+            await save(panes)
             // 保存できなかった内容は、別の文書で上書きする前に退避する。
             if isDirty { await rescue() }
             // 読み終えるまで前の文書のままにし、文書と表示中の本文が食い違う時間を作らない。
-            var opened = document
+            var opened = document, content = Content.none
             do {
-                saved = try await read(document)
+                content = try await read(document)
             } catch {
-                saved = ""
                 opened = nil
                 reportError(error)
             }
             self.document = opened
-            undo.removeAllActions()
-            isDirty = false
-            replaceText(with: withCurrentLabels(saved))
-            base = textView.string
-            textView.setSelectedRange(NSRange(location: 0, length: 0))
-            textView.scroll(.zero)
-            textView.isEditable = self.document != nil
+            (memoIndex, memo.source) = (0, "")
+            show(content) { $0.load(source: $1, display: $2) }
+            for pane in panes { pane.textView.isEditable = opened != nil }
         }
     }
 
-    /// ファイルの変更を反映する。未保存の編集があれば、次の保存のときに合わせる。
-    func reloadIfChanged() async {
-        await enqueue { [self] in
-            guard let document, !isDirty, !textView.hasMarkedText() else { return }
-            guard let current = try? await read(document), !isDirty, !textView.hasMarkedText() else { return }
-            saved = current
-            replaceText(with: withCurrentLabels(current))
-            base = textView.string
+    /// ファイルの変更を反映する。編集中の欄はそのままにする。
+    func reloadIfChanged() async { await enqueue { [self] in await reload() } }
+
+    private func reload() async {
+        guard let document, let content = try? await read(document) else { return }
+        show(content) { $0.update(source: $1, display: $2) }
+    }
+
+    private func read(_ document: EditorDocument?) async throws -> Content {
+        switch document {
+        case .task(let id): .task(try await service.perform { try $0.content(of: id) })
+        case .daily(let date): .daily(try await service.perform { try $0.dailyNote(date) })
+        case nil: .none
         }
     }
+
+    private func show(_ content: Content, _ put: (TextPane, _ source: String, _ display: String) -> Void) {
+        func fill(_ pane: TextPane, _ source: String) { put(pane, source, withCurrentLabels(source)) }
+        var body = TaskBody(""), frontmatterText = "", note = ""
+        switch content {
+        case .task(let task): (body, frontmatterText) = (task.body, task.frontmatter)
+        case .daily(let text): note = text
+        case .none: break
+        }
+        put(frontmatter, frontmatterText, frontmatterText)
+        for (section, pane) in sections { fill(pane, body.section(section) ?? "") }
+        fill(daily, note)
+
+        let links = body.referenceLinks, logs = body.logs, memos = body.completeMemos
+        if links != self.links { self.links = links }
+        if logs != self.logs { self.logs = logs }
+        // 開いているメモは、ほかで増減しても追いかける。
+        let index = position(of: TaskMemo(memo.source), in: memos)
+        if index != memoIndex { memoIndex = index }
+        if memos != self.memos { self.memos = memos }
+        fill(memo, memos[memoIndex].text)
+    }
+
+    private func position(of memo: TaskMemo, in memos: [TaskMemo]) -> Int {
+        if memos.indices.contains(memoIndex), memos[memoIndex] == memo { return memoIndex }
+        return memos.firstIndex(of: memo)
+            ?? memos.firstIndex { $0.title == memo.title && $0.isAIGenerated == memo.isAIGenerated }
+            ?? min(memoIndex, memos.count - 1)
+    }
+
+    // MARK: 保存
+
+    private func scheduleSave() {
+        delayedSave?.cancel()
+        delayedSave = Task { [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
+            guard !Task.isCancelled else { return }
+            await self?.saveIfNotComposing()
+        }
+    }
+
+    private func saveIfNotComposing() async {
+        await enqueue { [self] in
+            await save(panes.filter { $0.kind != .frontmatter && !$0.isComposing })
+        }
+    }
+
+    /// ほかの欄で変換が始まっているかもしれないので、frontmatterだけを保存する。
+    private func saveFrontmatter() async { await enqueue { [self] in await save([frontmatter]) } }
 
     /// 未保存の編集をすぐに保存する。
     func flush() async {
         await enqueue { [self] in
-            finishComposition()
-            await save()
+            delayedSave?.cancel()
+            for pane in panes { pane.finishComposition() }
+            await save(panes)
         }
     }
 
-    private func save() async {
-        delayedSave?.cancel()
-        guard isDirty, let document else { return }
-        let text = textView.string, base = base
-        isDirty = false
-        do {
-            let result = switch document {
-            case .task(let id):
-                try await service.perform { try $0.saveBody(id, TaskBody(text), base: TaskBody(base)).text }
-            case .daily(let date):
-                try await service.perform { store -> String in
-                    try store.setDailyNote(date, to: text)
-                    return text
+    private func save(_ panes: [TextPane]) async {
+        guard let document else { return }
+        var hasSaved = false
+        for pane in panes where pane.isDirty {
+            let text = pane.text
+            pane.isDirty = false
+            do {
+                try await save(pane, text, document)
+                if pane.error != nil { pane.error = nil }
+                hasSaved = true
+            } catch {
+                pane.isDirty = true
+                // 書き方の誤りは、直せるように欄の下に示す。
+                if let error = error as? ToddError, error.code == .invalidInput || pane.kind == .frontmatter {
+                    pane.error = error.message
+                } else {
+                    reportError(error)
                 }
             }
-            saved = result
-            if isDirty || textView.hasMarkedText() {
-                // 保存している間に入力が進んだ。画面の内容は、保存した時点の内容から続いている。
-                self.base = text
-            } else {
-                replaceText(with: withCurrentLabels(result))
-                self.base = textView.string
-            }
-        } catch {
-            isDirty = true
-            reportError(error)
         }
+        if hasSaved { await reload() }
+    }
+
+    private func save(_ pane: TextPane, _ text: String, _ document: EditorDocument) async throws {
+        switch (pane.kind, document) {
+        case (.section(let section), .task(let id)):
+            try await service.perform { _ = try $0.setSection(id, section, to: text) }
+        case (.frontmatter, .task(let id)):
+            let base = pane.source
+            try await service.perform { _ = try $0.saveFrontmatter(id, text, base: base) }
+        case (.memo, .task(let id)):
+            let base = TaskMemo(pane.source), index = memoIndex
+            memoIndex = try await service.perform { try $0.saveMemo(id, text, base: base, at: index) }
+            // 「---」で分けたら、カーソルのある最後のメモを開いたままにする。
+            guard try TaskBody.memos(in: text).count > 1, let current = try? TaskBody.memos(in: pane.text).last else { break }
+            pane.source = try TaskBody.memos(in: text).last!.text
+            pane.replaceText(with: current.text)
+            return
+        case (.daily, .daily(let date)):
+            try await service.perform { try $0.setDailyNote(date, to: text) }
+        default: return
+        }
+        pane.source = text
     }
 
     /// 終了前の保存。失敗したら内容を退避する。
@@ -184,8 +233,8 @@ final class EditorController: NSObject {
     }
 
     private func rescue() async {
-        let text = textView.string
-        isDirty = false
+        let text = panes.filter(\.isDirty).map(\.text).joined(separator: "\n\n---\n\n")
+        for pane in panes { pane.isDirty = false }
         do {
             let url = try await service.perform { try $0.rescue(text) }
             reportError(ToddError(.failed, "編集内容を保存できなかったため、次の場所に残しました\n\(url.path)"))
@@ -194,12 +243,72 @@ final class EditorController: NSObject {
         }
     }
 
-    private func read(_ document: EditorDocument?) async throws -> String {
-        switch document {
-        case .task(let id): try await service.perform { try $0.body(of: id).text }
-        case .daily(let date): try await service.perform { try $0.dailyNote(date) }
-        case nil: ""
+    /// 保存できないfrontmatterの編集をやめ、ファイルの内容に戻す。
+    func revertFrontmatter() {
+        frontmatter.load(source: frontmatter.source, display: frontmatter.source)
+        Task { await reloadIfChanged() }
+    }
+
+    // MARK: メモ
+
+    func selectMemo(_ index: Int) async {
+        await enqueue { [self] in
+            guard index != memoIndex, await settleMemo(), memos.indices.contains(index) else { return }
+            openMemo(index)
         }
+    }
+
+    func addMemo() async {
+        await changeMemos { store, id, _ in try store.addMemo(id) }
+    }
+
+    func deleteMemo(_ index: Int) async {
+        let opened = memoIndex
+        await changeMemos { store, id, memos in
+            guard memos.indices.contains(index) else { return opened }
+            try store.deleteMemo(id, memos[index], at: index)
+            return opened >= index ? opened - 1 : opened
+        }
+    }
+
+    func moveMemo(_ index: Int, to destination: Int) async {
+        await changeMemos { store, id, memos in
+            guard memos.indices.contains(index), index != destination else { return index }
+            try store.moveMemo(id, memos[index], from: index, to: destination)
+            return destination
+        }
+    }
+
+    /// メモの並びを変え、返された位置のメモを開く。
+    private func changeMemos(_ change: @escaping @Sendable (TaskStore, String, [TaskMemo]) throws -> Int) async {
+        await enqueue { [self] in
+            guard case .task(let id) = document, await settleMemo() else { return }
+            do {
+                // 開いていたメモを保存したあとの内容を渡す。
+                let memos = memos
+                let index = try await service.perform { try change($0, id, memos) }
+                await reload()
+                if self.memos.indices.contains(index) { openMemo(index) }
+            } catch {
+                reportError(error)
+            }
+        }
+    }
+
+    /// 開いているメモを保存する。保存できない内容が残っていれば `false` を返し、そのメモを開いたままにする。
+    private func settleMemo() async -> Bool {
+        memo.finishComposition()
+        await save([memo])
+        return !memo.isDirty
+    }
+
+    private func openMemo(_ index: Int) {
+        memoIndex = index
+        memo.load(source: memos[index].text, display: withCurrentLabels(memos[index].text))
+    }
+
+    private func withCurrentLabels(_ text: String) -> String {
+        TaskBody(text).updatingLinkLabels(titleOfTask).text
     }
 
     /// 前の操作が終わってから実行する。
@@ -211,140 +320,5 @@ final class EditorController: NSObject {
         }
         lastOperation = task
         await task.value
-    }
-
-    // MARK: 表示
-
-    private func withCurrentLabels(_ text: String) -> String {
-        TaskBody(text).updatingLinkLabels(titleOfTask).text
-    }
-
-    private func finishComposition() {
-        if textView.hasMarkedText() { textView.unmarkText() }
-    }
-
-    /// 違う部分だけを置き換え、カーソルとスクロールの位置を保つ。
-    private func replaceText(with new: String) {
-        guard let storage = textView.textStorage else { return }
-        if textView.string != new {
-            let old = Array(textView.string.utf16), target = Array(new.utf16)
-            let limit = min(old.count, target.count)
-            var prefix = 0
-            while prefix < limit, old[prefix] == target[prefix] { prefix += 1 }
-            // サロゲートペアの途中では区切らない。
-            if prefix > 0, UTF16.isLeadSurrogate(old[prefix - 1]) { prefix -= 1 }
-            var suffix = 0
-            while suffix < limit - prefix, old[old.count - 1 - suffix] == target[target.count - 1 - suffix] { suffix += 1 }
-            if suffix > 0, UTF16.isTrailSurrogate(old[old.count - suffix]) { suffix -= 1 }
-
-            let range = NSRange(location: prefix, length: old.count - prefix - suffix)
-            let replacement = String(decoding: target[prefix..<(target.count - suffix)], as: UTF16.self)
-            let selection = textView.selectedRange()
-            let shift = target.count - old.count
-            func moved(_ location: Int) -> Int {
-                if location <= range.location { return location }
-                return location >= NSMaxRange(range) ? location + shift : min(location, target.count - suffix)
-            }
-            storage.replaceCharacters(in: range, with: replacement)
-            // 取り消しの記録は、置き換える前の位置を指しているので使えなくなる。
-            undo.removeAllActions()
-            restyle()
-            let start = moved(selection.location), end = moved(NSMaxRange(selection))
-            textView.setSelectedRange(NSRange(location: start, length: max(0, end - start)))
-        } else {
-            restyle()
-        }
-    }
-
-    private func restyle() {
-        guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
-        concealed = MarkdownStyler.apply(to: storage, appearance)
-        textView.typingAttributes = MarkdownStyler.baseAttributes(appearance)
-        referenceLinks = isTask ? TaskBody(textView.string).referenceLinks : []
-        updateFolding()
-    }
-
-    private var isTask: Bool { if case .task = document { true } else { false } }
-
-    private func updateFolding() {
-        let length = isTask ? TaskBody(textView.string).fixedPartLength : nil
-        canFold = length != nil
-        let new = isFolded ? length ?? 0 : 0
-        guard new != foldedLength, let storage = textView.textStorage else { return }
-        foldedLength = new
-        // 段落を列挙し直させて、隠すかどうかの判断をやり直す。
-        textView.textContentStorage?.performEditingTransaction {
-            storage.edited(.editedAttributes, range: NSRange(location: 0, length: storage.length), changeInLength: 0)
-        }
-    }
-}
-
-extension EditorController: NSTextViewDelegate {
-    func textDidChange(_ notification: Notification) {
-        // 変換中の文字は、確定してから扱う。
-        guard !textView.hasMarkedText() else { return }
-        isDirty = true
-        restyle()
-        delayedSave?.cancel()
-        delayedSave = Task { [weak self, saveDelay] in
-            try? await Task.sleep(for: saveDelay)
-            guard !Task.isCancelled else { return }
-            await self?.saveIfNotComposing()
-        }
-    }
-
-    private func saveIfNotComposing() async {
-        await enqueue { [self] in
-            guard !textView.hasMarkedText() else { return }
-            // この処理自体が保存待ちのタスクなので、`save` による取り消しを避ける。
-            delayedSave = nil
-            await save()
-        }
-    }
-
-    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
-        range.location >= foldedLength
-    }
-
-    func textView(
-        _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
-    ) -> NSRange {
-        guard !textView.hasMarkedText() else { return new }
-        func adjusted(_ location: Int, forward: Bool) -> Int {
-            var location = max(location, foldedLength)
-            // 見えないIDの途中にカーソルを置かない。
-            if let range = concealed.first(where: { $0.location < location && location < NSMaxRange($0) }) {
-                location = forward ? NSMaxRange(range) : range.location
-            }
-            return location
-        }
-        if new.length == 0 {
-            let location = adjusted(new.location, forward: new.location >= old.location)
-            return NSRange(location: location, length: 0)
-        }
-        let start = adjusted(new.location, forward: false), end = adjusted(NSMaxRange(new), forward: true)
-        return NSRange(location: start, length: max(0, end - start))
-    }
-
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL else { return false }
-        if url.scheme == MarkdownStyler.taskLinkScheme {
-            openTask(String(url.absoluteString.dropFirst(MarkdownStyler.taskLinkScheme.count + 1)))
-        } else {
-            openLink(url)
-        }
-        return true
-    }
-
-    func undoManager(for view: NSTextView) -> UndoManager? { undo }
-}
-
-extension EditorController: @preconcurrency NSTextContentStorageDelegate {
-    func textContentManager(
-        _ manager: NSTextContentManager, shouldEnumerate element: NSTextElement,
-        options: NSTextContentManager.EnumerationOptions
-    ) -> Bool {
-        guard foldedLength > 0, let range = element.elementRange else { return true }
-        return manager.offset(from: manager.documentRange.location, to: range.location) >= foldedLength
     }
 }

@@ -86,6 +86,13 @@ public final class TimelineStore: Sendable {
         return entry
     }
 
+    /// 同じURLの項目の件名
+    public func title(of url: String) throws -> String? {
+        try queue.read {
+            try String.fetchOne($0, sql: "SELECT title FROM timeline_items WHERE url = ? ORDER BY occurredAt DESC LIMIT 1", arguments: [url])
+        }
+    }
+
     public func status(_ plugin: String) throws -> PluginStatus {
         try queue.read { try PluginStatus.fetchOne($0, key: plugin) } ?? PluginStatus(plugin: plugin)
     }

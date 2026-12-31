@@ -72,6 +72,14 @@ enum Timestamp {
         date.formatted(style(timeZone))
     }
 
+    /// ログの表に書く形式。読む場所の現地時間で、分まで書く。
+    static func log(_ date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return String(format: "%04d-%02d-%02d %02d:%02d", parts.year!, parts.month!, parts.day!, parts.hour!, parts.minute!)
+    }
+
     static func parse(_ string: String) -> Date? {
         if let date = try? Date(string, strategy: style(.gmt)) { return date }
         return try? Date(string, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
