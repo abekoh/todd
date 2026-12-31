@@ -271,8 +271,14 @@ struct SeededGenerator: RandomNumberGenerator {
         file.item.waiting = .ai
         try file.applyFrontmatter(base.replacing("type: coding", with: "type: review\nnote: 追加"), base: base)
         #expect(file.item.type == "review" && file.item.waiting == .ai && file.frontmatter["note"] == "追加")
+        let url = "https://github.com/o/r/pull/1"
+        try file.applyFrontmatter(base + "\ngithub:\n- \(url)", base: base)
+        #expect(file.item.github == [url])
+        file.item.github.append(url + "2")
+        #expect(try TaskFile(parsing: file.serialized()).item.github == [url, url + "2"])
         let before = try file.serialized()
         for (old, new) in [
+            ("type: coding", "github: [https://example.com/]"),
             ("order: a0V", "order: a1"), ("id: 0193b2c4", "id: 0193b2c5"), ("registeredAt: 2026", "registeredAt: 2025"),
             ("scheduledOn: 2026-12-12", "scheduledOn: 明日"), ("scheduledOn: 2026-12-12\n", ""), ("type: coding", "parent: x"), ("type: coding", "[")
         ] {

@@ -175,8 +175,8 @@ public final class TaskStore: Sendable {
         return try update(id) { file, _ in try file.body.appendLog(entry(from, detail)) }
     }
 
-    private func entry(_ from: String, _ detail: String) -> LogEntry {
-        LogEntry(timestamp: Timestamp.log(now(), timeZone: timeZone), from: from, detail: detail)
+    private func entry(_ from: String, _ detail: String, at date: Date? = nil) -> LogEntry {
+        LogEntry(timestamp: Timestamp.log(date ?? now(), timeZone: timeZone), from: from, detail: detail)
     }
 
     /// TODDの操作を記録する。本文が壊れていて書けなくても、操作そのものは続ける。
@@ -193,6 +193,58 @@ public final class TaskStore: Sendable {
             let group = snapshot.group(of: new)
             log("\(snapshot.configuration.groups.first { $0.id == group }?.name ?? group.identifier)に移した", in: &file)
         }
+    }
+
+    // MARK: GitHub
+
+    /// タスクで進めるIssueかPRを登録する。登録済みなら何もしない。
+    @discardableResult
+    public func addGitHub(_ id: String, url: String) throws -> TaskItem {
+        let url = try Self.validGitHub(url)
+        return try update(id) { file, _ in
+            if !file.item.github.contains(where: { GitHubLink.isSame($0, url) }) { file.item.github.append(url) }
+        }
+    }
+
+    @discardableResult
+    public func removeGitHub(_ id: String, url: String) throws -> TaskItem {
+        let url = try Self.validGitHub(url)
+        return try update(id) { file, _ in
+            guard file.item.github.contains(where: { GitHubLink.isSame($0, url) }) else { throw ToddError(.notFound, "登録されていません: \(url)") }
+            file.item.github.removeAll { GitHubLink.isSame($0, url) }
+        }
+    }
+
+    private static func validGitHub(_ url: String) throws -> String {
+        guard let url = GitHubLink.normalized(url) else {
+            throw ToddError(.invalidInput, "https://github.com/example/app/pull/12 のような、IssueかPRのURLを指定してください: \(url)")
+        }
+        return url
+    }
+
+    /// 登録したIssueとPRの出来事を、まだ書いていなければLogsに書く。`events` は、1つのIssueかPRの出来事とする。
+    ///
+    /// 登録がなくても、タスクのブランチから作られたPRなら登録する。
+    /// 書いたかどうかはLogsにある出来事のURLで見分けるので、同期しているほかのMacが書いたものとも重ならない。
+    func recordEvents(_ id: String, _ events: [ExternalEvent], from: String) throws {
+        guard let subject = events.first?.subject else { return }
+        _ = try update(id) { file, _ in
+            var details = file.body.logs.map(\.detail)
+            if !file.item.github.contains(where: { GitHubLink.isSame($0, subject) }) {
+                // 前に書いた出来事があるのに登録がなければ、オーナーが外したものなので、登録し直さない。
+                guard Self.canRegister(events, to: file.item), !details.contains(where: { $0.contains("](\(subject)#") }) else { return }
+                file.item.github.append(subject)
+            }
+            for event in events.sorted(by: { $0.occurredAt < $1.occurredAt }) where !details.contains(where: { $0.contains("](\(event.id))") }) {
+                try file.body.insertLog(entry(from, event.detail, at: event.occurredAt))
+                details.append(event.detail)
+            }
+        }
+    }
+
+    /// 同じ名前のブランチを前に使った、終わったPRは登録しない。
+    static func canRegister(_ events: [ExternalEvent], to item: TaskItem) -> Bool {
+        events.contains { $0.isMade(in: item.workspaces) } && events.contains { $0.occurredAt >= item.registeredAt }
     }
 
     // MARK: Note

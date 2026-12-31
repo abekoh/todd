@@ -16,6 +16,8 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
     public var order: String
     public var waiting: WaitingState?
     public var workspaces: [TaskWorkspace] = []
+    /// このタスクで進めるGitHubのIssueとPRのURL。参考にするだけのものは、Linksに書く。
+    public var github: [String] = []
     public var registeredAt: Date
     public var doneAt: Date?
 

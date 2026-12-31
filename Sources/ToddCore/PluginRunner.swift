@@ -12,6 +12,8 @@ struct FetchedItem: Decodable {
 
 struct FetchResult {
     let items: [FetchedItem]
+    /// Logsに書く、IssueやPRの節目の出来事
+    var events: [ExternalEvent] = []
     /// プラグインが決めた形のJSON
     let cursor: String?
     /// 1回で取りきれず、続きがあるか
@@ -36,7 +38,7 @@ enum PluginRunner {
     }
 
     static func parse(_ data: Data) throws -> FetchResult {
-        struct Response: Decodable { let items: [FetchedItem], hasMore: Bool? }
+        struct Response: Decodable { let items: [FetchedItem], events: [ExternalEvent]?, hasMore: Bool? }
         do {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
@@ -46,7 +48,7 @@ enum PluginRunner {
                 if value is NSNull { return nil }
                 return String(decoding: try JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed), as: UTF8.self)
             }
-            return FetchResult(items: response.items, cursor: cursor, hasMore: response.hasMore ?? false)
+            return FetchResult(items: response.items, events: response.events ?? [], cursor: cursor, hasMore: response.hasMore ?? false)
         } catch {
             throw ToddError(.failed, "プラグインの応答を読み取れません: \(error)")
         }

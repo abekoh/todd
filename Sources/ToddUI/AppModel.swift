@@ -86,6 +86,12 @@ public final class AppModel {
         chat.reportError = { [weak self] error in self?.report(error) }
         self.repositories.reportError = { [weak self] error in self?.report(error) }
         timeline.reportError = { [weak self] error in self?.report(error) }
+        timeline.didFetch = { [weak self] in
+            guard let self else { return }
+            let records = self.timeline.store, catalog = self.timeline.catalog
+            _ = await attempt { store in try records.recordEvents(in: store) { catalog[$0]?.name } }
+            await refresh()
+        }
         chat.openLink = { [weak self] url in self?.openLink(url) }
         chat.timelineReference = { [weak timeline] id in timeline.flatMap { timeline in timeline.entry(id).map(timeline.reference) } }
         watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in

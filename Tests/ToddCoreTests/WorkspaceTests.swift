@@ -369,7 +369,7 @@ import Testing
         func denies(_ tab: ChatTab) -> Bool { arguments(tab)[1].contains(#""Edit""#) }
         #expect(!denies(tab))
         #expect(denies(try chats.open(agent: .claude)))
-        #expect(!arguments(tab)[1].contains("Bash(todd:*)") && ["section", "log", "note set"].allSatisfy { arguments(tab)[1].contains("Bash(todd task \($0) task:*)") })
+        #expect(!arguments(tab)[1].contains("Bash(todd:*)") && ["section", "log", "note set", "github add"].allSatisfy { arguments(tab)[1].contains("Bash(todd task \($0) task:*)") })
 
         let codex = try chats.startWork("c", agent: .codex, model: "gpt-5", effort: "high")
         #expect(arguments(codex).starts(with: ["--no-daemon"]) && !arguments(codex).contains("--add-dir"))

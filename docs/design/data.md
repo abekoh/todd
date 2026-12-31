@@ -55,6 +55,8 @@ workspaces:
 - repository: github.com/example/app
   branch: feature/login
   worktree: ~/worktrees/github.com/example/app/feature-login
+github:
+- https://github.com/example/app/pull/12
 registeredAt: 2026-12-11T10:30:00+09:00
 ---
 ## Context
@@ -89,6 +91,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 | `order` | ○ | 同じグループ、または同じ親の中での並び順を表す文字列 |
 | `waiting` | | `ai`、`others`、`owner`。なければ待ちなし |
 | `workspaces` | | [作業場](#作業場の記録)のリスト |
+| `github` | | タスクで進めるGitHubのIssueとPRのURLのリスト |
 | `registeredAt` | ○ | 登録日時 |
 | `doneAt` | | 完了日時。あれば完了とみなす |
 | `deletedAt` | | 削除日時。ゴミ箱のファイルにだけ付け、同時に削除したサブタスクを一緒に戻すために使う |
@@ -105,7 +108,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 
 - 固定項目の中では `---` と、固定項目と同じ見出しを使えない。保存する前に調べ、あればエラーにする。閉じていないコードブロックも、後ろの項目を巻き込むので断る。
 - `Links` は箇条書きにする。リンクとして読めない行は、消さずに残す。
-- `Logs` は表にする。内容の `|` と `\` はエスケープし、改行は空白に置き換える。日時に時差は書かない。
+- `Logs` は表にする。内容の `|` と `\` はエスケープし、改行は空白に置き換える。日時に時差は書かない。GitHubの出来事の行では、内容のリンク先を出来事のURLにする。TODDはこのURLで、書いたかどうかを見分ける。ファイルと一緒に同期されるので、2台のMacで動かしても重ならない。
 - 最初のNoteはオーナー専用で、見出しを `# Note` とする。ファイルになければ、画面では空のNoteとして補う。
 - 先頭の見出しのすぐ下に `#ai-generated` があるNoteを、AIのNoteとみなす。Noteの題名は、最初の見出しから取る。
 
@@ -140,6 +143,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 | `timeline_items` | タイムライン項目。プラグインIDと外部IDの組を一意とする | する |
 | `timeline_marks` | お気に入り、タスクにした記録 | する |
 | `chat_tabs` | タブの種類、対象のタスクとリポジトリ、依頼、AIの種類と会話ID、モデル、終了宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
+| `plugin_events` | プラグインが知らせた、IssueやPRの節目の出来事。30日で消す | しない |
 | `plugin_cursors` | プラグインが次に取得する位置、最後に取得した時刻、失敗の回数と理由 | しない |
 | `sync_state` | 各Macの複製を最後に読み書きした時刻、内容を見分ける値、読めなかった理由 | しない |
 

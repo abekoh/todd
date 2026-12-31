@@ -44,6 +44,7 @@ public struct TaskFile {
             update("order", \.order) { YAMLMapping.scalar($0) }
             update("waiting", \.waiting) { $0.map { YAMLMapping.scalar($0.rawValue) } }
             update("workspaces", \.workspaces) { $0.isEmpty ? nil : Self.node($0, keeping: frontmatter[node: "workspaces"]) }
+            update("github", \.github) { $0.isEmpty ? nil : .sequence(Node.Sequence($0.map(YAMLMapping.scalar), Tag(.seq), .block)) }
             update("registeredAt", \.registeredAt) { YAMLMapping.plain(Timestamp.format($0)) }
             update("doneAt", \.doneAt) { $0.map { YAMLMapping.plain(Timestamp.format($0)) } }
             parsedItem = newValue
@@ -77,11 +78,27 @@ public struct TaskFile {
         var result = frontmatter
         for key in changed { result[node: key] = mine[node: key] }
         let item = try Self.readItem(result)
+        if changed.contains("github"), let invalid = item.github.first(where: { GitHubLink.normalized($0) == nil }) {
+            throw ToddError(.invalidInput, "githubには、IssueかPRのURLを書いてください: \(invalid)")
+        }
         if item.group == StoredGroup.scheduled, item.scheduledOn == nil {
             throw ToddError(.invalidInput, "groupがscheduledのときは、scheduledOnに日付が要ります")
         }
         if item.isDone, item.waiting != nil { throw ToddError(.invalidInput, "完了したタスクは待ち状態にできません") }
         (frontmatter, parsedItem) = (result, item)
+    }
+
+    private static func readGitHub(_ yaml: YAMLMapping) throws -> [String] {
+        switch yaml[node: "github"] {
+        case nil: return []
+        case .scalar?: return yaml["github"].map { [$0] } ?? []
+        case .sequence(let sequence)?:
+            return try sequence.map {
+                guard case .scalar(let scalar) = $0 else { throw ToddError(.failed, "frontmatterの github の要素を読み取れません") }
+                return scalar.string
+            }
+        default: throw ToddError(.failed, "frontmatterの github はリストで指定してください")
+        }
     }
 
     private static func readWorkspaces(_ yaml: YAMLMapping) throws -> [TaskWorkspace] {
@@ -143,6 +160,7 @@ public struct TaskFile {
             order: yaml["order"] ?? "a0",
             waiting: try optional("waiting") { WaitingState(rawValue: $0) },
             workspaces: try readWorkspaces(yaml),
+            github: try readGitHub(yaml),
             registeredAt: registeredAt,
             doneAt: try optional("doneAt", Timestamp.parse)
         )
