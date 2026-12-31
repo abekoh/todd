@@ -28,7 +28,6 @@ version: 0.1.0
 protocolVersion: 1
 icon: envelope
 iconImage: ./gmail.svg
-iconImageColored: true
 executable: ./gmail-plugin
 requires: [gws]
 fetchInterval: 300
@@ -47,8 +46,9 @@ links:
 ```
 
 - `kind` は、省くと `timeline` になる。
-- `icon` はSF Symbolsの名前で、タイムラインのタブと項目、設定画面に使う。
-- `iconImage` に、プラグインのフォルダの中にある画像(SVGなど)を指定すると、`icon` の代わりに使う。サービスのロゴを見せるためにある。ロゴの多くは着色を禁じているので、配色の色では塗らない。1色の画像とみなして、背景に合わせて黒か白で表示する。`iconImageColored: true` を付けると、元の色のまま表示する。画像を読み取れなければ `icon` を使う。
+- `icon` はSF Symbolsの名前で、タイムラインのタブと項目、設定画面、タスク詳細のLinks欄に使う。
+- `iconImage` に、プラグインのフォルダの中にある画像(SVGなど)を指定すると、`icon` の代わりに使う。サービスのロゴを見せるためにある。ロゴの多くは着色を禁じているので、配色の色では塗らない。画像はどれも1色とみなし、背景に合わせて黒か白で表示する。画像を読み取れなければ `icon` を使う。
+- `iconImage` の画像は、[simple-icons](https://github.com/simple-icons/simple-icons)から選ぶ。そこになければ、[devicon](https://github.com/devicons/devicon)の1色版(`*-plain.svg`)を使う。たとえばJiraにはsimple-iconsの `jira.svg` があるが、Slackはsimple-iconsにないので、deviconの `slack-plain.svg` を使う。画像はプラグインのフォルダに置き、SVGの先頭のコメントに出典のURLとライセンスを書く。
 - `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。設定画面でオーナーが変えた値は、有効なプラグインにはすぐに反映する。端末のプラグインには、切り替えを確認してから反映する。
 - `executable` には、プラグインのフォルダの中にある実行ファイルだけを指定できる。
 - `requires` のコマンドが見つからなければ、実行せずに失敗とする。`setup` に導入の方法を書いておくと、失敗の理由に添える。

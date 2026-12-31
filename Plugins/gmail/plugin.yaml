@@ -4,7 +4,6 @@ version: 0.1.0
 protocolVersion: 1
 icon: envelope
 iconImage: ./gmail.svg
-iconImageColored: true
 executable: ./gmail-plugin
 requires: [gws]
 fetchInterval: 300

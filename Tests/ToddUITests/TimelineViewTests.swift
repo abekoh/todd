@@ -144,28 +144,11 @@ import Testing
         return try Plugin(folder: folder)
     }
 
-    /// 多色のロゴは、元の色のまま見せる。
-    @Test func showsColoredLogosAsTheyAre() throws {
-        let logo = try #require(PluginIcon.logo(of: bundled("gmail")))
-        #expect(!logo.isTemplate && logo.size == NSSize(width: 16, height: 16))
-        let view = NSImageView(image: logo)
-        view.contentTintColor = .black
-        view.frame = NSRect(x: 0, y: 0, width: 16, height: 16)
-        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        // 左下は青、右下は緑
-        let y = bitmap.pixelsHigh * 3 / 4
-        let left = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 8, y: y)?.usingColorSpace(.sRGB))
-        let right = try #require(bitmap.colorAt(x: bitmap.pixelsWide * 7 / 8, y: y)?.usingColorSpace(.sRGB))
-        #expect(left.blueComponent > 0.8 && left.redComponent < 0.5)
-        #expect(right.greenComponent > 0.5 && right.redComponent < 0.4)
-    }
-
-    /// 1色のロゴは、配色の色で塗らずに黒か白で見せる。
-    @Test func showsLogosInBlackOrWhite() throws {
-        let plugin = try bundled("github")
+    /// ロゴは、配色の色で塗らずに黒か白で見せる。
+    @Test(arguments: ["github", "gmail"]) func showsLogosInBlackOrWhite(id: String) throws {
+        let plugin = try bundled(id)
         let entry = TimelineEntry(
-            id: "1", plugin: "github", externalId: "1", occurredAt: Date(), title: "件名", summary: "抜粋", author: "octocat",
+            id: "1", plugin: id, externalId: "1", occurredAt: Date(), title: "件名", summary: "抜粋", author: "octocat",
             url: nil, isFavorite: false, task: nil
         )
         for (name, isDark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
@@ -187,7 +170,7 @@ import Testing
             if let path = ProcessInfo.processInfo.environment["LOGO_SNAPSHOT"] {
                 let whole = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
                 cell.cacheDisplay(in: cell.bounds, to: whole)
-                try whole.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(isDark ? "dark" : "light").png"))
+                try whole.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(id)-\(isDark ? "dark" : "light").png"))
             }
         }
     }

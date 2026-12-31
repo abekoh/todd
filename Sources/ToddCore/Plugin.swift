@@ -110,10 +110,8 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
     private let kind: Kind?
     /// SF Symbolsの名前
     public let icon: String
-    /// サービスのロゴなど、`icon` の代わりに見せる画像
+    /// サービスのロゴなど、`icon` の代わりに見せる画像。1色とみなし、背景に合わせて黒か白で見せる。
     let iconImage: String?
-    /// `iconImage` を元の色のまま見せるか。省くと1色の画像とみなし、背景に合わせて黒か白で見せる。
-    public let iconImageColored: Bool?
     let executable: String
     public let requires: [String]?
     /// `requires` のコマンドがないときに見せる、導入の方法

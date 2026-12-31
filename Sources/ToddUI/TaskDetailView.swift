@@ -288,7 +288,7 @@ private struct LinkRow: View {
 
     @ViewBuilder private var icon: some View {
         if let plugin = model.timeline.catalog.plugin(for: link.url) {
-            Image(systemName: plugin.manifest.icon).foregroundStyle(.secondary).help(plugin.name)
+            PluginIcon(plugin: plugin).foregroundStyle(.secondary).help(plugin.name)
         } else if let image = model.sites.icon(for: link.url) {
             Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                 // faviconには、明るい背景を前提にした黒いものが多い。

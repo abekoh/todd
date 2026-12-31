@@ -23,7 +23,7 @@ struct PluginIcon: View {
         guard let logo = NSImage(contentsOf: url), logo.isValid, logo.size.width > 0, logo.size.height > 0 else { return nil }
         let scale = 16 / max(logo.size.width, logo.size.height)
         logo.size = NSSize(width: logo.size.width * scale, height: logo.size.height * scale)
-        logo.isTemplate = plugin.manifest.iconImageColored != true
+        logo.isTemplate = true
         logo.accessibilityDescription = plugin.name
         logos[url] = logo
         return logo
