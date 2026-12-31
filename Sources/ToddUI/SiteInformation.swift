@@ -51,7 +51,8 @@ final class SiteInformation {
     /// 手元や社内のネットワークを指すURLかどうか。IPアドレスは、公開されたものも区別せずに含める。
     /// 公開された名前が社内のアドレスを指している場合は、見分けられない。
     nonisolated static func isLocal(_ url: URL) -> Bool {
-        guard let host = url.host()?.lowercased(), !host.contains(":") else { return true }
+        // `%6c` のように書かれた名前や、IPv6のアドレスも、公開された名前とはみなさない。
+        guard let host = url.host()?.lowercased(), host.wholeMatch(of: /[a-z0-9.\-]+/) != nil else { return true }
         let labels = host.split(separator: ".")
         guard labels.count > 1, let last = labels.last else { return true }
         return last.first?.isNumber == true || ["local", "localhost", "internal", "lan", "home", "arpa"].contains(last)

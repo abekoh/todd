@@ -232,7 +232,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         _ = model.sites.icon(for: URL(string: "https://evil.example.com/?secret=1")!)
         #expect(await eventually { requests.withLock { $0 } == ["https://evil.example.com/favicon.ico"] })
         requests.withLock { $0 = [] }
-        for local in ["http://localhost:8080/", "http://192.168.1.1/", "http://127.1/", "http://[::1]/", "http://nas.local/", "http://intranet/", "http://2130706433/"] {
+        for local in ["http://localhost:8080/", "http://192.168.1.1/", "http://127.1/", "http://[::1]/", "http://nas.local/", "http://intranet/", "http://2130706433/", "http://nas.loc%61l/"] {
             #expect(SiteInformation.isLocal(URL(string: local)!))
             _ = model.sites.icon(for: URL(string: local)!)
         }
