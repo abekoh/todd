@@ -335,6 +335,8 @@ struct Doctor: ParsableCommand {
     @Flag(help: "索引を作り直してから検査する") var rebuildIndex = false
     @OptionGroup var output: OutputOptions
 
+    private static let commands = ["claude", "codex", "git", "ghq"]
+
     private struct Report: Encodable {
         let dataRoot: String
         let tasks: Int
@@ -349,7 +351,7 @@ struct Doctor: ParsableCommand {
         let snapshot = try store.snapshot()
         let problems = try store.problems()
         let required = Set(PluginCatalog(paths: store.paths).plugins.flatMap { $0.manifest.requires ?? [] })
-        let commands = (["claude", "codex"] + required.subtracting(["claude", "codex"]).sorted()).map { ($0, Self.locate($0)) }
+        let commands = (Self.commands + required.subtracting(Self.commands).sorted()).map { ($0, Self.locate($0)) }
 
         var lines = ["保存先: \(store.paths.dataRoot.path)", "タスク: \(snapshot.allItems.count)件"]
         lines += commands.map { "\($0.0): \($0.1 ?? "見つかりません")" }

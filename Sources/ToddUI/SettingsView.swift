@@ -14,6 +14,7 @@ public struct SettingsView: View {
             Tab("外観", systemImage: "paintpalette") { AppearanceSettings(model: model) }
             Tab("グループ", systemImage: "folder") { GroupSettings(model: model) }
             Tab("種類", systemImage: "tag") { TypeSettings(model: model) }
+            Tab("リポジトリ", systemImage: "externaldrive") { RepositorySettings(model: model) }
             Tab("プラグイン", systemImage: "puzzlepiece.extension") { PluginSettings(model: model) }
             Tab("同期", systemImage: "arrow.triangle.2.circlepath") { SyncSettings(model: model) }
         }
@@ -43,7 +44,7 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("使用するAI", selection: Binding { model.agent } set: { agent in model.configure { $0.agent = agent } }) {
+                Picker("既定のAI", selection: Binding { model.agent } set: { agent in model.configure { $0.agent = agent } }) {
                     ForEach(ChatAgent.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
                 Picker("日付を切り替える時刻", selection: Binding { model.configuration.dayStartHour } set: { hour in
@@ -52,13 +53,13 @@ private struct GeneralSettings: View {
                     ForEach(0..<24, id: \.self) { Text("\($0):00").tag($0) }
                 }
             } footer: {
-                Note("使用するAIは、次に始める会話と作業から変わります。")
+                Note("次に始める会話と作業から使います。作業と、「+」で追加するチャットでは、始めるときに別のAIも選べます。")
             }
             Section("データの保存先") {
                 LabeledContent {
                     Button("変更…", action: choose).disabled(!model.canChangeDataRoot)
                 } label: {
-                    Text(RepositoryApprovals.abbreviate(model.paths.dataRoot.path)).textSelection(.enabled)
+                    Text(LocalPath.abbreviate(model.paths.dataRoot.path)).textSelection(.enabled)
                     Text(
                         model.canChangeDataRoot
                             ? "このMacだけの設定です。DropboxやOneDriveの中にすると、ほかのMacと共有できます。"
@@ -70,7 +71,7 @@ private struct GeneralSettings: View {
                 ForEach(commands) { command in
                     LabeledContent {
                         if let path = command.path {
-                            Text(RepositoryApprovals.abbreviate(path)).textSelection(.enabled)
+                            Text(LocalPath.abbreviate(path)).textSelection(.enabled)
                         } else {
                             Label("見つかりません", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         }
@@ -90,7 +91,7 @@ private struct GeneralSettings: View {
             Button("変えて開き直す") { model.changeDataRoot(to: folder) }
             Button("キャンセル", role: .cancel) {}
         } message: { folder in
-            Text("\(RepositoryApprovals.abbreviate(folder.path))\n\nいまのファイルは移動しません。引き継ぐときは、先に中身をコピーしてください。")
+            Text("\(LocalPath.abbreviate(folder.path))\n\nいまのファイルは移動しません。引き継ぐときは、先に中身をコピーしてください。")
         }
     }
 
@@ -432,6 +433,51 @@ private struct TypeSheet: View {
         .padding(20)
         .frame(width: 420)
         .onAppear { if let type = request.type { (id, name, icon) = (type.id, type.name, type.icon) } }
+    }
+}
+
+// MARK: リポジトリ
+
+private struct RepositorySettings: View {
+    let model: AppModel
+    private var repositories: RepositoryController { model.repositories }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            List(repositories.items) { item in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(item.id).textSelection(.enabled)
+                        if !item.isLocal { Text("このMacにない").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Text(item.entry.summary ?? "まだ要約していません").font(.callout).foregroundStyle(.secondary)
+                    if !item.entry.technologies.isEmpty {
+                        Text(item.entry.technologies.joined(separator: "、")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let note = item.entry.note { Label(note, systemImage: "note.text").font(.callout) }
+                }
+                .padding(.vertical, 3)
+            }
+            .listStyle(.bordered)
+            if let error = repositories.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
+            }
+            HStack {
+                if repositories.isUpdating {
+                    ProgressView().controlSize(.small)
+                    if let progress = repositories.progress, progress.total > 0 { Text("\(progress.done)/\(progress.total)").monospacedDigit() }
+                } else if let message = repositories.message {
+                    Text(message).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("ファイルを開く") { NSWorkspace.shared.open(repositories.file) }.disabled(!repositories.items.contains { $0.entry.summary != nil })
+                Button("すべて要約し直す") { Task { await repositories.update(all: true) } }.disabled(repositories.isUpdating)
+                Button("更新") { Task { await repositories.update() } }.disabled(repositories.isUpdating)
+            }
+            Note("ghqで管理しているリポジトリの索引です。AIが、タスクの作業場を決めるときに読みます。「更新」では、新しいものと変わったものだけを要約します。READMEや依存の定義の抜粋を、非公開のリポジトリの分もClaudeに送ります。ファイルに note を書くと、更新しても残ります。")
+        }
+        .padding(20)
+        .task { await repositories.load() }
     }
 }
 

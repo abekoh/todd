@@ -94,6 +94,11 @@ extension Scratch {
                 esac
             done
             """
+        // オーナーのリポジトリに触れない `ghq` も置く。
+        let source = root.appending(path: "src").path, ghq = bin.appending(path: "ghq")
+        try "#!/bin/sh\nif [ \"$1\" = root ]; then echo '\(source)'; else find '\(source)' -maxdepth 4 -name .git 2>/dev/null | sed 's,/.git$,,'; fi\n"
+            .write(to: ghq, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ghq.path)
         let executable = bin.appending(path: "claude")
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
@@ -149,7 +154,9 @@ extension Scratch {
 
     private func tab(_ kind: ChatTab.Kind) -> ChatTab? { chat.tabs.first { $0.kind == kind } }
     private func type(_ text: String, _ kind: ChatTab.Kind) throws {
-        let tab = try #require(tab(kind))
+        try type(text, to: try #require(tab(kind)))
+    }
+    private func type(_ text: String, to tab: ChatTab) throws {
         // 画面につないでいないタブにも入力できるように、hcに送る。
         let agent = try #require(chat.agents[tab.id])
         try hc("send", "--force", agent.id, text)
@@ -267,11 +274,11 @@ extension Scratch {
         defer { chat.stop() }
         model.requestStart(item)
         #expect(model.startRequest?.item == item && chat.workTab(of: item.id) == nil)
-        model.startWork(item, repository: nil, model: "opus", effort: "high")
+        model.startWork(item, repositories: nil, agent: .claude, model: "opus", effort: "high")
         #expect(await eventually { chat.selectedTab?.kind == .work && chat.selectedTab?.session == "s" })
-        let folder = scratch.store.paths.workFolder(item.id).path
-        #expect(starts().contains { $0.contains("/work/\(item.id) --model opus --effort high") })
-        #expect(chat.workspaces[item.id]?.path == folder)
+        let folder = try #require(chat.workspaces[item.id]?.first?.path)
+        #expect(folder.hasPrefix(scratch.store.paths.workspaces.path) && folder.hasSuffix("_調べる"))
+        #expect(starts().contains { $0.contains("_調べる ") && $0.contains("--model opus --effort high") })
 
         try type("say", .work)
         #expect(await eventually { model.snapshot?[item.id]?.waiting == .ai })
@@ -281,16 +288,43 @@ extension Scratch {
         #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
 
         chat.clean(item.id)
-        #expect(await eventually { tab(.work) == nil && chat.workspaces.isEmpty && chat.cleaning.isEmpty })
+        #expect(await eventually { tab(.work) == nil && chat.cleaning.isEmpty })
+        // リポジトリを使わないフォルダは残す。
+        #expect(FileManager.default.fileExists(atPath: folder))
         #expect(await eventually { model.snapshot?[item.id]?.waiting == nil })
         #expect(chat.selectedTab?.kind == .resident)
+    }
+
+    @Test func choosesTheAgentForEachConversation() async throws {
+        let bin = scratch.root.appending(path: "bin")
+        try FileManager.default.copyItem(at: bin.appending(path: "claude"), to: bin.appending(path: "codex"))
+        let item = try scratch.store.add(title: "比べる")
+        await model.start()
+        defer { chat.stop() }
+        // 既定のAIがClaude Codeでも、Codexのチャットを追加できる。やり直しても変わらない。
+        chat.open(agent: .codex)
+        #expect(await eventually { tab(.manual)?.agent == .codex && tab(.manual)?.session == "s" })
+        #expect(model.agentForNewConversation(in: try #require(tab(.manual))) == .codex)
+        #expect(model.agentForNewConversation(in: try #require(tab(.resident))) == .claude)
+
+        model.startWork(item, repositories: nil, agent: .claude, model: "opus", effort: nil)
+        #expect(await eventually { tab(.work)?.session == "s" })
+        try type("exit", .work)
+        #expect(await eventually { !chat.stopped.isEmpty })
+        // 止まった作業は、別のAIでも始められる。前のAI向けのモデル名は渡さない。
+        model.requestStart(item, only: .some(nil))
+        #expect(model.startRequest?.agent == .claude)
+        model.startWork(item, repositories: nil, agent: .codex, model: nil, effort: nil)
+        #expect(await eventually { tab(.work)?.agent == .codex && tab(.work)?.session == "s" && chat.stopped.isEmpty })
+        #expect(tab(.work)?.model == nil)
+        #expect(starts().last?.contains("_比べる --no-daemon") == true && starts().last?.contains("opus") == false)
     }
 
     @Test func everyTabButTheResidentCanBeClosed() async throws {
         let item = try scratch.store.add(title: "買う")
         await model.start()
         defer { chat.stop() }
-        model.startWork(item, repository: nil, model: nil, effort: nil)
+        model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
         #expect(await eventually { chat.selectedTab?.kind == .work && chat.selectedTab?.session == "s" })
         try type("ask", .work)
         #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
@@ -299,7 +333,7 @@ extension Scratch {
         // 作業場は残り、もう一度始められる。
         #expect(await eventually { model.snapshot?[item.id]?.waiting == nil })
         #expect(chat.workspaces[item.id] != nil)
-        model.startWork(item, repository: nil, model: nil, effort: nil)
+        model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
         #expect(await eventually { tab(.work)?.session == "s" })
 
         // AIが止まったタブも閉じられる。
@@ -318,22 +352,59 @@ extension Scratch {
         #expect(await eventually { tab(.draft) == nil })
     }
 
-    @Test func asksForTheRepositoryAgainWhenItIsNotApproved() async throws {
-        let repository = scratch.root.appending(path: "repo", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
-        let parent = try scratch.store.add(title: "親", repository: repository.path)
-        let child = try scratch.store.add(title: "子", to: .parent(parent.id))
+    @Test func eachRepositoryHasItsOwnAgent() async throws {
+        let names = ["example.com/me/app", "example.com/me/web"]
+        for name in names {
+            let path = scratch.root.appending(path: "src/\(name)").path
+            for arguments in [["init", "-q", path], ["-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "a"]] {
+                let git = try Process.run(URL(filePath: "/usr/bin/git"), arguments: arguments)
+                git.waitUntilExit()
+                try #require(git.terminationStatus == 0)
+            }
+        }
+        let herdr = scratch.root.appending(path: "bin/herdr-app"), root = scratch.root.resolvingSymlinksInPath().path
+        try """
+            #!/bin/sh
+            printf '%s\\n' "$*" >> '\(root)/herdr'
+            [ "$1" = ls ] && echo '{"spaces":[{"folder":"\(root)/src/\(names[1])","machine":null}]}'
+            exit 0
+            """.write(to: herdr, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: herdr.path)
+        let item = try scratch.store.add(title: "両方")
         await model.start()
         defer { chat.stop() }
-        model.requestStart(child)
-        // 書かれているだけの場所は、欄に入れずに示す。
-        #expect(model.startRequest?.repository == nil && model.startRequest?.suggestion == repository.path)
-        // 記録だけを書き換えても、認めていないリポジトリでは始まらない。
-        chat.startWork(parent.id, agent: .claude, model: nil, effort: nil)
-        #expect(await eventually { tab(.work).flatMap { chat.stopped[$0.id] }?.contains("確認していないリポジトリ") == true })
-        #expect(chat.workspaces.isEmpty)
-        model.startWork(parent, repository: nil, model: nil, effort: nil)
-        #expect(await eventually { chat.workspaces[parent.id] != nil && tab(.work)?.session == "s" })
+        model.startWork(item, repositories: names.map { ($0, "login") } + [("example.com/me/none", nil)], agent: .claude, model: nil, effort: nil)
+        func work(_ name: String) -> ChatTab? { chat.workTab(of: item.id, repository: name) }
+        #expect(await eventually { names.allSatisfy { work($0)?.session == "s" } })
+        #expect(await eventually { chat.workspaces[item.id]?.compactMap(\.repository).sorted() == names })
+        for name in names { #expect(starts().contains { $0.contains("/\(name)/login --settings") && $0.contains("--repository \(name)") }) }
+        // Herdr.appでは、作業場ごとのスペースを、もとのリポジトリのスペースの下に並べる。すでにあれば作らない。
+        let spaces = Set(names.compactMap { work($0).flatMap { chat.agents[$0.id]?.id } })
+        #expect(spaces.count == 2)
+        for address in spaces { try hc("label", address, "where=shown") }
+        func created(_ name: String) -> Int {
+            ((try? String(contentsOf: scratch.root.appending(path: "herdr"), encoding: .utf8)) ?? "").split(separator: "\n")
+                .filter { $0.hasPrefix("do space.new") && $0.replacing("\\/", with: "/").contains("/src/\(name)\"") }.count
+        }
+        #expect(await eventually { created(names[0]) == 1 })
+        #expect(created(names[1]) == 0)
+        // ghqにないリポジトリでは始まらず、ほかの作業は止めない。
+        #expect(await eventually { work("example.com/me/none").flatMap { chat.stopped[$0.id] }?.contains("ghqにない") == true })
+        chat.close(try #require(work("example.com/me/none")?.id))
+
+        let app = try #require(work(names[0])), web = try #require(work(names[1]))
+        for tab in [app, web] { try type("say", to: tab) }
+        #expect(await eventually { model.snapshot?[item.id]?.waiting == .ai && [app, web].allSatisfy { chat.agents[$0.id]?.state == .working } })
+        try type("ask", to: app)
+        #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
+        // 止まったAIを閉じると、残りのAIに合わせる。
+        chat.close(app.id)
+        #expect(await eventually { work(names[0]) == nil && model.snapshot?[item.id]?.waiting == .ai })
+        try type("ask", to: web)
+        #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
+        chat.clean(item.id)
+        #expect(await eventually { chat.workspaces[item.id] == nil && work(names[1]) == nil && chat.cleaning.isEmpty })
+        #expect(model.snapshot?[item.id]?.workspaces.map(\.branch) == ["login", "login", nil])
     }
 
     @Test func anotherAppCannotRunTheSameChats() async throws {

@@ -1,119 +1,262 @@
 import Foundation
 
-/// タスクの作業場。このMacにある、作業専用のフォルダ。
+/// このMacにある作業場。
 public struct Workspace: Codable, Equatable, Sendable {
     public let path: String
-    /// worktreeのもとのリポジトリ。タスク用のフォルダなら `nil`。
+    /// worktreeのもとの、ghqのリポジトリの名前。リポジトリを使わないフォルダなら `nil`。
     public let repository: String?
 }
 
 /// 作業場の作成と片付け。GUIとCLIの両方が使う。
 ///
-/// 書き換えられると別の場所でAIやGitのhookが動くので、記録はCodexのチャットが書き込めない場所に置く。
+/// 場所はタスクのfrontmatterにあり、別の端末やチャットのAIからも書き換えられる。別の場所でAIやGitのhookが動かないように、
+/// worktreeは、ghqのリポジトリに登録された本物だけを使い、フォルダは、決まった場所の直下だけを使う。
 public struct Workspaces: Sendable {
-    private let paths: ToddPaths
+    private let tasks: TaskStore
     private let environment: [String: String]
-    private var folder: URL { ToddPaths.protectedSettings(paths.localRoot) }
-    private var file: URL { folder.appending(path: "workspaces.json") }
+    private var paths: ToddPaths { tasks.paths }
+    private var repositories: GhqRepositories { GhqRepositories(paths: paths, environment: environment) }
 
-    public init(paths: ToddPaths, environment: [String: String]) {
-        self.paths = paths
+    public init(tasks: TaskStore, environment: [String: String]) {
+        self.tasks = tasks
         self.environment = environment
     }
 
-    public func all() throws -> [String: Workspace] {
-        guard let data = try Files.readIfExists(file) else { return [:] }
-        do {
-            return try JSONDecoder().decode([String: Workspace].self, from: data)
-        } catch {
-            throw ToddError(.failed, "\(file.path) を読み取れません: \(error)")
+    // MARK: 一覧
+
+    /// タスクのIDごとの、このMacにある作業場。短い間隔で呼ぶので、外部のコマンドは使わない。
+    public func all() throws -> [String: [Workspace]] {
+        var result: [String: [Workspace]] = [:]
+        for item in try tasks.snapshot().allItems {
+            let local = local(item)
+            if !local.isEmpty { result[item.id] = local }
         }
+        return result
     }
 
-    /// 作業場がなければ作る。
-    func prepare(_ item: TaskItem) throws -> Workspace {
-        if let current = try all()[item.id], FileManager.default.fileExists(atPath: current.path) {
-            if current.repository == nil { try requireWorkFolder(current.path, of: item.id) }
-            return current
-        }
-        let workspace: Workspace
-        if let repository = item.repository {
-            guard let path = try RepositoryApprovals(paths: paths).path(of: repository) else {
-                throw ToddError(.confirmationRequired, "このMacで使ってよいか確認していないリポジトリです: \(repository)")
+    private func local(_ item: TaskItem) -> [Workspace] {
+        var result: [Workspace] = item.workspaces.compactMap { entry in
+            if let repository = entry.repository {
+                guard let worktree = entry.worktree.flatMap({ LinkedWorktree(LocalPath.expand($0)) }),
+                      worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
+                return Workspace(path: worktree.path, repository: repository)
             }
-            workspace = Workspace(path: try addWorktree(of: path, for: item.id), repository: path)
-        } else {
-            let folder = paths.workFolder(item.id)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try requireWorkFolder(folder.path, of: item.id)
-            workspace = Workspace(path: folder.path, repository: nil)
+            guard let folder = entry.folder.map(LocalPath.expand), isWorkFolder(folder, of: item.id) else { return nil }
+            return Workspace(path: folder, repository: nil)
         }
-        try update { $0[item.id] = workspace }
-        return workspace
+        let legacy = paths.legacyWorkFolder(item.id).path
+        if !item.workspaces.contains(where: { $0.folder != nil }), isWorkFolder(legacy, of: item.id) {
+            result.append(Workspace(path: legacy, repository: nil))
+        }
+        return result
     }
 
-    /// worktreeを消す。ブランチと、タスク用のフォルダは残す。
-    func remove(_ task: String) throws {
-        guard let workspace = try all()[task] else { return }
-        if let repository = workspace.repository, FileManager.default.fileExists(atPath: workspace.path) {
-            // `--force` を付けないので、未コミットの変更があればGitが断る。
-            try git(repository, ["worktree", "remove", workspace.path])
+    // MARK: 作成
+
+    /// 作業場がなければ作り、タスクに記録する。`notice` は、作れたがオーナーに知らせたいこと。
+    func prepare(_ task: String, repository: String?) throws -> (workspace: Workspace, notice: String?) {
+        let snapshot = try tasks.snapshot()
+        guard let item = snapshot[task] else { throw ToddError(.notFound, "タスクが見つかりません") }
+        guard let repository else { return (Workspace(path: try prepareFolder(item, today: snapshot.today), repository: nil), nil) }
+
+        guard TaskWorkspace.isValid(repository: repository), let main = try repositories.all()[repository] else {
+            throw ToddError(.confirmationRequired, "このMacのghqにないリポジトリです。Startの画面から取得してください: \(repository)")
         }
-        try update { $0[task] = nil }
+        let entry = item.workspaces[repository: repository]
+        if let worktree = entry?.worktree.flatMap({ LinkedWorktree(LocalPath.expand($0)) }), worktree.repository == main {
+            return (Workspace(path: worktree.path, repository: repository), nil)
+        }
+        let branch = entry?.branch ?? TaskWorkspace.standardBranch(for: task)
+        guard TaskWorkspace.isValid(branch: branch) else { throw ToddError(.invalidInput, "ブランチの名前に使えない文字があります: \(branch)") }
+        if let other = snapshot.allItems.first(where: { other in
+            other.id != task && other.workspaces.contains { $0.repository == repository && $0.branch == branch && $0.worktree != nil }
+        }) {
+            throw ToddError(.failed, "ブランチ \(branch) は、別のタスク「\(other.title)」が使っています。別の名前にしてください")
+        }
+        let (path, notice) = try addWorktree(of: main, repository, branch)
+        try tasks.editWorkspaces(task) { workspaces in
+            let index = workspaces.firstIndex { $0.repository == repository } ?? workspaces.endIndex
+            if index == workspaces.endIndex { workspaces.append(TaskWorkspace(repository: repository)) }
+            workspaces[index].branch = branch
+            workspaces[index].worktree = LocalPath.abbreviate(path)
+        }
+        return (Workspace(path: path, repository: repository), notice)
     }
 
-    /// 端末を止める前に、片付けられるかを調べる。
-    func requireClean(_ task: String) throws {
-        guard let workspace = try all()[task], workspace.repository != nil, FileManager.default.fileExists(atPath: workspace.path) else { return }
-        guard try git(workspace.path, ["status", "--porcelain"]).isEmpty else {
-            throw ToddError(.failed, "未コミットの変更があるため、片付けを中止しました。コミットするか、変更を取り消してからやり直してください")
-        }
-    }
-
-    private func addWorktree(of repository: String, for task: String) throws -> String {
-        let short = String(task.suffix(8)), branch = "todd/\(short)"
-        let path = paths.worktrees.appending(path: "\(URL(filePath: repository).lastPathComponent)-\(short)").path
-        try FileManager.default.createDirectory(at: paths.worktrees, withIntermediateDirectories: true)
+    private func addWorktree(of main: String, _ repository: String, _ branch: String) throws -> (path: String, notice: String?) {
+        let git = Git(folder: main, environment: environment)
         // 手作業で消されたworktreeの登録が残っていると、同じブランチを使えない。
-        try git(repository, ["worktree", "prune"])
+        try git.run("worktree", "prune")
+        // 先頭は、もとのリポジトリ自身である。
+        for (index, block) in try git.run("worktree", "list", "--porcelain").components(separatedBy: "\n\n").enumerated() {
+            let lines = block.components(separatedBy: "\n")
+            guard lines.contains("branch refs/heads/\(branch)"), let path = lines.first?.dropFirst("worktree ".count) else { continue }
+            guard index > 0, let worktree = LinkedWorktree(String(path)), worktree.repository == main else {
+                throw ToddError(.failed, "ブランチ \(branch) は、もとのリポジトリで使用中です: \(main)")
+            }
+            return (worktree.path, nil)
+        }
+
+        let path = paths.worktrees.appending(path: "\(repository)/\(branch.replacing("/", with: "-"))").path
+        func added(_ notice: String? = nil) throws -> (String, String?) {
+            guard let worktree = LinkedWorktree(path), worktree.repository == main else {
+                throw ToddError(.failed, "作ったworktreeを確かめられません: \(path)")
+            }
+            return (worktree.path, notice)
+        }
         // 前に片付けた作業を再開するときは、残しておいたブランチを使う。
-        let exists = try !git(repository, ["branch", "--list", branch]).isEmpty
-        try git(repository, ["worktree", "add"] + (exists ? [path, branch] : ["-b", branch, path]))
+        if git.ask("rev-parse", "--verify", "--quiet", "refs/heads/\(branch)") != nil {
+            try git.run("worktree", "add", path, branch)
+            return try added()
+        }
+        guard git.ask("remote", "get-url", "origin") != nil else {
+            try git.run("worktree", "add", "-b", branch, path)
+            return try added()
+        }
+        var notice: String?
+        do {
+            try git.run("fetch", "origin", timeout: 120)
+        } catch {
+            notice = "\(repository) の最新を取得できなかったため、手元にある内容から始めました。\n\((error as? ToddError)?.message ?? "\(error)")"
+        }
+        // 別のMacで始めた作業なら、その続きから始める。
+        if git.ask("rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(branch)") != nil {
+            try git.run("worktree", "add", "--track", "-b", branch, path, "refs/remotes/origin/\(branch)")
+        } else {
+            try git.run("worktree", "add", "--no-track", "-b", branch, path, try defaultBranch(git))
+        }
+        return try added(notice)
+    }
+
+    /// originの既定ブランチ。cloneの方法によっては記録がないので、なければ問い合わせる。
+    private func defaultBranch(_ git: Git) throws -> String {
+        if let head = git.ask("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD") { return head }
+        _ = git.ask("remote", "set-head", "origin", "--auto")
+        let candidates = [git.ask("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main", "refs/remotes/origin/master"]
+        guard let found = candidates.compactMap({ $0 }).first(where: { git.ask("rev-parse", "--verify", "--quiet", $0) != nil }) else {
+            throw ToddError(.failed, "originの既定ブランチが分かりません: \(git.folder)")
+        }
+        return found
+    }
+
+    private func prepareFolder(_ item: TaskItem, today: LocalDate) throws -> String {
+        let manager = FileManager.default
+        var path: String
+        if let recorded = item.workspaces.lazy.compactMap(\.folder).first {
+            path = LocalPath.expand(recorded)
+            // 別のMacで作ったフォルダは、同じ名前で作り直す。
+            if !manager.fileExists(atPath: path) {
+                guard URL(filePath: path).deletingLastPathComponent().path == paths.workspaces.standardizedFileURL.path else { throw outside(path) }
+                try manager.createDirectory(atPath: path, withIntermediateDirectories: true)
+            }
+        } else if manager.fileExists(atPath: paths.legacyWorkFolder(item.id).path) {
+            path = paths.legacyWorkFolder(item.id).path
+        } else {
+            try manager.createDirectory(at: paths.workspaces, withIntermediateDirectories: true)
+            let name = Self.folderName(item.title, on: today)
+            var number = 1
+            repeat {
+                path = paths.workspaces.appending(path: number == 1 ? name : "\(name)-\(number)").path
+                number += 1
+            } while manager.fileExists(atPath: path)
+            try manager.createDirectory(atPath: path, withIntermediateDirectories: false)
+        }
+        guard isWorkFolder(path, of: item.id) else { throw outside(path) }
+        try tasks.editWorkspaces(item.id) { workspaces in
+            if !workspaces.contains(where: { $0.folder != nil }) { workspaces.append(TaskWorkspace(folder: LocalPath.abbreviate(path))) }
+        }
         return path
     }
 
-    @discardableResult
-    private func git(_ folder: String, _ arguments: [String]) throws -> String {
-        guard let executable = AgentEnvironment.locate("git", in: environment) else { throw ToddError(.failed, "git コマンドが見つかりません") }
-        // 別のリポジトリを指す変数を引き継がない。
-        let environment = environment.filter { !$0.key.hasPrefix("GIT_") }
-        let result = try Command.run(executable, ["-C", folder] + arguments, environment: environment, timeout: 300)
-        guard result.status == 0 else {
-            throw ToddError(.failed, "gitが失敗しました: \(String(decoding: result.error.suffix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))")
-        }
-        return String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    private func outside(_ path: String) -> ToddError { ToddError(.failed, "作業フォルダが、決まった場所の外を指しています: \(path)") }
+
+    /// 開発ツールが扱いやすいように、空白と、パスの区切りになる文字を置き換える。
+    static func folderName(_ title: String, on date: LocalDate) -> String {
+        var name = title.replacing(/[\s\/:\\\p{Cc}\p{Cf}]+/, with: "-").trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        // ファイル名は255バイトまでである。
+        while name.count > 60 || name.decomposedStringWithCanonicalMapping.utf8.count > 220 { name.removeLast() }
+        return "\(date)_\(name.isEmpty ? "タスク" : name)"
     }
 
-    /// 同期フォルダの中なので、別の端末から、外の場所へのリンクを置かれるおそれがある。
-    private func requireWorkFolder(_ path: String, of task: String) throws {
-        func resolve(_ path: String) -> String {
-            guard let resolved = realpath(path, nil) else { return path }
-            defer { free(resolved) }
-            return String(cString: resolved)
+    /// リンクで別の場所を指していないか、たどった先で確かめる。
+    private func isWorkFolder(_ path: String, of task: String) -> Bool {
+        guard let actual = LocalPath.canonical(path) else { return false }
+        let name = URL(filePath: path).lastPathComponent
+        let allowed = [
+            LocalPath.canonical(paths.workspaces.path).map { "\($0)/\(name)" },
+            LocalPath.canonical(paths.dataRoot.path).map { "\($0)/work/\(task)" },
+        ]
+        var isDirectory: ObjCBool = false
+        return allowed.contains(actual) && !name.hasPrefix(".") && FileManager.default.fileExists(atPath: actual, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+    }
+
+    // MARK: 片付け
+
+    /// タスクの記録からリポジトリを外す。worktreeの場所が分からなくならないように、このMacに残っていれば断る。
+    public func forget(_ task: String, repository: String) throws {
+        guard try all()[task]?.contains(where: { $0.repository == repository }) != true else {
+            throw ToddError(.failed, "このMacにworktreeが残っているため、外せません: \(repository)")
         }
-        guard resolve(path) == URL(filePath: resolve(paths.dataRoot.path)).appending(path: "work/\(task)").path else {
-            throw ToddError(.failed, "作業フォルダが、データのフォルダの外を指しています: \(path)")
+        try tasks.editWorkspaces(task) { $0.removeAll { $0.repository == repository } }
+    }
+
+    private func worktrees(of task: String) throws -> [(path: String, main: String)] {
+        guard let item = try tasks.snapshot()[task] else { throw ToddError(.notFound, "タスクが見つかりません") }
+        let worktrees = local(item).filter { $0.repository != nil }
+        guard !worktrees.isEmpty else { return [] }
+        let known = try repositories.all()
+        return try worktrees.map { workspace in
+            guard let main = known[workspace.repository!], LinkedWorktree(workspace.path)?.repository == main else {
+                throw ToddError(.failed, "ghqのリポジトリのworktreeではないため、片付けられません: \(workspace.path)")
+            }
+            return (workspace.path, main)
         }
     }
 
-    private func update(_ change: (inout [String: Workspace]) -> Void) throws {
-        try FileLock.withLock(at: folder.appending(path: "workspaces.lock")) {
-            var content = try all()
-            change(&content)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            try Files.write(encoder.encode(content), to: file, temporary: folder)
+    /// 端末を止める前に、すべて片付けられるかを調べる。
+    func requireClean(_ task: String) throws {
+        let changed = try worktrees(of: task).filter { try !Git(folder: $0.path, environment: environment).run("status", "--porcelain").isEmpty }
+        guard changed.isEmpty else {
+            throw ToddError(.failed, "未コミットの変更があるため、片付けを中止しました。コミットするか、変更を取り消してからやり直してください\n"
+                + changed.map { LocalPath.abbreviate($0.path) }.joined(separator: "\n"))
+        }
+    }
+
+    /// worktreeを消す。同じ場所で再開できるように、ブランチとタスクの記録は残す。リポジトリを使わないフォルダも残す。
+    func remove(_ task: String) throws {
+        for (path, main) in try worktrees(of: task) {
+            // `--force` を付けないので、未コミットの変更があればGitが断る。
+            try Git(folder: main, environment: environment).run("worktree", "remove", path)
         }
         ChangeNotification.post()
+    }
+}
+
+/// `git worktree add` で作られ、もとのリポジトリにも登録されているフォルダ。
+///
+/// 片方だけなら誰でも書けるので、フォルダとリポジトリが互いを指していることを確かめる。
+struct LinkedWorktree {
+    let path: String
+    /// もとのリポジトリの場所
+    let repository: String
+
+    init?(_ path: String) {
+        guard let path = LocalPath.canonical(path),
+              let pointer = Self.line(path + "/.git"), pointer.hasPrefix("gitdir: "),
+              let entry = LocalPath.canonical(Self.absolute(String(pointer.dropFirst("gitdir: ".count)), from: path)),
+              let back = Self.line(entry + "/gitdir"), LocalPath.canonical(Self.absolute(back, from: entry)) == path + "/.git" else { return nil }
+        let folder = URL(filePath: entry).deletingLastPathComponent(), git = folder.deletingLastPathComponent()
+        guard folder.lastPathComponent == "worktrees", git.lastPathComponent == ".git" else { return nil }
+        self.path = path
+        repository = git.deletingLastPathComponent().path
+    }
+
+    private static func absolute(_ path: String, from folder: String) -> String { path.hasPrefix("/") ? path : "\(folder)/\(path)" }
+
+    private static func line(_ path: String) -> String? {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size < 10_000 else { return nil }
+        return (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .newlines)
     }
 }

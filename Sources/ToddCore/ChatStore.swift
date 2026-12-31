@@ -29,6 +29,8 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var effort: String?
     /// 対象のタスク。作成、Grill、作業のタブにある。
     public let task: String?
+    /// 作業のタブが受け持つリポジトリ。リポジトリを使わない作業と、ほかのタブでは `nil`。
+    public let repository: String?
     /// オーナーが作成画面に書いた依頼。作成をやり直すときにも使う。
     public let request: String?
     /// 起動したフォルダ。保存先を変えたときに、別の保存先のタブを開かないようにする。
@@ -159,19 +161,19 @@ public final class ChatStore: Sendable {
         }
     }
 
-    /// タスクの作業を始める。作業のタブがあれば、それを前面に出す。
+    /// タスクの作業を始める。AIは作業場ごとに1つとし、すでにあれば、それを前面に出す。
     @discardableResult
-    public func startWork(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, focus: Bool = true) throws -> ChatTab {
+    public func startWork(_ task: String, repository: String? = nil, agent: ChatAgent, model: String? = nil, effort: String? = nil, focus: Bool = true) throws -> ChatTab {
         try AgentCommand.validate(model: model, effort: effort)
         return try write { db in
-            if var tab = try find(.work, task, db) {
+            if var tab = try find(.work, task, repository: repository, db) {
                 tab.wantsFocus = tab.wantsFocus || focus
-                // 次に起動するときから使う。
-                (tab.model, tab.effort) = (model ?? tab.model, effort ?? tab.effort)
+                // 次に起動するときから使う。別のAI向けのモデル名は渡さない。
+                if tab.agent == agent { (tab.model, tab.effort) = (model ?? tab.model, effort ?? tab.effort) }
                 try tab.update(db)
                 return tab
             }
-            return try insert(.work, agent: agent, model: model, effort: effort, task: task, request: nil, focus: focus, db)
+            return try insert(.work, agent: agent, model: model, effort: effort, task: task, repository: repository, request: nil, focus: focus, db)
         }
     }
 
@@ -245,9 +247,14 @@ public final class ChatStore: Sendable {
         for tab in try tabs() where !live.contains(tab.id) { try processEnded(tab.id) }
     }
 
-    /// 会話を最初からやり直す。
-    public func reset(_ id: String, agent: ChatAgent) throws {
+    /// 会話を最初からやり直す。`options` がなければ、同じAIのときだけモデルとeffortを引き継ぐ。
+    public func reset(_ id: String, agent: ChatAgent, options: (model: String?, effort: String?)? = nil) throws {
         try change(id) { tab in
+            if let options {
+                (tab.model, tab.effort) = options
+            } else if tab.agent != agent {
+                (tab.model, tab.effort) = (nil, nil)
+            }
             tab.agent = agent
             tab.hasStarted = false
             tab.session = Self.initialSession(agent)
@@ -307,18 +314,21 @@ public final class ChatStore: Sendable {
         }
     }
 
-    private func find(_ kind: ChatTab.Kind, _ task: String, _ db: Database) throws -> ChatTab? {
+    private func find(_ kind: ChatTab.Kind, _ task: String, repository: String? = nil, _ db: Database) throws -> ChatTab? {
         try ChatTab.filter(Column("folder") == folder && Column("kind") == kind && Column("task") == task && !Column("wantsClose"))
+            .filter(Column("repository") == repository)
             .fetchOne(db)
     }
 
     @discardableResult
     private func insert(
-        _ kind: ChatTab.Kind, agent: ChatAgent, model: String? = nil, effort: String? = nil, task: String?, request: String?, focus: Bool, _ db: Database
+        _ kind: ChatTab.Kind, agent: ChatAgent, model: String? = nil, effort: String? = nil, task: String?, repository: String? = nil, request: String?,
+        focus: Bool, _ db: Database
     ) throws -> ChatTab {
         let request = request?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tab = ChatTab(
-            id: UUIDv7.generate(), kind: kind, agent: agent, model: model, effort: effort, task: task, request: request?.isEmpty == false ? request : nil,
+            id: UUIDv7.generate(), kind: kind, agent: agent, model: model, effort: effort, task: task, repository: repository,
+            request: request?.isEmpty == false ? request : nil,
             folder: folder, session: Self.initialSession(agent), wantsFocus: focus
         )
         try tab.insert(db)
@@ -431,6 +441,9 @@ enum StateDatabase {
                 table.column("syncedAt", .datetime).notNull()
                 table.column("error", .text)
             }
+        }
+        migrator.registerMigration("work_repositories") { db in
+            try db.alter(table: "chat_tabs") { $0.add(column: "repository", .text) }
         }
         return migrator
     }

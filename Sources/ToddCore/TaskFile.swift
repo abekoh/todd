@@ -43,7 +43,7 @@ public struct TaskFile {
             update("scheduledOn", \.scheduledOn) { $0.map { YAMLMapping.plain($0.description) } }
             update("order", \.order) { YAMLMapping.scalar($0) }
             update("waiting", \.waiting) { $0.map { YAMLMapping.scalar($0.rawValue) } }
-            update("repository", \.repository) { $0.map(YAMLMapping.scalar) }
+            update("workspaces", \.workspaces) { $0.isEmpty ? nil : Self.node($0, keeping: frontmatter[node: "workspaces"]) }
             update("registeredAt", \.registeredAt) { YAMLMapping.plain(Timestamp.format($0)) }
             update("doneAt", \.doneAt) { $0.map { YAMLMapping.plain(Timestamp.format($0)) } }
             parsedItem = newValue
@@ -52,6 +52,38 @@ public struct TaskFile {
 
     func serialized() throws -> String {
         "---\n" + (try frontmatter.serialized()) + "---\n" + body.text
+    }
+
+    private static func readWorkspaces(_ yaml: YAMLMapping) throws -> [TaskWorkspace] {
+        switch yaml[node: "workspaces"] {
+        case nil: return []
+        case .scalar? where yaml["workspaces"] == nil: return []
+        case .sequence(let sequence)?:
+            return try sequence.map {
+                guard case .mapping(let mapping) = $0 else { throw ToddError(.failed, "frontmatterの workspaces の要素を読み取れません") }
+                return read(YAMLMapping(mapping))
+            }
+        default: throw ToddError(.failed, "frontmatterの workspaces はリストで指定してください")
+        }
+    }
+
+    private static func read(_ yaml: YAMLMapping) -> TaskWorkspace {
+        var workspace = TaskWorkspace()
+        for key in TaskWorkspace.keys { workspace[keyPath: key.path] = yaml[key.name] }
+        return workspace
+    }
+
+    /// 同じリポジトリの要素に書かれた、TODDが知らない項目を残す。
+    private static func node(_ workspaces: [TaskWorkspace], keeping old: Node?) -> Node {
+        var known: [YAMLMapping] = []
+        if case .sequence(let sequence)? = old {
+            known = sequence.compactMap { if case .mapping(let mapping) = $0 { YAMLMapping(mapping) } else { nil } }
+        }
+        return .sequence(Node.Sequence(workspaces.map { workspace in
+            var yaml = known.first { read($0).repository == workspace.repository } ?? YAMLMapping()
+            for key in TaskWorkspace.keys where yaml[key.name] != workspace[keyPath: key.path] { yaml[key.name] = workspace[keyPath: key.path] }
+            return .mapping(yaml.node)
+        }, Tag(.seq), .block))
     }
 
     private static func readItem(_ yaml: YAMLMapping) throws -> TaskItem {
@@ -80,7 +112,7 @@ public struct TaskFile {
             scheduledOn: try optional("scheduledOn") { LocalDate($0) },
             order: yaml["order"] ?? "a0",
             waiting: try optional("waiting") { WaitingState(rawValue: $0) },
-            repository: yaml["repository"],
+            workspaces: try readWorkspaces(yaml),
             registeredAt: registeredAt,
             doneAt: try optional("doneAt", Timestamp.parse)
         )

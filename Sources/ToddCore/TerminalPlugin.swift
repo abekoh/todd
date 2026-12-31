@@ -20,7 +20,13 @@ struct TerminalPlugin: Sendable {
     }
 
     /// 外のアプリで端末をまとめる単位
-    struct Group: Encodable, Equatable, Sendable { let id: String, name: String }
+    struct Group: Encodable, Equatable, Sendable {
+        /// worktreeのもとのリポジトリ。外のアプリでは、その下に並べる。
+        struct Parent: Encodable, Equatable, Sendable { let name: String, folder: String }
+
+        let id: String, name: String
+        var parent: Parent?
+    }
     struct Placement: Encodable, Equatable, Sendable { let tab: String, group: Group, title: String }
 
     struct Start: Encodable, Sendable {

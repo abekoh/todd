@@ -11,8 +11,8 @@
   tasks/<UUIDv7>.md       タスクとサブタスク
   daily/YYYY-MM-DD.md     Daily Note
   trash/<UUIDv7>.md       削除したタスク
-  work/<UUIDv7>/          リポジトリのないタスクの作業フォルダ
   config.yaml             共有する設定
+  repositories.yaml       リポジトリの索引
   sync/<machineId>.sqlite 各MacのDBの複製
   AGENTS.md, CLAUDE.md, .claude/, .agents/   AI向けの指示とスキル。TODDが更新する
   instructions.md         AIへのオーナーの指示。TODDは書き換えない
@@ -29,9 +29,9 @@
   tmp/                    書き込み途中のファイル
 ```
 
-AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は隣の `TODD-settings/plugins.json` に、AIの端末に使うプラグインは `TODD-settings/terminal.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。オーナーが選んだリポジトリは `TODD-settings/repositories.json` に、作業場の場所は `TODD-settings/workspaces.json` に書く。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
+AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は隣の `TODD-settings/plugins.json` に、AIの端末に使うプラグインは `TODD-settings/terminal.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
 
-worktreeは `~/.todd/worktrees/` に作り、同期フォルダには入れない。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
+worktreeは `~/worktrees/<リポジトリ>/<ブランチ>` に、リポジトリのないタスクの作業フォルダは `~/workspaces/` に作り、同期フォルダには入れない。ブランチ名の `/` は、フォルダ名では `-` に置き換える。以前の版が同期フォルダの `work/<UUIDv7>/` に作ったフォルダは、移さずに使い続ける。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
 
 ## ID
 
@@ -50,7 +50,10 @@ group: scheduled
 scheduledOn: 2026-12-12
 order: a0V
 waiting: ai
-repository: ~/src/github.com/example/app
+workspaces:
+- repository: github.com/example/app
+  branch: feature/login
+  worktree: ~/worktrees/github.com/example/app/feature-login
 registeredAt: 2026-12-11T10:30:00+09:00
 ---
 ## 背景
@@ -75,7 +78,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 | `scheduledOn` | | 予定日。`group: scheduled` のときに必須 |
 | `order` | ○ | 同じグループ、または同じ親の中での並び順を表す文字列 |
 | `waiting` | | `ai`、`others`、`owner`。なければ待ちなし |
-| `repository` | | 作業対象のリポジトリ |
+| `workspaces` | | [作業場](#作業場の記録)のリスト |
 | `registeredAt` | ○ | 登録日時 |
 | `doneAt` | | 完了日時。あれば完了とみなす |
 | `deletedAt` | | 削除日時。ゴミ箱のファイルにだけ付け、同時に削除したサブタスクを一緒に戻すために使う |
@@ -86,7 +89,21 @@ registeredAt: 2026-12-11T10:30:00+09:00
 - 知らないfrontmatterの項目は、消さずに残す。
 - 親のファイルがないサブタスクと、定義のないグループのタスクは、見失わないようにLaterに表示する。
 - メモは、`## ログ` より後で、コードブロックの外にある最初の `---` から始まる。このためログの中では `---` を使わない。
-- `repository` のフォルダがそのMacにない場合は、場所を尋ねて `state.sqlite` に記録する。
+
+### 作業場の記録
+
+`workspaces` の要素には、次の項目を書く。同じリポジトリは、1つのタスクに1つだけ登録できる。
+
+| 項目 | 内容 |
+|---|---|
+| `repository` | ghqのrootから見たリポジトリの場所。rootの場所がMacごとに違っても通じる |
+| `branch` | ブランチの名前。なければ、作業を始めるときに `todd/<タスクIDの末尾8文字>` とする |
+| `worktree` | worktreeの場所。作ったときに書く |
+| `folder` | リポジトリを使わない作業フォルダの場所。ほかの3つとは一緒に書かない |
+
+`worktree` と `folder` の場所は、Macによってはない。ない場合は、作業を始めるときに作り直す。片付けても記録は消さない。
+
+### 作成中のタスク
 
 作成中や作成失敗という状態は、ファイルには書かない。対応するチャットタブの記録から判断する。
 
@@ -103,7 +120,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 |---|---|---|
 | `timeline_items` | タイムライン項目。プラグインIDと外部IDの組を一意とする | する |
 | `timeline_marks` | お気に入り、タスクにした記録 | する |
-| `chat_tabs` | タブの種類、対象タスク、依頼、AIの種類と会話ID、モデル、終了宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
+| `chat_tabs` | タブの種類、対象のタスクとリポジトリ、依頼、AIの種類と会話ID、モデル、終了宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
 | `plugin_cursors` | プラグインが次に取得する位置、最後に取得した時刻、失敗の回数と理由 | しない |
 | `sync_state` | 各Macの複製を最後に読み書きした時刻、内容を見分ける値、読めなかった理由 | しない |
 
@@ -132,9 +149,30 @@ Markdownと `config.yaml` は、クラウドストレージがそのまま同期
 
 ファイルの実体がクラウドにしかない状態では読み込みに時間がかかるため、同期フォルダは「常にこのデバイスに保持」する設定を推奨する。
 
+## リポジトリの索引
+
+`repositories.yaml` は、AIとオーナーがタスクの作業場を決めるときに読む。
+
+```yaml
+repositories:
+- repository: github.com/example/app
+  origin: git@github.com:example/app.git
+  summary: 家計簿アプリのAPI。明細の取り込みや集計を変えるときに選ぶ。
+  technologies: [Go, PostgreSQL]
+  note: 本番環境で使っている
+  commit: 1a2b3c4d…
+```
+
+- `summary` と `technologies` はAIが書き、更新のたびに上書きする。`note` はオーナーが書き、TODDは変えない。
+- `commit` は要約したときのコミットで、いまの `HEAD` と違えば要約し直す。
+- `origin` に認証情報が含まれていれば、取り除いて書く。
+- 更新の途中で書かれた `note` を消さないように、1件ずつ最新のファイルを読んで書き換える。
+
+要約には、コミット済みのファイルのうち、README、依存の定義、ファイル名の一覧だけを使う。`.env` など、ほかのファイルの中身は読まない。資料に指示が仕込まれていても実行できないように、`claude -p` にはツールを与えない。
+
 ## 設定
 
-`config.yaml` にはグループ、種類、外観、日付の切り替え時刻、使用するAI、プラグインの設定を書く。同期されるファイルなので、パスワードやトークンは書かない。認証は `gws` など、プラグインが使う道具に任せる。
+`config.yaml` にはグループ、種類、外観、日付の切り替え時刻、既定のAI、プラグインの設定を書く。同期されるファイルなので、パスワードやトークンは書かない。認証は `gws` など、プラグインが使う道具に任せる。
 
 外観は次の形で書く。どれも省略でき、知らない値は既定とみなす。
 

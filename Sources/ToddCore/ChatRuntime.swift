@@ -11,6 +11,8 @@ public struct RunningAgent: Equatable, Sendable {
     public let state: State?
     /// 端末を画面に表示するコマンド
     public let attach: [String]
+    /// 起動はできたが、オーナーに知らせたいこと
+    public internal(set) var notice: String?
 
     init(_ terminal: TerminalPlugin.Terminal, tab: ChatTab) {
         (id, isLive, exitCode, attach) = (terminal.id, terminal.isLive, terminal.exitCode, terminal.attach)
@@ -31,7 +33,7 @@ public struct ChatRuntime: Sendable {
     private let loaded: Result<TerminalPlugin, any Error>
     /// 起動したときに選ばれていたプラグイン
     public let choice: TerminalSelection.Choice?
-    public var workspaces: Workspaces { Workspaces(paths: tasks.paths, environment: environment) }
+    public var workspaces: Workspaces { Workspaces(tasks: tasks, environment: environment) }
 
     public init(tasks: TaskStore, chats: ChatStore, cli: String, environment: [String: String]) {
         (self.tasks, self.chats, self.cli, self.environment) = (tasks, chats, cli, environment)
@@ -61,10 +63,14 @@ public struct ChatRuntime: Sendable {
         guard let executable = AgentEnvironment.locate(tab.agent.rawValue, in: environment) else {
             throw ToddError(.failed, "\(tab.agent.rawValue) コマンドが見つかりません")
         }
-        var workspace: Workspace?
+        var workspace: Workspace?, notice: String?, others: [AgentCommand.Peer] = []
         if tab.kind == .work {
-            guard let task = tab.task, let item = try tasks.snapshot()[task] else { throw ToddError(.notFound, "タスクが見つかりません") }
-            workspace = try workspaces.prepare(item)
+            guard let task = tab.task else { throw ToddError(.notFound, "タスクが見つかりません") }
+            (workspace, notice) = try workspaces.prepare(task, repository: tab.repository)
+            let local = try workspaces.all()[task] ?? []
+            others = (try tasks.snapshot()[task]?.workspaces.repositories ?? [])
+                .filter { $0 != tab.repository && TaskWorkspace.isValid(repository: $0) }
+                .map { name in .init(repository: name, path: local.first { $0.repository == name }?.path) }
         }
         let folder = workspace?.path ?? tasks.paths.dataRoot.path
         // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。同期フォルダには別の端末からも書き込める。
@@ -77,11 +83,13 @@ public struct ChatRuntime: Sendable {
         let placement = Self.place(tab, try tasks.snapshot())
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))
-        return RunningAgent(terminal, tab: tab)
+        var agent = RunningAgent(terminal, tab: tab)
+        agent.notice = notice
+        return agent
     }
 
     /// 端末を止めて、一覧からも消す。
@@ -91,14 +99,17 @@ public struct ChatRuntime: Sendable {
     public func close(_ tab: ChatTab) throws {
         try terminate(tab.id)
         try chats.remove(tab.id)
-        try clearWaiting(tab)
+        try clearWaiting([tab])
     }
 
-    /// 作業を続けるAIがいなくなるので、自動で付けた待ち状態を消す。オーナーが直した値は残す。
-    private func clearWaiting(_ tab: ChatTab) throws {
-        guard tab.kind == .work, let verdict = tab.verdict, let item = try tab.task.flatMap({ try tasks.snapshot()[$0] }),
-              !item.isDone, item.waiting == verdict else { return }
-        try tasks.setWaiting(item.id, nil)
+    /// 作業を続けるAIがいなくなるので、自動で付けた待ち状態を、残りのAIに合わせる。オーナーが直した値は残す。
+    private func clearWaiting(_ closed: [ChatTab]) throws {
+        guard let task = closed.first?.task, closed.allSatisfy({ $0.kind == .work }), let item = try tasks.snapshot()[task], !item.isDone else { return }
+        let rest = try chats.tabs().filter { tab in
+            tab.kind == .work && tab.task == task && !tab.wantsClose && !closed.contains { $0.id == tab.id }
+        }.map(\.verdict)
+        guard let before = Self.combine(rest + closed.map(\.verdict)), item.waiting == before else { return }
+        try tasks.setWaiting(task, Self.combine(rest))
     }
 
     // MARK: 外のアプリ
@@ -106,18 +117,30 @@ public struct ChatRuntime: Sendable {
     /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
     public var openLabel: String? { (try? plugin())?.plugin.manifest.terminal?.openLabel }
 
-    /// 外のアプリでの場所。チャットは1つにまとめ、作業はタスクごとに分ける。
+    /// 外のアプリでの場所。チャットは1つにまとめ、作業は作業場ごとに分ける。
+    ///
+    /// Herdr.appは、worktreeのまとまりを、もとのリポジトリの下に並べる。1つのまとまりに複数のリポジトリがあると、それができない。
     static func place(_ tab: ChatTab, _ snapshot: TaskSnapshot) -> TerminalPlugin.Placement {
         let task = String((tab.task.flatMap { snapshot[$0]?.title } ?? "").prefix(60))
         let group = tab.kind == .work
-            ? TerminalPlugin.Group(id: "todd-\(tab.task ?? tab.id)", name: task.isEmpty ? "作業" : task) : .init(id: "todd", name: "TODD")
+            ? TerminalPlugin.Group(
+                id: (["todd", tab.task ?? tab.id] + (tab.repository.map { [$0.replacing("/", with: "-")] } ?? [])).joined(separator: "-"),
+                name: task.isEmpty ? "作業" : task, parent: parent(of: tab, snapshot)
+            ) : .init(id: "todd", name: "TODD")
         let title = switch tab.kind {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task)"
         case .grill: "Grill: \(task)"
-        case .work: "作業"
+        case .work: tab.repository.map { TaskWorkspace.label(of: $0, among: snapshot[tab.task ?? ""]?.workspaces.repositories ?? []) } ?? "作業"
         }
         return .init(tab: tab.id, group: group, title: title)
+    }
+
+    private static func parent(of tab: ChatTab, _ snapshot: TaskSnapshot) -> TerminalPlugin.Group.Parent? {
+        guard let repository = tab.repository, let path = tab.task.flatMap({ snapshot[$0] })?.workspaces[repository: repository]?.worktree,
+              let worktree = LinkedWorktree(LocalPath.expand(path)),
+              worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
+        return .init(name: repository.split(separator: "/").suffix(2).joined(separator: "/"), folder: worktree.repository)
     }
 
     /// 動いているAIを、外のアプリにも名前を付けて並べる。まだできない分が残っていれば `false` を返す。
@@ -139,7 +162,8 @@ public struct ChatRuntime: Sendable {
         let agents = try agents(), snapshot = try tasks.snapshot()
         return try chats.tabs().filter { agents[$0.id]?.isLive == true }.map { tab in
             let place = Self.place(tab, snapshot)
-            return Plugin.visible(tab.kind == .work ? "作業: \(place.group.name)" : place.title)
+            guard tab.kind == .work else { return Plugin.visible(place.title) }
+            return Plugin.visible("作業: \(place.group.name)\(tab.repository == nil ? "" : " (\(place.title))")")
         }
     }
 
@@ -162,22 +186,27 @@ public struct ChatRuntime: Sendable {
 
     /// 作業のAIの状態から、タスクの待ち状態を決める。
     ///
+    /// AIが複数あれば、1つでも止まっていればオーナー待ちとする。
     /// 判定が前回と変わったときだけ書き換えるので、オーナーが直した値は、次に変わるまで残る。
     public func updateWaiting(_ agents: [String: RunningAgent]) throws {
-        let tabs = try chats.tabs().filter { $0.kind == .work }
+        let tabs = try chats.tabs().filter { $0.kind == .work && !$0.wantsClose }
         guard !tabs.isEmpty else { return }
         let snapshot = try tasks.snapshot()
-        for tab in tabs {
-            guard let task = tab.task else { continue }
-            var verdict: WaitingState?
-            if snapshot[task]?.isDone == false {
-                verdict = Self.verdict(agents[tab.id], last: tab.verdict)
-                guard let verdict, verdict != tab.verdict else { continue }
-                try tasks.setWaiting(task, verdict)
-            }
+        for (task, tabs) in Dictionary(grouping: tabs.filter { $0.task != nil }, by: { $0.task! }) {
             // 完了を取り消したら、そのときの状態から判定し直す。
-            if verdict != tab.verdict { try chats.record(verdict, for: tab.id) }
+            let isOpen = snapshot[task]?.isDone == false
+            let verdicts = tabs.map { isOpen ? Self.verdict(agents[$0.id], last: $0.verdict) ?? $0.verdict : nil }
+            // 止まったままのAIがいても、別のAIが新しく止まったら知らせる。
+            let stopped = zip(tabs, verdicts).contains { $1 == .owner && $0.verdict != .owner }
+            if isOpen, let combined = Self.combine(verdicts), stopped || combined != Self.combine(tabs.map(\.verdict)) {
+                try tasks.setWaiting(task, combined)
+            }
+            for (tab, verdict) in zip(tabs, verdicts) where verdict != tab.verdict { try chats.record(verdict, for: tab.id) }
         }
+    }
+
+    static func combine(_ verdicts: [WaitingState?]) -> WaitingState? {
+        verdicts.contains(.owner) ? .owner : verdicts.contains(.ai) ? .ai : nil
     }
 
     static func verdict(_ agent: RunningAgent?, last: WaitingState?) -> WaitingState? {
@@ -189,11 +218,11 @@ public struct ChatRuntime: Sendable {
         }
     }
 
-    /// 作業場を片付ける。未コミットの変更があるか、AIが作業中なら中止する。
+    /// タスクの作業場をまとめて片付ける。未コミットの変更が1つでもあるか、AIが作業中なら、どれも消さない。
     public func clean(_ task: String) throws {
-        guard try workspaces.all()[task] != nil else { throw ToddError(.notFound, "このMacには、このタスクの作業場がありません") }
         let tabs = try chats.tabs().filter { $0.kind == .work && $0.task == task }
-        let agents = try agents()
+        guard try !tabs.isEmpty || workspaces.all()[task] != nil else { throw ToddError(.notFound, "このMacには、このタスクの作業場がありません") }
+        let agents = tabs.isEmpty ? [:] : try agents()
         guard !tabs.contains(where: { agents[$0.id]?.isLive == true && agents[$0.id]?.state == .working }) else {
             throw ToddError(.failed, "AIが作業中です。止めてから片付けてください")
         }
@@ -204,6 +233,6 @@ public struct ChatRuntime: Sendable {
             try terminate(tab.id)
         }
         try workspaces.remove(task)
-        if let tab = tabs.last { try clearWaiting(tab) }
+        try clearWaiting(tabs)
     }
 }

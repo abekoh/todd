@@ -120,16 +120,23 @@ import Testing
         #expect(!model.showsErrorInSettings)
     }
 
-    @Test func fillsInOnlyTheRepositoryTheOwnerHasUsed() async throws {
-        let repository = scratch.root.appending(path: "used", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
-        let item = try store.add(title: "作業", repository: repository.path)
+    @Test func asksWhichWorkspacesToStart() async throws {
+        let app = TaskWorkspace(repository: "example.com/me/app", branch: "login", worktree: "/nowhere"), web = TaskWorkspace(repository: "example.com/me/web")
+        let item = try store.add(title: "作業", workspaces: [app, web]), child = try store.add(title: "子", to: .parent(item.id))
+        let plain = try store.add(title: "調べる")
         await model.start()
         model.requestStart(item)
-        #expect(model.startRequest?.repository == nil && model.startRequest?.suggestion == repository.path)
-        try RepositoryApprovals(paths: store.paths).approve(repository.path, at: repository.path)
-        model.requestStart(item)
-        #expect(model.startRequest?.repository == RepositoryApprovals.canonical(repository.path).map(RepositoryApprovals.abbreviate) && model.startRequest?.suggestion == nil)
+        var request = try #require(model.startRequest)
+        #expect(!request.usesFolder && request.rows.map(\.repository) == ["example.com/me/app", "example.com/me/web"])
+        #expect(request.rows.map(\.isBranchFixed) == [true, false] && request.rows.allSatisfy { $0.isChecked && $0.worktree == nil })
+        model.requestStart(item, only: "example.com/me/web")
+        #expect(model.startRequest?.rows.map(\.isChecked) == [false, true])
+        // サブタスクは、親のリポジトリを初めに入れ、ブランチは引き継がない。
+        model.requestStart(child)
+        request = try #require(model.startRequest)
+        #expect(request.rows.map(\.repository) == ["example.com/me/app", "example.com/me/web"] && request.rows.allSatisfy { $0.branch.isEmpty && !$0.isBranchFixed })
+        model.requestStart(plain)
+        #expect(model.startRequest?.rows.isEmpty == true && model.places(of: plain).isEmpty)
     }
 
     @Test func sharesChangesWithTheOtherMac() async throws {

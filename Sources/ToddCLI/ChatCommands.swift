@@ -3,17 +3,17 @@ import Foundation
 import ToddCore
 
 struct TabOutput: Encodable {
-    let id: String, kind: ChatTab.Kind, agent: ChatAgent, model: String?, effort: String?, task: String?
+    let id: String, kind: ChatTab.Kind, agent: ChatAgent, model: String?, effort: String?, task: String?, repository: String?
     let finished: Bool, failed: Bool, needsPermission: Bool
 
     init(_ tab: ChatTab) {
-        (id, kind, agent, model, effort, task) = (tab.id, tab.kind, tab.agent, tab.model, tab.effort, tab.task)
+        (id, kind, agent, model, effort, task, repository) = (tab.id, tab.kind, tab.agent, tab.model, tab.effort, tab.task, tab.repository)
         (finished, failed, needsPermission) = (tab.isFinished, tab.hasFailed, tab.needsPermission)
     }
 
     var line: String {
         let state = failed ? " [失敗]" : needsPermission ? " [許可待ち]" : finished ? " [終了]" : ""
-        return "\(id.suffix(8))  \(kind.rawValue) \(agent.rawValue)\(task.map { " \($0.suffix(8))" } ?? "")\(state)"
+        return "\(id.suffix(8))  \(kind.rawValue) \(agent.rawValue)\(task.map { " \($0.suffix(8))" } ?? "")\(repository.map { " \($0)" } ?? "")\(state)"
     }
 }
 

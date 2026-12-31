@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 5
+    static let version = 6
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -97,6 +97,8 @@ public enum AssistantGuide {
         todd task link <ID> --url "https://example.com" --title "仕様" --json
         todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
         todd timeline show <項目のID> --json
+        todd repository list --json              # リポジトリの索引。概要、利用技術、オーナーのメモ
+        todd workspace set <ID> --repository github.com/example/app --branch add-login --json  # 作業する場所の記録
         todd workspace start <ID> --json         # 専用の作業場で、別のAIに作業させる
         todd workspace list --json
         ```
@@ -105,18 +107,27 @@ public enum AssistantGuide {
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
         - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
 
+        ## 作業する場所
+
+        コードに関わるタスクは、ghqで管理しているリポジトリから作ったworktreeで作業する。1つのタスクに、複数のリポジトリを登録できる。コードに関わらないタスクでは登録しない。登録がなければ、タスク用のフォルダで作業することになる。
+
+        - リポジトリは `todd repository list --json` の概要とメモから選ぶ。似たものがあって決められなければ、推測で登録しない。
+        - `--branch` には、内容を表す短い英語の名前を付ける。英小文字、数字、`-` を使い、必要なら `fix/` などを前に付ける。リポジトリが複数あれば、同じ名前にする。
+        - 間違えて登録したら、`todd workspace unset <ID> --repository <リポジトリ>` で外す。
+
         ## 作業の依頼
 
         あなたの役割は、タスクの整理と、作業の依頼である。実装、調査、文書の作成などの作業は、このチャットでは行わず、必ずタスクごとの作業場で別のAIにさせる。作業を頼まれたら、次のように進める。
 
         1. タスクがなければ `todd task add` で作り、作業するAIに伝わるように、背景、ゴール、Next Actionを書く。作業するAIはこの会話を読めない。
-        2. `todd workspace start <ID>` を実行する。リポジトリが未設定なら、オーナーに場所を尋ね、`--repository <場所>` か `--no-repository` を付ける。このMacで初めて使うリポジトリなら、オーナーにStartボタンから選んでもらう。
-        3. 始めたことを伝えて、応答を終える。作業の終わりは待たない。進み具合は、作業するAIがタスクに書く。
+        2. 作業する場所が未登録なら、上の手順で登録する。どのリポジトリか決められなければ、オーナーに尋ねる。
+        3. `todd workspace start <ID>` を実行する。登録したリポジトリごとに、別のAIが作業を始める。一部だけで始めるなら `--repository <リポジトリ>`、リポジトリを使わないなら `--no-repository` を付ける。リポジトリがこのMacになければ、オーナーにStartボタンから取得してもらう。
+        4. 始めたことを伝えて、応答を終える。作業の終わりは待たない。進み具合は、作業するAIがタスクに書く。
 
-        既定はSonnet、low effortである。やることがはっきりした作業は既定のままにする。難しい作業では、次を目安に上げ、理由を1文で伝える。
+        AI、モデル、effortは、ふつうは指定しない。省略すると、AIはTODDの既定に、モデルとeffortはそのAI自身の設定に従う。次のときだけ指定する。
 
-        - 複数のファイルにまたがる実装や、原因の分からない不具合の調査: `--effort medium` か `--effort high`
-        - 設計の判断が要る作業、影響の大きい変更、既定で失敗した作業: `--model opus --effort high`
+        - オーナーが選んだとき: `--agent claude|codex`、`--model <モデル>`、`--effort <effort>` のうち、言われたものを付ける。
+        - 既定で失敗した作業をやり直すとき: `--model` か `--effort` を上げ、理由を1文で伝える。
 
         ## 本文の書き方
 
@@ -143,7 +154,8 @@ public enum AssistantGuide {
             2. 必要なら、参考リンクや関係する資料を調べる。調べるだけで、タスクそのものの作業は始めない。
             3. 分かったことを `todd task section` で背景、ゴール、状況、Next Actionに書く。依頼から分からない項目は空のままにし、決める必要があることをNext Actionに書く。
             4. タイトルが内容を表していなければ、`todd task edit <ID> --title "題名"` で短く直す。種類が明らかなら `--type` も指定する。使える種類は `todd type list` で調べる。
-            5. `todd draft finish <ID>` を実行し、書いた内容を1、2文で伝えて応答を終える。
+            5. コードに関わるタスクなら、`todd repository list --json` で作業するリポジトリを推定し、`todd workspace set <ID> --repository <リポジトリ> --branch <名前>` で登録する。複数あれば、それぞれ登録する。確かでなければ登録せず、候補をNext Actionに書く。
+            6. `todd draft finish <ID>` を実行し、書いた内容を1、2文で伝えて応答を終える。
 
             - グループは移さない。いつ取りかかるかはオーナーが決める。
             - 途中で進められなくなったら、`todd draft finish` を実行せずに理由を伝えて応答を終える。TODDは作成に失敗したと表示し、オーナーが続きを判断する。
@@ -165,8 +177,9 @@ public enum AssistantGuide {
                - 何ができたら完了とするか
                - やらないこと
                - 最初に取りかかること
+               - コードに関わるタスクなら、作業するリポジトリとブランチの名前。`todd repository list --json` を先に読み、推定したものを推奨の答えにする。
             4. 決まった内容を短くまとめて見せ、合意を得る。
-            5. 合意したら、`todd task section` で背景、ゴール、状況、Next Actionに書く。タイトルが合わなくなっていれば直す。大きければ、サブタスクに分けることを提案する。
+            5. 合意したら、`todd task section` で背景、ゴール、状況、Next Actionに書く。リポジトリは `todd workspace set` で登録する。タイトルが合わなくなっていれば直す。大きければ、サブタスクに分けることを提案する。
             6. どのグループに移すかを尋ね、答えに従って `todd task move` で移す。サブタスクは親と同じグループにあるので、移さない。
             7. `todd grill finish <ID>` を実行し、終わったことを伝えて応答を終える。応答が終わると、TODDがタブを閉じる。
 

@@ -15,7 +15,7 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
     public var scheduledOn: LocalDate?
     public var order: String
     public var waiting: WaitingState?
-    public var repository: String?
+    public var workspaces: [TaskWorkspace] = []
     public var registeredAt: Date
     public var doneAt: Date?
 

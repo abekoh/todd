@@ -201,6 +201,7 @@ private struct DetailView: View {
                 if let state = model.chat.draftStates[item.id] { DraftStatus(model: model, item: item, state: state) }
                 if model.editor.canFold { FoldingButton(editor: model.editor) }
                 EditorView(editor: model.editor)
+                WorkspaceList(model: model, item: item)
                 Divider()
                 TaskActions(model: model, item: item)
             }
@@ -364,19 +365,26 @@ private struct TaskActions: View {
             ProgressView().controlSize(.small)
             Text("片付け中").font(.callout).foregroundStyle(.secondary)
         } else {
-            if let tab = chat.workTab(of: item.id) {
+            let places = model.places(of: item), tab = chat.workTab(of: item.id)
+            // 複数あるときは、開く操作を作業場の一覧に出す。
+            if let tab, places.count <= 1 {
                 Button("Open Workspace", systemImage: "hammer") { chat.select(tab.id) }.help("作業のタブを開く")
                 if let label = chat.openLabel, chat.agents[tab.id] != nil {
                     Button(label, systemImage: "arrow.up.forward.app") { chat.openOutside(tab.id) }
                 }
-            } else if !item.isDone {
-                Button("Start", systemImage: "play") { model.requestStart(item) }
-                    .help("専用の作業場を作り、AIに作業を依頼する")
-                    .disabled(chat.unavailable != nil)
             }
-            if item.isDone, chat.workspaces[item.id] != nil {
+            if !item.isDone {
+                Group {
+                    if tab == nil {
+                        Button("Start", systemImage: "play") { model.requestStart(item) }.help("専用の作業場を作り、AIに作業を依頼する")
+                    } else {
+                        Button("作業場を追加", systemImage: "plus") { model.requestStart(item) }.help("別のリポジトリでも、AIに作業を依頼する")
+                    }
+                }
+                .disabled(chat.unavailable != nil)
+            } else if tab != nil || chat.workspaces[item.id]?.contains(where: { $0.repository != nil }) == true {
                 Button("片付け", systemImage: "trash") { chat.clean(item.id) }
-                    .help("AIを止めて作業場を消す。未コミットの変更があれば中止し、ブランチは残す")
+                    .help("AIを止めてworktreeを消す。未コミットの変更があれば中止し、ブランチとフォルダは残す")
             }
         }
     }
@@ -506,6 +514,11 @@ public struct TaskMenu: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(model?.editor.canFold != true)
             Button("再チェック") { Task { await model?.recheck() } }.keyboardShortcut("r")
+            Divider()
+            Button(model?.repositories.isUpdating == true ? "リポジトリの索引を更新中…" : "リポジトリの索引を更新") {
+                Task { await model?.repositories.update() }
+            }
+            .disabled(model?.repositories.isUpdating != false)
             Divider()
             Menu("削除したタスクを戻す") {
                 ForEach((model?.deletedTasks ?? []).reversed()) { item in

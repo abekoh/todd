@@ -41,10 +41,10 @@ public final class AppModel {
     let chat: ChatController
     let timeline: TimelineController
     let sync: SyncController
+    let repositories: RepositoryController
     let paths: ToddPaths
 
     @ObservationIgnored let service: TaskService
-    @ObservationIgnored private let approvals: RepositoryApprovals
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var observer: StateChangeObserver?
     @ObservationIgnored private var timer: Timer?
@@ -61,13 +61,14 @@ public final class AppModel {
     }
 
     init(
-        store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController, syncDelay: Duration = .seconds(30)
+        store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController, repositories: RepositoryController? = nil,
+        syncDelay: Duration = .seconds(30)
     ) throws {
         paths = store.paths
         sync = SyncController(paths: store.paths, delay: syncDelay)
         self.chat = chat
         self.timeline = timeline
-        approvals = RepositoryApprovals(paths: store.paths)
+        self.repositories = repositories ?? RepositoryController(paths: store.paths)
         service = TaskService(store: store)
         editor = EditorController(service: service, defaults: defaults)
         try store.prepare()
@@ -78,6 +79,7 @@ public final class AppModel {
         editor.titleOfTask = { [weak self] id in self?.snapshot?[id]?.title }
         editor.reportError = { [weak self] error in self?.report(error) }
         chat.reportError = { [weak self] error in self?.report(error) }
+        self.repositories.reportError = { [weak self] error in self?.report(error) }
         timeline.reportError = { [weak self] error in self?.report(error) }
         chat.openLink = { [weak self] url in self?.openLink(url) }
         chat.timelineReference = { [weak timeline] id in timeline.flatMap { timeline in timeline.entry(id).map(timeline.reference) } }
@@ -212,8 +214,10 @@ public final class AppModel {
     /// 作ったタスクに、AIで何をするか
     enum Assist { case none, draft, grill }
 
-    /// チャットで使うAI
+    /// 既定のAI
     var agent: ChatAgent { snapshot?.configuration.agent ?? .claude }
+    /// 作業と手動のタブは、オーナーがAIを選んで始めたものなので、やり直すときも変えない。
+    func agentForNewConversation(in tab: ChatTab) -> ChatAgent { [.work, .manual].contains(tab.kind) ? tab.agent : agent }
 
     /// タイトルがなければ、依頼の1行目を仮のタイトルにする。
     /// タイムライン項目から作るときは、件名とリンクを入れ、AIには項目のIDを伝える。
@@ -281,29 +285,55 @@ public final class AppModel {
 
     // MARK: 作業場
 
-    func requestStart(_ item: TaskItem) {
-        let recorded = item.repository ?? item.parent.flatMap { snapshot?[$0]?.repository }
-        let approved = recorded.flatMap { try? approvals.path(of: $0) }
-        startRequest = StartRequest(
-            item: item, repository: approved.map(RepositoryApprovals.abbreviate), suggestion: approved == nil ? recorded : nil,
-            workspace: chat.workspaces[item.id]
-        )
+    /// タスクの作業場。リポジトリを使わないフォルダは `nil` で表す。
+    func places(of item: TaskItem) -> [String?] {
+        let hasFolder = item.workspaces.contains { $0.folder != nil } || chat.workTab(of: item.id, repository: nil) != nil
+            || chat.workspaces[item.id]?.contains { $0.repository == nil } == true
+        return item.workspaces.repositories + (hasFolder ? [nil] : [])
     }
 
-    /// オーナーが選んだ場所を記録してから始める。`repository` が `nil` なら、タスク用のフォルダを使う。
-    func startWork(_ item: TaskItem, repository: String?, model: String?, effort: String?) {
-        let approvals = approvals, hasWorkspace = chat.workspaces[item.id] != nil
+    /// 作業する場所を尋ねる。`only` があれば、その場所だけを選んでおく。
+    func requestStart(_ item: TaskItem, only: String?? = nil) {
+        let local = chat.workspaces[item.id] ?? []
+        var rows = item.workspaces.compactMap { entry in
+            entry.repository.map { repository in
+                let worktree = local.first { $0.repository == repository }?.path
+                return StartRequest.Row(
+                    repository: repository, branch: entry.branch ?? "", isChecked: only == nil || only == .some(repository), worktree: worktree,
+                    isBranchFixed: entry.worktree != nil, isStarted: isRunning(item.id, repository)
+                )
+            }
+        }
+        // サブタスクは、親と同じリポジトリで行うことが多い。ブランチは分ける。
+        if item.workspaces.isEmpty, let parent = item.parent.flatMap({ snapshot?[$0] }) {
+            rows = parent.workspaces.repositories.map { StartRequest.Row(repository: $0) }
+        }
+        let folder = local.first { $0.repository == nil }?.path
+        let usesFolder = only.map { $0 == nil } ?? (rows.isEmpty && places(of: item).contains(nil))
+        // 止まった作業をやり直すときは、前と同じAIを選んでおく。
+        let last = only.flatMap { chat.workTab(of: item.id, repository: $0)?.agent }
+        startRequest = StartRequest(item: item, rows: rows, folder: folder, usesFolder: usesFolder, agent: last ?? agent)
+    }
+
+    /// AIが止まった作業は、もう一度始められるようにする。
+    private func isRunning(_ task: String, _ repository: String?) -> Bool {
+        chat.workTab(of: task, repository: repository).map { chat.stopped[$0.id] == nil } ?? false
+    }
+
+    /// 選んだ場所を記録してから始める。`repositories` が `nil` なら、タスク用のフォルダを使う。
+    /// `model` と `effort` が `nil` なら、AI自身の設定に従う。
+    func startWork(_ item: TaskItem, repositories: [(repository: String, branch: String?)]?, agent: ChatAgent, model: String?, effort: String?) {
         Task {
             // AIが最新の本文を読めるように、先に保存する。
             await editor.flush()
             let recorded: Void? = await attempt { store in
-                guard !hasWorkspace else { return }
-                let name = repository.map(RepositoryApprovals.abbreviate)
-                if let name, let repository { try approvals.approve(name, at: repository) }
-                try store.edit(item.id, .init(repository: name ?? ""))
+                for (repository, branch) in repositories ?? [] { try store.setWorkspace(item.id, repository: repository, branch: branch) }
             }
             await refresh()
-            if recorded != nil { chat.startWork(item.id, agent: agent, model: model, effort: effort) }
+            guard recorded != nil else { return }
+            for repository in repositories.map({ $0.map { Optional($0.repository) } }) ?? [nil] {
+                chat.startWork(item.id, repository: repository, agent: agent, model: model, effort: effort)
+            }
         }
     }
 
