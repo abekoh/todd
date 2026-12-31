@@ -87,15 +87,15 @@ struct ChatView: View {
 private struct TabButton: View {
     let model: AppModel
     let tab: ChatTab
+    @State private var isConfirming = false
 
     var body: some View {
         let isSelected = model.chat.selection == tab.id
         HStack(spacing: 5) {
             Image(systemName: symbol).foregroundStyle(needsAttention ? .orange : .secondary)
             Text(title).lineLimit(1).frame(maxWidth: 180)
-            // 作業のタブは、誤って止めないように、片付けるまで残す。
-            if ![.resident, .work].contains(tab.kind) {
-                Button("閉じる", systemImage: "xmark") { model.chat.close(tab.id) }
+            if tab.kind != .resident {
+                Button("閉じる", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.small).help("タブを閉じる")
             }
         }
@@ -113,8 +113,19 @@ private struct TabButton: View {
             if let label = model.chat.openLabel, model.chat.agents[tab.id] != nil {
                 Button(label) { model.chat.openOutside(tab.id) }
             }
-            if ![.resident, .work].contains(tab.kind) { Button("閉じる") { model.chat.close(tab.id) } }
+            if tab.kind != .resident { Button("閉じる", action: close) }
         }
+        .alert("作業中のAIを止めて閉じますか?", isPresented: $isConfirming) {
+            Button("止めて閉じる", role: .destructive) { model.chat.close(tab.id) }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("作業場のファイルは残ります。会話は再開できません。")
+        }
+    }
+
+    /// 進んでいる作業だけは、誤って止めないように確かめる。
+    private func close() {
+        if tab.kind == .work, model.chat.agents[tab.id]?.state == .working { isConfirming = true } else { model.chat.close(tab.id) }
     }
 
     private var isWaiting: Bool { model.chat.isBlocked(tab) || model.chat.isWaitingToStart(tab) }

@@ -206,10 +206,7 @@ final class ChatController {
             detach(tab.id)
             stopped[tab.id] = nil
             agents[tab.id] = nil
-            try await background {
-                try runtime.terminate(tab.id)
-                try store.remove(tab.id)
-            }
+            try await background { try runtime.close(tab) }
             current.removeAll { $0.id == tab.id }
         }
         guard self.runtime != nil else { return }
@@ -325,7 +322,11 @@ final class ChatController {
     }
 
     func open(agent: ChatAgent) { update { try $0.open(agent: agent) } }
-    func close(_ id: String) { update { try $0.requestClose(id) } }
+    func close(_ id: String) {
+        // 書き終えた作成のタブは、見ている間は残す。閉じる操作をしたら、見終えたものとして扱う。
+        if id == selection { selection = tabs.first?.id }
+        update { try $0.requestClose(id) }
+    }
 
     func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) {
         update { try $0.startGrill(task, agent: agent, request: request) }

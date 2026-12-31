@@ -87,6 +87,20 @@ public struct ChatRuntime: Sendable {
     /// 端末を止めて、一覧からも消す。
     public func terminate(_ tab: String) throws { try plugin().stop(tab) }
 
+    /// タブのAIを止め、記録を消す。作業場は残すので、また作業を始めると、そこから続けられる。
+    public func close(_ tab: ChatTab) throws {
+        try terminate(tab.id)
+        try chats.remove(tab.id)
+        try clearWaiting(tab)
+    }
+
+    /// 作業を続けるAIがいなくなるので、自動で付けた待ち状態を消す。オーナーが直した値は残す。
+    private func clearWaiting(_ tab: ChatTab) throws {
+        guard tab.kind == .work, let verdict = tab.verdict, let item = try tab.task.flatMap({ try tasks.snapshot()[$0] }),
+              !item.isDone, item.waiting == verdict else { return }
+        try tasks.setWaiting(item.id, nil)
+    }
+
     // MARK: 外のアプリ
 
     /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
@@ -190,8 +204,6 @@ public struct ChatRuntime: Sendable {
             try terminate(tab.id)
         }
         try workspaces.remove(task)
-        if let item = try tasks.snapshot()[task], !item.isDone, let verdict = tabs.last?.verdict, item.waiting == verdict {
-            try tasks.setWaiting(task, nil)
-        }
+        if let tab = tabs.last { try clearWaiting(tab) }
     }
 }

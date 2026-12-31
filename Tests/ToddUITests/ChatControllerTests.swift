@@ -286,6 +286,38 @@ extension Scratch {
         #expect(chat.selectedTab?.kind == .resident)
     }
 
+    @Test func everyTabButTheResidentCanBeClosed() async throws {
+        let item = try scratch.store.add(title: "買う")
+        await model.start()
+        defer { chat.stop() }
+        model.startWork(item, repository: nil, model: nil, effort: nil)
+        #expect(await eventually { chat.selectedTab?.kind == .work && chat.selectedTab?.session == "s" })
+        try type("ask", .work)
+        #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
+        chat.close(try #require(tab(.work)?.id))
+        #expect(await eventually { tab(.work) == nil && chat.selectedTab?.kind == .resident })
+        // 作業場は残り、もう一度始められる。
+        #expect(await eventually { model.snapshot?[item.id]?.waiting == nil })
+        #expect(chat.workspaces[item.id] != nil)
+        model.startWork(item, repository: nil, model: nil, effort: nil)
+        #expect(await eventually { tab(.work)?.session == "s" })
+
+        // AIが止まったタブも閉じられる。
+        try type("exit", .work)
+        #expect(await eventually { !chat.stopped.isEmpty })
+        chat.close(try #require(tab(.work)?.id))
+        #expect(await eventually { tab(.work) == nil })
+
+        // 書き終えた作成のタブは、見ている間も閉じられる。
+        model.addTask(title: "書く", parent: nil, request: "信頼", assist: .draft)
+        #expect(await eventually { tab(.draft).map { chat.agents[$0.id] != nil } == true })
+        chat.select(try #require(tab(.draft)?.id))
+        try type("yes", .draft)
+        #expect(await eventually { tab(.draft)?.wantsClose == true })
+        chat.close(try #require(tab(.draft)?.id))
+        #expect(await eventually { tab(.draft) == nil })
+    }
+
     @Test func asksForTheRepositoryAgainWhenItIsNotApproved() async throws {
         let repository = scratch.root.appending(path: "repo", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
