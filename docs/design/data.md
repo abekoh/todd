@@ -29,9 +29,9 @@
   tmp/                    書き込み途中のファイル
 ```
 
-AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は、隣の `TODD-settings/plugins.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
+AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は隣の `TODD-settings/plugins.json` に、AIの端末に使うプラグインは `TODD-settings/terminal.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。オーナーが選んだリポジトリは `TODD-settings/repositories.json` に、作業場の場所は `TODD-settings/workspaces.json` に書く。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
 
-worktreeはherdrが管理する場所に作られ、同期フォルダには入らない。
+worktreeは `~/.todd/worktrees/` に作り、同期フォルダには入れない。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
 
 ## ID
 
@@ -103,10 +103,8 @@ registeredAt: 2026-12-11T10:30:00+09:00
 |---|---|---|
 | `timeline_items` | タイムライン項目。プラグインIDと外部IDの組を一意とする | する |
 | `timeline_marks` | お気に入り、タスクにした記録 | する |
-| `chat_tabs` | タブの種類、対象タスク、依頼、AIの種類と会話ID、終了宣言・失敗・許可待ちの有無 | しない |
-| `workspaces` | タスクとherdrワークスペースの対応、最後に見たAIの状態 | しない |
+| `chat_tabs` | タブの種類、対象タスク、依頼、AIの種類と会話ID、モデル、終了宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
 | `plugin_cursors` | プラグインが次に取得する位置、最後に取得した時刻、失敗の回数と理由 | しない |
-| `repository_paths` | このMacでのリポジトリの場所 | しない |
 
 お気に入りを項目本体と別のテーブルにするのは、再取得による更新で上書きされるのを防ぐためである。
 

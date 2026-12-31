@@ -34,6 +34,14 @@ public struct ToddPaths: Sendable {
         localRoot.deletingLastPathComponent()
             .appending(path: "\(localRoot.lastPathComponent)-plugins", directoryHint: .isDirectory)
     }
+    /// リポジトリのないタスクの作業フォルダ
+    func workFolder(_ id: String) -> URL { dataRoot.appending(path: "work/\(id)", directoryHint: .isDirectory) }
+    /// 作業場のworktree。空白を含む場所では動かない開発ツールがあるので、既定ではホームの直下に置く。
+    var worktrees: URL {
+        localRoot.standardizedFileURL.path == Self.standardLocalRoot.standardizedFileURL.path
+            ? .homeDirectory.appending(path: ".todd/worktrees", directoryHint: .isDirectory)
+            : localRoot.deletingLastPathComponent().appending(path: "\(localRoot.lastPathComponent)-worktrees", directoryHint: .isDirectory)
+    }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }
@@ -80,8 +88,10 @@ public struct ToddPaths: Sendable {
 
     private static func localRoot(_ environment: [String: String]) -> URL {
         environment["TODD_LOCAL_DIR"].map(directory)
-            ?? URL.applicationSupportDirectory.appending(path: "TODD", directoryHint: .isDirectory)
+            ?? standardLocalRoot
     }
+
+    private static var standardLocalRoot: URL { .applicationSupportDirectory.appending(path: "TODD", directoryHint: .isDirectory) }
 
     static func directory(_ path: String) -> URL {
         URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory).standardizedFileURL

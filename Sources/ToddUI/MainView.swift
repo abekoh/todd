@@ -33,6 +33,7 @@ public struct MainView: View {
         }
         .toolbar(removing: .title)
         .sheet(item: $model.newTask) { NewTaskSheet(model: model, request: $0) }
+        .sheet(item: $model.startRequest) { StartSheet(model: model, request: $0) }
         .sheet(item: $model.groupName) { GroupNameSheet(model: model, request: $0) }
         .alert(
             "未完了のサブタスクがあります",
@@ -132,7 +133,7 @@ private struct SidebarView: View {
                     HStack(spacing: 12) {
                         Button("タスクを追加", systemImage: "plus") { model.newTask = NewTaskRequest() }
                             .help("タスクを追加")
-                        Button("再チェック", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
+                        Button("再チェック", systemImage: "arrow.clockwise") { Task { await model.recheck() } }
                             .help("タスクの状態を再チェック")
                         Spacer()
                         if !model.problems.isEmpty { ProblemsButton(problems: model.problems) }
@@ -326,6 +327,7 @@ private struct TaskActions: View {
                         .help("AIの質問に答えて、方針と完了条件を詰める")
                         .disabled(model.chat.unavailable != nil)
                 }
+                workspaceButtons
                 ForEach(Array(model.editor.referenceLinks.enumerated()), id: \.offset) { _, link in
                     Button("Open \(model.timeline.catalog.label(for: link.url) ?? link.title)", systemImage: "arrow.up.forward.square") { model.openLink(link.url) }
                         .help("\(link.title)\n\(link.url.absoluteString)")
@@ -335,6 +337,29 @@ private struct TaskActions: View {
         }
         .scrollIndicators(.never)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var workspaceButtons: some View {
+        let chat = model.chat
+        if chat.cleaning.contains(item.id) {
+            ProgressView().controlSize(.small)
+            Text("片付け中").font(.callout).foregroundStyle(.secondary)
+        } else {
+            if let tab = chat.workTab(of: item.id) {
+                Button("Open Workspace", systemImage: "hammer") { chat.select(tab.id) }.help("作業のタブを開く")
+                if let label = chat.openLabel, chat.agents[tab.id] != nil {
+                    Button(label, systemImage: "arrow.up.forward.app") { chat.openOutside(tab.id) }
+                }
+            } else if !item.isDone {
+                Button("Start", systemImage: "play") { model.requestStart(item) }
+                    .help("専用の作業場を作り、AIに作業を依頼する")
+                    .disabled(chat.unavailable != nil)
+            }
+            if item.isDone, chat.workspaces[item.id] != nil {
+                Button("片付け", systemImage: "trash") { chat.clean(item.id) }
+                    .help("AIを止めて作業場を消す。未コミットの変更があれば中止し、ブランチは残す")
+            }
+        }
     }
 }
 
@@ -461,7 +486,7 @@ public struct TaskMenu: Commands {
             Button("固定項目の開閉") { model?.editor.isFolded.toggle() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(model?.editor.canFold != true)
-            Button("再チェック") { Task { await model?.refresh() } }.keyboardShortcut("r")
+            Button("再チェック") { Task { await model?.recheck() } }.keyboardShortcut("r")
             Divider()
             Menu("削除したタスクを戻す") {
                 ForEach((model?.deletedTasks ?? []).reversed()) { item in

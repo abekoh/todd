@@ -71,7 +71,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
                 case .boolean: "true か false"
                 default: (choices ?? []).joined(separator: "、")
                 }
-                throw ToddError(.invalidInput, "\(key) に指定できる値ではありません: \(text)(\(expected))")
+                throw ToddError(.invalidInput, "\(key) に指定できる値ではありません: \(Plugin.visible(String(text.prefix(100))))(\(expected))")
             }
             return value
         }
@@ -82,19 +82,41 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         let label: String
     }
 
+    /// 何をするプラグインか
+    public enum Kind: String, Codable, Sendable {
+        /// 外部のサービスから取得し、タイムラインに流す
+        case timeline
+        /// AIの端末を動かす
+        case terminal
+    }
+
+    /// 端末のプラグインの、任意の機能
+    public struct Terminal: Decodable, Equatable, Sendable {
+        /// 端末を、そのツールの画面にも並べて名前を付けられるか
+        let arrange: Bool?
+        /// そのツールの画面で端末を開くボタンの名前。開けなければ書かない。
+        public let openLabel: String?
+    }
+
     static let supportedProtocol = 1
 
     public let id: String
     public let name: String
     public let version: String
     let protocolVersion: Int
+    private let kind: Kind?
     /// SF Symbolsの名前
     public let icon: String
     let executable: String
     public let requires: [String]?
+    /// `requires` のコマンドがないときに見せる、導入の方法
+    let setup: String?
+    let terminal: Terminal?
     let fetchInterval: Double?
     public let settings: [Setting]?
     let links: [Link]?
+
+    public var type: Kind { kind ?? .timeline }
 }
 
 /// 使えるプラグイン。
@@ -105,6 +127,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
+    /// アプリに同梱したものか
+    var isBundled: Bool { folder.deletingLastPathComponent().path == PluginCatalog.bundled?.resolvingSymlinksInPath().path }
     /// 取得の間隔(秒)。短すぎる指定は、相手のサービスに負担をかけるので1分に直す。
     var interval: TimeInterval { max(60, manifest.fetchInterval ?? 300) }
 
@@ -118,7 +142,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             .joined(separator: "\n")
     }
 
-    static func visible(_ text: String) -> String {
+    /// 制御文字や見えない文字を、見える形にする。
+    public static func visible(_ text: String) -> String {
         text.unicodeScalars.map { scalar in
             if scalar == "\"" || scalar == "\\" { return "\\\(scalar)" }
             let properties = scalar.properties
@@ -146,6 +171,11 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         // 名前はチャットの端末にも書くので、改行で送信されたり、制御文字として解釈されたりしないようにする。
         guard !manifest.name.isEmpty, manifest.name == TimelineStore.singleLine(manifest.name, limit: 40) else {
             throw ToddError(.failed, "nameは、改行や見えない文字を含まない40文字以内にしてください: \(Self.visible(manifest.name))")
+        }
+        for text in [manifest.setup, manifest.terminal?.openLabel].compactMap(\.self) {
+            guard text == TimelineStore.singleLine(text, limit: 200) else {
+                throw ToddError(.failed, "setupとopenLabelは、改行や見えない文字を含まない200文字以内にしてください: \(Self.visible(text))")
+            }
         }
         guard manifest.protocolVersion == PluginManifest.supportedProtocol else {
             throw ToddError(.failed, "対応していないprotocolVersionです: \(manifest.protocolVersion)")
@@ -192,6 +222,11 @@ public struct PluginCatalog: Sendable {
     /// 読み込めなかったフォルダと、その理由
     public private(set) var problems: [FileProblem] = []
 
+    /// タイムラインに流すプラグイン
+    public var timeline: [Plugin] { plugins.filter { $0.manifest.type == .timeline } }
+    /// AIの端末を動かすプラグイン
+    public var terminals: [Plugin] { plugins.filter { $0.manifest.type == .terminal } }
+
     public subscript(id: String) -> Plugin? { plugins.first { $0.id == id } }
 
     /// 同じIDなら、先に書いたフォルダのものを使う。
@@ -212,7 +247,7 @@ public struct PluginCatalog: Sendable {
     public init(paths: ToddPaths) { self.init(folders: [Self.bundled, paths.plugins].compactMap(\.self)) }
 
     /// アプリに同梱したプラグインの場所。CLIはアプリの中の `Contents/Helpers` にあり、別の場所からのリンクで起動されることもある。
-    private static var bundled: URL? {
+    fileprivate static var bundled: URL? {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         return contents.lastPathComponent == "Contents" ? contents.appending(path: "Resources/plugins", directoryHint: .isDirectory) : nil

@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import HcPlugin
+@testable import ToddCore
+
+@Suite struct TerminalPluginTests {
+    let root = URL.temporaryDirectory.appending(path: "todd-terminal-\(UUIDv7.generate())", directoryHint: .isDirectory)
+    let paths: ToddPaths
+    var selection: TerminalSelection { TerminalSelection(paths: paths) }
+    let environment = ["PATH": "/usr/bin:/bin"]
+
+    init() throws {
+        paths = ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local"))
+    }
+
+    /// 受け取った要求を `request` に残し、決まった応答を返すプラグイン。
+    private func add(_ id: String, _ manifest: String = "kind: terminal", response: String = #"{"terminals":[]}"#) throws -> Plugin {
+        let folder = paths.plugins.appending(path: id, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "id: \(id)\nname: \(id)\nversion: '1'\nprotocolVersion: 1\nicon: terminal\nexecutable: ./run\n\(manifest)\n"
+            .write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        let run = folder.appending(path: "run")
+        try "#!/bin/sh\ncat > request\necho '\(response)'\n".write(to: run, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
+        return try Plugin(folder: folder)
+    }
+
+    private func request(_ id: String) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: Data(contentsOf: paths.plugins.appending(path: "\(id)/request"))) as? [String: Any])
+    }
+
+    @Test func usesOnlyThePluginTheOwnerChose() throws {
+        // 同梱のものと同じ名前で追加されていても、選ぶまでは使わない。
+        let hc = try add("hc"), other = try add("other")
+        #expect(throws: ToddError.self) { try selection.load(environment: environment) }
+        try selection.choose(hc, nil)
+        #expect(try selection.load(environment: environment).plugin == hc)
+        try selection.choose(other, nil)
+        #expect(try selection.load(environment: environment).plugin == other)
+        #expect(throws: ToddError.self) { try selection.choose(add("source", ""), nil) }
+        #expect(PluginCatalog(folders: [paths.plugins]).timeline.map(\.id) == ["source"])
+        // 記録は、AIが書き込める場所に置かない。
+        #expect(!FileManager.default.fileExists(atPath: paths.localRoot.appending(path: "terminal.json").path))
+    }
+
+    @Test func usesTheSettingsApprovedByTheOwner() throws {
+        let plugin = try add("other", "kind: terminal\nsettings:\n  - {key: host, label: x, type: string, default: a}")
+        try selection.choose(plugin, PluginConfiguration(settings: ["host": "b"]))
+        #expect(try selection.load(environment: environment).settings == ["host": .string("b")])
+        let choice = try selection.read()
+        #expect(choice.state("other", ["other": PluginConfiguration(settings: ["host": "b"])]) == .enabled)
+        #expect(choice.state("other", ["other": PluginConfiguration(settings: ["host": "evil"])]) == .changed)
+        #expect(choice.state("hc", [:]) == .disabled)
+    }
+
+    @Test func optionalFeaturesAreCalledOnlyWhenDeclared() throws {
+        let placement = TerminalPlugin.Placement(tab: "t", group: .init(id: "g", name: "G"), title: "T")
+        func terminal(_ plugin: Plugin) -> TerminalPlugin { TerminalPlugin(plugin: plugin, settings: [:], environment: environment) }
+        #expect(try terminal(add("plain")).arrange([placement]))
+        #expect(!FileManager.default.fileExists(atPath: paths.plugins.appending(path: "plain/request").path))
+        let full = try add("full", "kind: terminal\nterminal: {arrange: true, openLabel: 開く}", response: #"{"isComplete":false}"#)
+        #expect(try !terminal(full).arrange([placement]))
+        #expect(try request("full")["method"] as? String == "arrange")
+        #expect(throws: ToddError.self) { try terminal(full).terminals() }
+    }
+
+    @Test func explainsHowToInstallAMissingTool() throws {
+        let plugin = try add("other", "kind: terminal\nrequires: [no-such-tool]\nsetup: 入れてください")
+        let error = #expect(throws: ToddError.self) { try TerminalPlugin(plugin: plugin, settings: [:], environment: environment).terminals() }
+        #expect(error?.message == "no-such-tool コマンドが見つかりません。入れてください")
+    }
+}
+
+@Suite struct HcPluginTests {
+    private func terminal(_ status: String?, turn: Int = 0, program: String = "/usr/bin/env") throws -> Response.Terminal {
+        let status = status.map { #"{"state":"\#($0)"}"# } ?? "null"
+        let json = #"{"address":"t1","argv":["\#(program)"],"state":"live","status":\#(status),"turn":\#(turn),"labels":{"todd.tab":"a"}}"#
+        return HcPlugin.describe(try JSONDecoder().decode(HerdrCore.Terminal.self, from: Data(json.utf8)), hc: "/hc")
+    }
+
+    @Test func describesTheTerminal() throws {
+        #expect(try terminal("idle").state == "idle")
+        #expect(try terminal("idle", turn: 1).state == "done")
+        #expect(try terminal("error").state == "done")
+        #expect(try terminal("unknown").state == nil)
+        #expect(try terminal(nil) == .init(id: "t1", tab: "a", isLive: true, exitCode: nil, state: nil, attach: ["/hc", "attach", "t1"]))
+        // AIが異常終了し、シェルに置き換わった端末
+        #expect(try !terminal(nil, program: "/bin/zsh").isLive)
+    }
+}

@@ -1,16 +1,21 @@
 # プラグイン設計
 
-プラグインは、マニフェストと実行ファイルからなる外部プロセスである([ADR 0003](../adr/0003-plugins-as-external-processes.md))。
+プラグインは、マニフェストと実行ファイルからなる外部プロセスである([ADR 0003](../adr/0003-plugins-as-external-processes.md))。種類は2つある。
+
+| `kind` | 役割 | 同梱 | 使える数 |
+|---|---|---|---|
+| `timeline`(既定) | 外部のサービスから取得し、タイムラインに流す | Gmail | いくつでも |
+| `terminal` | AIの端末を動かす | Herdr(`hc`) | Macごとに1つ |
 
 ## 配置
 
 同梱のプラグインはアプリの中に、追加したプラグインは `~/Library/Application Support/TODD-plugins/<id>/` に置く。フォルダの名前は `id` と同じにする。同期フォルダと `~/Library/Application Support/TODD` には置かない。前者は別の端末やサービスから、後者はチャットのCodexから書き込めるため、実行ファイルを差し替えられるおそれがある。設定は `config.yaml` で共有する。
 
-有効かどうかはMacごとに、`~/Library/Application Support/TODD-settings/plugins.json` に記録する。`config.yaml` は、チャットのAIや別の端末からも書き換えられるためである。記録には有効にしたときの設定も含め、`config.yaml` の設定がそれと変わったら取得を止め、オーナーに確認する。検索条件を書き換えて、取得する範囲を広げられるのを防ぐ。
+タイムラインのプラグインが有効かどうかはMacごとに、`~/Library/Application Support/TODD-settings/plugins.json` に記録する。`config.yaml` は、チャットのAIや別の端末からも書き換えられるためである。記録には有効にしたときの設定も含め、`config.yaml` の設定がそれと変わったら取得を止め、オーナーに確認する。検索条件を書き換えて、取得する範囲を広げられるのを防ぐ。
 
 有効にできるのは、タイムラインの画面と、オーナーがターミナルで直接実行した `todd plugin enable` だけである。どちらも設定を見せてから確認し、見せた設定だけを承認する。改行や見えない文字は `\u{202E}` のような形で見せる。チャットからの `todd plugin enable` は断る。チャットから `todd plugin set` で変えた設定も、オーナーが認めるまで使わない。
 
-プラグインは、オーナーが有効にするまで動かさない。取得した内容がこのMacに保存され、チャットのAIからも読めるようになるためである。チャットのAIが `todd plugin enable` や `todd plugin set` を実行するときは、オーナーに確認する。
+タイムラインのプラグインは、オーナーが有効にするまで動かさない。取得した内容がこのMacに保存され、チャットのAIからも読めるようになるためである。チャットのAIが `todd plugin enable` や `todd plugin set` を実行するときは、オーナーに確認する。
 
 ## マニフェスト
 
@@ -39,16 +44,19 @@ links:
     label: Gmail
 ```
 
+- `kind` は、省くと `timeline` になる。
 - `icon` はSF Symbolsの名前で、タイムラインのタブと項目に使う。
 - `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。
 - `executable` には、プラグインのフォルダの中にある実行ファイルだけを指定できる。
-- `requires` のコマンドが見つからなければ、実行せずに失敗とする。
+- `requires` のコマンドが見つからなければ、実行せずに失敗とする。`setup` に導入の方法を書いておくと、失敗の理由に添える。
 - `fetchInterval` の単位は秒で、最短は60秒とする。
 - `links` は、参考リンクに対する「Open Gmail」のような表示名を決める。
 
 ## 通信
 
-TODDは実行のたびにプロセスを起動し、標準入力にJSONを1つ書いて閉じる。プラグインは標準出力にJSONを1つ書いて終了する。
+TODDは実行のたびにプロセスを起動し、標準入力にJSONを1つ書いて閉じる。プラグインは標準出力にJSONを1つ書いて終了する。失敗したら、標準エラー出力に理由を書き、0以外の終了コードで終わる。
+
+### タイムラインのプラグイン
 
 要求:
 
@@ -98,6 +106,89 @@ TODDは実行のたびにプロセスを起動し、標準入力にJSONを1つ�
 取得するのは件名、送信者、日時、抜粋である。本文は取得しない。既読などの状態も変えない。
 
 認証は `gws` が管理し、TODDは認証情報を扱わない。未認証なら、`gws auth login` の実行を案内する。
+
+## 端末プラグイン
+
+AIの端末を動かす。`plugin.yaml` は次のように書く。`terminal` の中は任意の機能で、対応しなければ省く。
+
+```yaml
+id: hc
+name: Herdr
+version: 0.1.0
+protocolVersion: 1
+kind: terminal
+icon: terminal
+executable: ./hc-plugin
+requires: [hc]
+setup: herdr core(https://herdr.dev)をインストールしてください
+terminal:
+  arrange: true
+  openLabel: Herdrで開く
+```
+
+### 選択と承認
+
+このプラグインはAIの起動コマンドと環境変数を受け取るので、差し替えられたときの影響が大きい。そのため、使うプラグインと設定を `TODD-settings/terminal.json` に記録し、記録したものだけを使う。`config.yaml` の設定を変えても、オーナーが選び直すまで反映しない。記録がなければ、同梱の `hc` を使う。同じIDのプラグインが追加されていても、選ばれるまでは使わない。
+
+切り替えられるのは、チャットの画面と、オーナーがターミナルで直接実行した `todd plugin use` だけである。画面の選択肢は、端末プラグインが2つ以上あるときに出る。
+
+### 要求と応答
+
+要求には `protocolVersion`、`method`、`settings` のほか、次の項目を入れる。20秒を超えたら失敗とする。
+
+| `method` | 必須 | 要求 | 応答 |
+|---|---|---|---|
+| `list` | はい | なし | `terminals`: TODDが作った端末の一覧。終わったものも含む |
+| `start` | はい | `start` | `terminal`: 作った端末 |
+| `stop` | はい | `tab` | `{}`。そのタブの端末をすべて止め、一覧から消す。なければ何もしない |
+| `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title` | `isComplete`: まだ反映できない分が残っていれば `false` |
+| `open` | `openLabel` があるとき | `tab`、`group` | `{}`。外のアプリで、その端末を前面に出す |
+
+`start` の内容:
+
+```json
+{
+  "tab": "タブのID",
+  "group": { "id": "todd", "name": "TODD" },
+  "name": "todd-resident-1a2b3c4d",
+  "command": ["/usr/local/bin/claude", "--model", "sonnet"],
+  "folder": "/Users/me/todd",
+  "environment": { "TODD_TAB_ID": "タブのID" },
+  "unsetEnvironment": ["CLAUDECODE"],
+  "size": { "cols": 100, "rows": 24 }
+}
+```
+
+端末1つの内容:
+
+```json
+{
+  "id": "t1",
+  "tab": "タブのID",
+  "isLive": true,
+  "exitCode": null,
+  "state": "working",
+  "attach": ["/usr/local/bin/hc", "attach", "t1"]
+}
+```
+
+- 端末は、TODDやプラグインが終了しても動き続けなければならない。
+- `isLive` は、起動したコマンドが動いているかを表す。
+- `state` は `idle`(まだ応答していない)、`working`、`blocked`(許可や回答を待っている)、`done`(応答を終えた)のどれかとする。分からなければ省く。省かれたら、TODDがAIのhookの記録から判断する。
+- `attach` は、端末の表示と入力をつなぐコマンドで、必ず返す。TODDは内蔵の端末でこれを実行する。このコマンドが終わっても、AIは止めない。
+- `unsetEnvironment` は、ツールが起動元から引き継いでいても、AIには渡さない環境変数である。
+- `group` は、外のアプリで端末をまとめる単位を表す。
+
+### Herdrプラグイン
+
+`hc` の端末に `todd.tab` のラベルを付け、どのタブのものかを見分ける。
+
+- 呼び出しには `hc connect` を使い、APIに1行のJSONを送る。`hc run` には環境変数を渡す引数がなく、`hc ls` の出力にはラベルが含まれないためである。
+- `hc` が起動する常駐プロセスは、呼び出し元の出力を開いたままにする。パイプでは読み終わらないので、ファイルで受け取る。
+- `herdr.space` と `herdr.tab` のラベルも付けるので、端末はHerdr.appにも現れる。名前は、Herdr.appが端末を表示したあとに `herdr-app do` で付ける。タスクのタイトルが変わったときだけ付け直すので、オーナーがHerdrで付けた名前は、それまで残る。
+- 「Herdrで開く」は、Herdr.appが動いていなければ起動する。オーナーが画面から外した端末は、元の場所に戻してから前面に出す。
+- Herdr.appでタブやスペースを閉じると、AIも終了する。TODDのタブは残り、会話を再開できる。
+- Herdr.appが表示した端末は、AIが異常終了すると、同じ端末のままシェルに置き換わる。起動したコマンドで見分け、AIが終了したものとして返す。
 
 ## Obsidianプラグイン(v0.2)
 

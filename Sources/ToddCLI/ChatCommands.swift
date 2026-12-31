@@ -2,12 +2,12 @@ import ArgumentParser
 import Foundation
 import ToddCore
 
-private struct TabOutput: Encodable {
-    let id: String, kind: ChatTab.Kind, agent: ChatAgent, task: String?
+struct TabOutput: Encodable {
+    let id: String, kind: ChatTab.Kind, agent: ChatAgent, model: String?, effort: String?, task: String?
     let finished: Bool, failed: Bool, needsPermission: Bool
 
     init(_ tab: ChatTab) {
-        (id, kind, agent, task) = (tab.id, tab.kind, tab.agent, tab.task)
+        (id, kind, agent, model, effort, task) = (tab.id, tab.kind, tab.agent, tab.model, tab.effort, tab.task)
         (finished, failed, needsPermission) = (tab.isFinished, tab.hasFailed, tab.needsPermission)
     }
 
@@ -18,7 +18,7 @@ private struct TabOutput: Encodable {
 }
 
 /// チャットはアプリの中で動くので、アプリが起動していなければ始められない。
-private func runningChats(_ context: Context) throws -> ChatStore {
+func runningChats(_ context: Context) throws -> ChatStore {
     let chats = try ChatStore(paths: context.store.paths)
     guard try chats.isAppRunning() else { throw ToddError(.failed, "TODD.appが起動していません") }
     return chats

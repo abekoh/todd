@@ -28,6 +28,22 @@ private struct Timeline {
         let known = catalog.plugins.map(\.id).joined(separator: "、")
         throw ToddError(.notFound, "プラグインが見つかりません: \(id)(使えるもの: \(known.isEmpty ? "なし" : known))")
     }
+
+    /// タイムラインに流すプラグイン
+    func source(_ id: String) throws -> Plugin {
+        let plugin = try plugin(id)
+        guard plugin.manifest.type == .timeline else {
+            throw ToddError(.invalidInput, "\(plugin.name)は、AIの端末を動かすプラグインです。切り替えるには todd plugin use \(id) を使ってください")
+        }
+        return plugin
+    }
+}
+
+/// AIの端末を動かすプラグインは、オーナーが直接操作しているときだけ選べる。AIの許可設定はコマンドの書き方しだいで避けられるので、ここでも断る。
+private func requireOwner(_ message: String) throws {
+    guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil, isatty(STDIN_FILENO) == 1 else {
+        throw ToddError(.invalidInput, message)
+    }
 }
 
 struct TimelineCommand: ParsableCommand {
@@ -113,8 +129,8 @@ struct TimelineCommand: ParsableCommand {
             let timeline = try Timeline()
             let configuration = try timeline.context.store.configuration().plugins
             let approvals = try timeline.approvals.read()
-            let plugins = try plugin.map { [try timeline.plugin($0)] }
-                ?? timeline.catalog.plugins.filter { approvals[$0.id] != nil }
+            let plugins = try plugin.map { [try timeline.source($0)] }
+                ?? timeline.catalog.timeline.filter { approvals[$0.id] != nil }
             for plugin in plugins {
                 let command = "todd plugin enable \(plugin.id)"
                 switch PluginApprovals.state(plugin.id, approvals, configuration) {
@@ -146,11 +162,11 @@ struct TimelineCommand: ParsableCommand {
 struct PluginCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "plugin", abstract: "プラグインの操作",
-        subcommands: [List.self, Enable.self, Disable.self, Set.self]
+        subcommands: [List.self, Enable.self, Disable.self, Use.self, Set.self]
     )
 
     private struct Description: Encodable {
-        let id: String, name: String, version: String, enabled: Bool
+        let id: String, name: String, version: String, kind: PluginManifest.Kind, enabled: Bool
         /// 有効にしたあとで設定が変わり、確認を待っているか
         let needsApproval: Bool
         let settings: [String: String]
@@ -161,9 +177,11 @@ struct PluginCommand: ParsableCommand {
     private static func write(_ timeline: Timeline, _ plugins: [Plugin], _ output: OutputOptions) throws {
         let configuration = try timeline.context.store.configuration().plugins
         let approvals = try timeline.approvals.read()
+        let terminal = try TerminalSelection(paths: timeline.context.store.paths).read()
         let descriptions = plugins.map { $0.describe(configuration[$0.id]) }
         let values = try plugins.map { plugin in
-            let state = PluginApprovals.state(plugin.id, approvals, configuration)
+            let state = plugin.manifest.type == .terminal
+                ? terminal.state(plugin.id, configuration) : PluginApprovals.state(plugin.id, approvals, configuration)
             let status = try timeline.store.status(plugin.id)
             var error = status.error
             var settings: [String: String] = [:]
@@ -173,19 +191,24 @@ struct PluginCommand: ParsableCommand {
                 error = problem.message
             }
             return Description(
-                id: plugin.id, name: plugin.name, version: plugin.manifest.version,
+                id: plugin.id, name: plugin.name, version: plugin.manifest.version, kind: plugin.manifest.type,
                 enabled: state == .enabled, needsApproval: state == .changed, settings: settings, fetchedAt: status.fetchedAt, error: error
             )
         }
         let lines = zip(values, descriptions).flatMap { value, settings in
-            ["\(value.id)  \(value.name) [\(value.enabled ? "有効" : value.needsApproval ? "設定の確認待ち" : "無効")]"]
+            ["\(value.id)  \(value.name) [\(label(value))]"]
                 + settings.split(separator: "\n").map { "  \($0)" }
-                + (value.error.map { ["  エラー: \($0)"] } ?? [])
+                + (value.error.map { ["  エラー: \(Plugin.visible($0))"] } ?? [])
         }
         try output.write(values, text: lines.joined(separator: "\n"))
         for problem in timeline.catalog.problems {
             Output.standardError("警告: 読み込めないプラグインです: \(problem.file): \(problem.message)")
         }
+    }
+
+    private static func label(_ value: Description) -> String {
+        if value.needsApproval { return "設定の確認待ち" }
+        return value.kind == .terminal ? value.enabled ? "端末に使用中" : "端末用" : value.enabled ? "有効" : "無効"
     }
 
     private static func update(_ id: String, _ output: OutputOptions, _ change: (Timeline, Plugin) throws -> Void) throws {
@@ -212,10 +235,8 @@ struct PluginCommand: ParsableCommand {
 
         func run() throws {
             try PluginCommand.update(plugin, output) { timeline, plugin in
-                // AIの許可設定はコマンドの書き方しだいで避けられるので、ここでも断る。
-                guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil, isatty(STDIN_FILENO) == 1 else {
-                    throw ToddError(.invalidInput, "プラグインは、タイムラインの画面か、ターミナルで直接実行したtoddコマンドで有効にしてください")
-                }
+                _ = try timeline.source(plugin.id)
+                try requireOwner("プラグインは、タイムラインの画面か、ターミナルで直接実行したtoddコマンドで有効にしてください")
                 let configuration = try timeline.context.store.configuration().plugins[plugin.id]
                 Output.standardError("\(plugin.name)を、次の設定で有効にします。\n\(plugin.describe(configuration))\n続けるには y を入力してください:")
                 guard readLine()?.lowercased() == "y" else { throw ToddError(.failed, "有効にしませんでした") }
@@ -229,7 +250,37 @@ struct PluginCommand: ParsableCommand {
         @Argument(help: "プラグインのID") var plugin: String
         @OptionGroup var output: OutputOptions
 
-        func run() throws { try PluginCommand.update(plugin, output) { try $0.approvals.revoke($1.id) } }
+        func run() throws {
+            try PluginCommand.update(plugin, output) { try $0.approvals.revoke($0.source($1.id).id) }
+        }
+    }
+
+    struct Use: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "AIの端末を動かすプラグインを切り替える。動いているAIは止まり、会話は再開できる")
+        @Argument(help: "プラグインのID") var plugin: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            try PluginCommand.update(plugin, output) { timeline, plugin in
+                guard plugin.manifest.type == .terminal else {
+                    throw ToddError(.invalidInput, "\(plugin.name)は、端末のプラグインではありません。todd plugin enable \(plugin.id) を使ってください")
+                }
+                try requireOwner("端末のプラグインは、チャットの画面か、ターミナルで直接実行したtoddコマンドで切り替えてください")
+                let context = timeline.context, configuration = try context.store.configuration().plugins
+                guard try TerminalSelection(paths: context.store.paths).read().state(plugin.id, configuration) != .enabled else { return }
+                let runtime = context.runtime(try ChatStore(paths: context.store.paths))
+                let running = try? runtime.runningNames()
+                let effect = running.map { $0.isEmpty ? "動いているAIはありません。" : "次のAIを止めます。\n" + $0.map { "  \($0)" }.joined(separator: "\n") }
+                    ?? "いまのプラグインに問い合わせられないため、動いているAIが残る可能性があります。"
+                let lines = [
+                    "\(plugin.name)に切り替えます。AIの起動コマンドと環境変数を、このプラグインに渡します。",
+                    plugin.describe(configuration[plugin.id]), effect, "続けるには y を入力してください:",
+                ]
+                Output.standardError(lines.filter { !$0.isEmpty }.joined(separator: "\n"))
+                guard readLine()?.lowercased() == "y" else { throw ToddError(.failed, "切り替えませんでした") }
+                try runtime.switchTerminal(to: plugin, configuration[plugin.id], force: running == nil)
+            }
+        }
     }
 
     struct Set: ParsableCommand {
@@ -251,7 +302,7 @@ struct PluginCommand: ParsableCommand {
                 try store.updateConfiguration { $0.plugins[plugin.id, default: PluginConfiguration()].settings[key] = text }
                 // 有効なまま自分で変えた設定は、あらためて確認しない。チャットのAIが変えたときは、オーナーの確認を待つ。
                 // 同時にほかから変えられた設定まで認めないように、承認済みの設定に、この変更だけを加える。
-                guard state == .enabled, ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil,
+                guard plugin.manifest.type == .timeline, state == .enabled, ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil,
                     var approved = try timeline.approvals.read()[plugin.id] else { return }
                 approved[key] = text
                 try timeline.approvals.approve(plugin.id, PluginConfiguration(settings: approved))

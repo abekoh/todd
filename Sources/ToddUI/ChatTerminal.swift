@@ -2,20 +2,23 @@ import AppKit
 import SwiftTerm
 import ToddCore
 
-/// 1つのタブで動くAIと、その端末の表示。
+/// hcで動くAIの端末を、画面につないだもの。
 @MainActor
 final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate {
     let view: ChatTerminalView
-    private let ended: (Int32?) -> Void
+    private let ended: () -> Void
+    private let resized: (TerminalSize) -> Void
     private var isClosing = false
 
     init(
         executable: String, arguments: [String], environment: [String: String], folder: URL,
-        openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void, ended: @escaping (Int32?) -> Void
+        openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void,
+        resized: @escaping (TerminalSize) -> Void, ended: @escaping () -> Void
     ) {
-        // 表示する前に起動するタブもあるので、行と桁が決まる大きさにしておく。
+        // 枠に入る前につなぐので、行と桁が決まる大きさにしておく。
         view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
         self.ended = ended
+        self.resized = resized
         super.init()
         view.openLink = openLink
         view.reference = reference
@@ -27,23 +30,23 @@ final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate 
         )
     }
 
-    /// 端末を止める。このあとの終了は知らせない。
+    /// 画面から切り離す。AIは止まらない。このあとの終了は知らせない。
     func close() {
         isClosing = true
         view.terminate()
         view.removeFromSuperview()
     }
 
-    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
+    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { resized(TerminalSize(cols: newCols, rows: newRows)) }
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
-        if !isClosing { ended(exitCode) }
+        if !isClosing { ended() }
     }
 
     func processFailedToStart(source: TerminalView, error: LocalProcessError) {
-        if !isClosing { ended(nil) }
+        if !isClosing { ended() }
     }
 }
 

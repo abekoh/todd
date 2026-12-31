@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 4
+    static let version = 5
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -97,11 +97,26 @@ public enum AssistantGuide {
         todd task link <ID> --url "https://example.com" --title "仕様" --json
         todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
         todd timeline show <項目のID> --json
+        todd workspace start <ID> --json         # 専用の作業場で、別のAIに作業させる
+        todd workspace list --json
         ```
 
         - オーナーが「このタスク」と言ったら、`todd current` で調べる。会話の途中で選択が変わることがあるので、そのたびに調べ直す。
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
         - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。
+
+        ## 作業の依頼
+
+        あなたの役割は、タスクの整理と、作業の依頼である。実装、調査、文書の作成などの作業は、このチャットでは行わず、必ずタスクごとの作業場で別のAIにさせる。作業を頼まれたら、次のように進める。
+
+        1. タスクがなければ `todd task add` で作り、作業するAIに伝わるように、背景、ゴール、Next Actionを書く。作業するAIはこの会話を読めない。
+        2. `todd workspace start <ID>` を実行する。リポジトリが未設定なら、オーナーに場所を尋ね、`--repository <場所>` か `--no-repository` を付ける。このMacで初めて使うリポジトリなら、オーナーにStartボタンから選んでもらう。
+        3. 始めたことを伝えて、応答を終える。作業の終わりは待たない。進み具合は、作業するAIがタスクに書く。
+
+        既定はSonnet、low effortである。やることがはっきりした作業は既定のままにする。難しい作業では、次を目安に上げ、理由を1文で伝える。
+
+        - 複数のファイルにまたがる実装や、原因の分からない不具合の調査: `--effort medium` か `--effort high`
+        - 設計の判断が要る作業、影響の大きい変更、既定で失敗した作業: `--model opus --effort high`
 
         ## 本文の書き方
 

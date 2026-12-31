@@ -4,46 +4,83 @@ import ToddCore
 
 /// チャットのタブと、そこで動くAIを管理する。
 ///
-/// タブの記録はDBにあり、CLIとAIのhookも書き換える。ここではその記録に合わせて、端末を起動し、止める。
+/// タブの記録はDBにあり、CLIとAIのhookも書き換える。ここではその記録に合わせて、AIを端末のプラグインで起動し、止める。
+/// AIはプラグインの用意した端末で動くので、アプリを終了しても止まらない。画面には、選んだタブの端末だけをつなぐ。
 @MainActor
 @Observable
 final class ChatController {
     /// ツリーと詳細に示す、AIによる作成の状態
     enum DraftState: Equatable { case running, failed }
 
+    struct SwitchRequest {
+        let plugin: Plugin
+        let configuration: PluginConfiguration?
+        /// 止めることになるAI。いまのプラグインに尋ねられなければ `nil`。
+        let running: [String]?
+    }
+
     private(set) var tabs: [ChatTab] = []
     private(set) var selection: String?
     /// AIが動いていないタブと、その理由
     private(set) var stopped: [String: String] = [:]
+    /// 動いているAIと、その状態
+    private(set) var agents: [String: RunningAgent] = [:]
+    /// 作業場を片付けているタスク
+    private(set) var cleaning: Set<String> = []
+    /// タスクのIDごとの、このMacの作業場
+    private(set) var workspaces: [String: Workspace] = [:]
     /// 起動してしばらくたっても、入力を受け付けていないタブ
     private(set) var slowToStart: Set<String> = []
     /// チャットを使えない理由
     private(set) var unavailable: String?
+    /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
+    private(set) var openLabel: String?
+    /// 確認を待っている、端末のプラグインの切り替え
+    var switchRequest: SwitchRequest?
 
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
     @ObservationIgnored var timelineReference: (String) -> String? = { _ in nil }
 
     @ObservationIgnored private let paths: ToddPaths
-    @ObservationIgnored private let service: ChatService
+    @ObservationIgnored private let tasks: TaskStore
+    @ObservationIgnored private let store: ChatStore
+    @ObservationIgnored private let interval: TimeInterval
     @ObservationIgnored private let cli: String
     @ObservationIgnored private let startupLimit: Duration
     @ObservationIgnored private let loadEnvironment: @Sendable () async -> [String: String]
     @ObservationIgnored private var claim: AppClaim?
-    @ObservationIgnored private var environment: [String: String] = [:]
-    @ObservationIgnored private var terminals: [String: ChatTerminal] = [:]
+    @ObservationIgnored private var runtime: ChatRuntime?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var agent = ChatAgent.claude
+    @ObservationIgnored private var environment: [String: String]?
+    @ObservationIgnored private var isConnecting = false
+    /// 最後に接続を試みたときに選ばれていたプラグイン
+    @ObservationIgnored private var choice: TerminalSelection.Choice?
+    @ObservationIgnored private var nextArrange = Date.distantPast
+    @ObservationIgnored private var arranged: [String: String] = [:]
+    @ObservationIgnored private var lastFailure: String?
+    /// 起動の途中のタブ
+    @ObservationIgnored private var launching: Set<String> = []
+    /// 起動と停止の回数。問い合わせの間に変わったら、その結果は古いので使わない。
+    @ObservationIgnored private var changes = 0
+    /// 画面につないだ端末。監視の対象なので、つなぎ直すと表示も変わる。
+    private var terminals: [String: ChatTerminal] = [:]
+    @ObservationIgnored private var lastSize = TerminalSize(cols: 100, rows: 24)
     @ObservationIgnored private var syncing: Task<Void, Never>?
     @ObservationIgnored private var needsSync = false
 
     init(
-        paths: ToddPaths, cli: String = ChatController.bundledCLI, startupLimit: Duration = .seconds(10),
+        tasks: TaskStore, cli: String = ChatController.bundledCLI, startupLimit: Duration = .seconds(10), interval: TimeInterval = 2,
         loadEnvironment: @escaping @Sendable () async -> [String: String] = { await AgentEnvironment.shared.value }
     ) throws {
-        self.paths = paths
+        self.tasks = tasks
+        paths = tasks.paths
+        self.interval = interval
         self.cli = cli
         self.startupLimit = startupLimit
         self.loadEnvironment = loadEnvironment
-        service = ChatService(store: try ChatStore(paths: paths))
+        store = try ChatStore(paths: tasks.paths)
     }
 
     /// アプリに同梱した `todd`。`swift run` で起動したときは、同じフォルダにあるものを使う。
@@ -54,34 +91,71 @@ final class ChatController {
     }
 
     func start(agent: ChatAgent) async {
+        let environment = await loadEnvironment()
+        self.agent = agent
+        self.environment = environment
+        await connect()
+        // 状態は、端末のプラグインに短い間隔で問い合わせて調べる。1回は数十ミリ秒で終わる。
+        guard !environment.isEmpty else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.sync() } }
+        }
+    }
+
+    /// 端末のプラグインを読み込み、チャットを使えるようにする。
+    func connect() async {
+        guard !isConnecting, let environment else { return }
+        isConnecting = true
+        defer { isConnecting = false }
         do {
-            guard let claim = try await service.perform({ try $0.claimApp() }) else {
+            let store = store, paths = paths, agent = agent
+            if claim == nil { claim = try await background { try store.claimApp() } }
+            guard claim != nil else {
                 unavailable = "別のTODDがチャットを使っています"
                 return
             }
-            self.claim = claim
-            let paths = paths
-            let skipped = try await service.perform { store in
+            // 環境変数が空なのは、AIを動かさないテストだけである。
+            guard !environment.isEmpty else { return }
+            let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+            choice = runtime.choice
+            let (skipped, idle) = try await background {
                 let skipped = try AssistantGuide.install(paths)
-                try store.recover()
+                let live = Set(try runtime.agents().filter(\.value.isLive).keys)
+                try store.recover(live: live)
                 try store.ensureResident(agent: agent)
-                return skipped
+                // 作業は数が多くなるので、止まっていたら、オーナーが再開するまで動かさない。
+                return (skipped, try store.tabs().filter { $0.kind == .work && $0.hasConversation && !live.contains($0.id) })
             }
+            for tab in idle { stopped[tab.id] = "AIは止まっています" }
+            self.runtime = runtime
+            openLabel = runtime.openLabel
+            unavailable = nil
             if !skipped.isEmpty {
                 let names = skipped.joined(separator: "、")
                 reportError(ToddError(.failed, "AI向けの指示を置けませんでした。同じ名前のファイルがあります: \(names)"))
             }
-            environment = await loadEnvironment()
             await sync()
         } catch {
-            unavailable = "チャットを始められません"
-            reportError(error)
+            unavailable = (error as? ToddError)?.message ?? error.localizedDescription
+            claim = nil
         }
     }
 
-    func stop() {
+    private func disconnect() {
+        changes += 1
+        runtime = nil
+        openLabel = nil
+        (agents, stopped, slowToStart, nextArrange, lastFailure) = ([:], [:], [], .distantPast, nil)
         for terminal in terminals.values { terminal.close() }
         terminals = [:]
+    }
+
+    /// 画面から切り離す。AIはプラグインの端末で動き続ける。
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        environment = nil
+        disconnect()
         claim = nil
     }
 
@@ -89,13 +163,28 @@ final class ChatController {
 
     /// 重なった要求はまとめ、最後の要求より後の記録を必ず読む。
     func sync() async {
-        guard claim != nil, !environment.isEmpty else { return }
+        guard environment?.isEmpty == false, !isConnecting || runtime != nil else { return }
+        // CLIで切り替えられたときも、ここで気付く。
+        let selection = TerminalSelection(paths: paths)
+        if let choice, let current = try? await background({ try selection.read() }), current != choice, choice == self.choice {
+            disconnect()
+            await connect()
+        }
+        guard runtime != nil else { return }
         needsSync = true
         if let syncing { return await syncing.value }
         let task = Task { @MainActor in
             while needsSync {
                 needsSync = false
-                do { try await reconcile() } catch { reportError(error) }
+                do {
+                    try await reconcile()
+                    lastFailure = nil
+                } catch {
+                    // 短い間隔で繰り返すので、同じ失敗は1度だけ知らせる。
+                    let message = (error as? ToddError)?.message ?? error.localizedDescription
+                    if runtime != nil, message != lastFailure { reportError(error) }
+                    lastFailure = message
+                }
             }
             syncing = nil
         }
@@ -104,22 +193,60 @@ final class ChatController {
     }
 
     private func reconcile() async throws {
-        var current = try await service.perform { try $0.tabs() }
-        guard claim != nil else { return }
-        for tab in current where tab.wantsClose && !isBeingRead(tab) {
-            terminals.removeValue(forKey: tab.id)?.close()
+        guard let runtime else { return }
+        let store = store, changes = changes
+        var (current, agents, workspaces) = try await background {
+            let agents = try runtime.agents()
+            try runtime.updateWaiting(agents)
+            return (try store.tabs(), agents, try runtime.workspaces.all())
+        }
+        guard self.runtime != nil else { return }
+        guard changes == self.changes else { return needsSync = true }
+        for tab in current where tab.wantsClose && !isBeingRead(tab) && !launching.contains(tab.id) {
+            detach(tab.id)
             stopped[tab.id] = nil
-            try await service.perform { try $0.remove(tab.id) }
+            agents[tab.id] = nil
+            try await background { try runtime.close(tab) }
             current.removeAll { $0.id == tab.id }
         }
-        for tab in current where terminals[tab.id] == nil && stopped[tab.id] == nil && !tab.wantsClose {
-            // 前回の終了で止まった作成は、オーナーがやり直すまで動かさない。
-            if tab.hasFailed { stopped[tab.id] = "作成が途中で止まりました" } else { launch(tab) }
+        guard self.runtime != nil else { return }
+        for tab in current where !tab.wantsClose && !launching.contains(tab.id) {
+            if let agent = agents[tab.id], agent.isLive {
+                stopped[tab.id] = nil
+            } else if let agent = agents[tab.id] {
+                agents[tab.id] = nil
+                try await background { try runtime.terminate(tab.id) }
+                ended(tab.id, "AIが終了しました(\(agent.exitCode.map { "終了コード \($0)" } ?? "強制終了"))")
+            } else if stopped[tab.id] == nil {
+                if self.agents[tab.id] != nil {
+                    ended(tab.id, "AIの端末がなくなりました")
+                } else if tab.hasFailed {
+                    // 前回の終了で止まった作成は、オーナーがやり直すまで動かさない。
+                    stopped[tab.id] = "作成が途中で止まりました"
+                } else {
+                    launch(tab)
+                }
+            }
         }
+        // 問い合わせの間に起動し終えたAIを、消さないようにする。
+        for (id, agent) in self.agents where launching.contains(id) { agents[id] = agent }
+        if agents != self.agents { self.agents = agents }
+        if workspaces != self.workspaces { self.workspaces = workspaces }
         if current != tabs { tabs = current }
         if let requested = current.last(where: \.wantsFocus) { selection = requested.id }
-        for tab in current where tab.wantsFocus { try await service.perform { try $0.clearFocusRequest(tab.id) } }
+        for tab in current where tab.wantsFocus { try await background { try store.clearFocusRequest(tab.id) } }
         if !current.contains(where: { $0.id == selection }) { selection = current.first?.id }
+        attachSelected()
+        await arrange(runtime)
+    }
+
+    /// 外のアプリが後から起動されることもあるので、変わらなくても、間を置いて並べ直す。表示の補助なので、失敗は知らせない。
+    private func arrange(_ runtime: ChatRuntime) async {
+        let agents = agents, terminals = agents.mapValues(\.id)
+        guard !agents.isEmpty, Date() >= nextArrange || terminals != arranged else { return }
+        arranged = terminals
+        let succeeded = (try? await background { try runtime.arrange(agents) }) ?? false
+        nextArrange = Date(timeIntervalSinceNow: succeeded ? 5 : 30)
     }
 
     /// 書き終えた作成のタブは、見ている間は閉じない。
@@ -128,43 +255,52 @@ final class ChatController {
     }
 
     private func launch(_ tab: ChatTab) {
-        guard let executable = AgentEnvironment.locate(tab.agent.rawValue, in: environment) else {
-            ended(tab.id, "\(tab.agent.rawValue) コマンドが見つかりません")
-            return
-        }
-        // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。TODDは置かないので、あれば止める。
-        if tab.agent == .codex, FileManager.default.fileExists(atPath: paths.dataRoot.appending(path: ".codex").path) {
-            ended(tab.id, "データのフォルダに .codex があります。中のコマンドが実行されるおそれがあるため、起動しません")
-            return
-        }
+        guard let runtime, launching.insert(tab.id).inserted else { return }
         stopped[tab.id] = nil
-        let id = tab.id
+        let size = lastSize
+        Task {
+            do {
+                let agent = try await background { try runtime.launch(tab, size: size) }
+                agents[tab.id] = agent
+                watchStartup(tab.id, agent.id)
+            } catch {
+                ended(tab.id, (error as? ToddError)?.message ?? error.localizedDescription)
+            }
+            launching.remove(tab.id)
+            changes += 1
+            await sync()
+        }
+    }
+
+    /// 選んだタブの端末を画面につなぐ。
+    private func attachSelected() {
+        guard let id = selection, terminals[id] == nil, let agent = agents[id], agent.isLive,
+              let runtime, let executable = agent.attach.first else { return }
         terminals[id] = ChatTerminal(
-            executable: executable, arguments: AgentCommand(tab, cli: cli, paths: paths).arguments,
-            environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: paths),
-            folder: paths.dataRoot,
+            executable: executable, arguments: Array(agent.attach.dropFirst()), environment: runtime.environment, folder: paths.dataRoot,
             openLink: { [weak self] in self?.openLink($0) },
             reference: { [weak self] in self?.timelineReference($0) },
             typed: { [weak self] in self?.typed(id) },
-            ended: { [weak self] code in
-                self?.ended(id, code == 0 ? "AIが終了しました" : "AIが終了しました(\(code.map { "終了コード \($0)" } ?? "強制終了"))")
-            }
+            resized: { [weak self] in self?.lastSize = $0 },
+            // 接続が切れただけなら、次の問い合わせでつなぎ直す。AIが終わったかどうかも、そこで分かる。
+            ended: { [weak self] in self?.detach(id) }
         )
-        watchStartup(id)
     }
 
+    private func detach(_ id: String) { terminals.removeValue(forKey: id)?.close() }
+
     /// AIはフォルダを信頼するかなどを起動直後に尋ねる。このときhookは届かないので、時間で判断する。
-    private func watchStartup(_ id: String) {
+    private func watchStartup(_ id: String, _ terminal: String) {
         slowToStart.remove(id)
-        let terminal = terminals[id]
         Task { [startupLimit] in
             try? await Task.sleep(for: startupLimit)
-            if terminals[id] === terminal, terminal != nil { slowToStart.insert(id) }
+            if agents[id]?.id == terminal { slowToStart.insert(id) }
         }
     }
 
     private func ended(_ id: String, _ reason: String) {
         stopped[id] = reason
+        detach(id)
         update { try $0.processEnded(id) }
     }
 
@@ -180,12 +316,17 @@ final class ChatController {
     func select(_ id: String) {
         guard id != selection else { return }
         selection = id
+        attachSelected()
         // 読み終えた作成のタブを閉じる。
         Task { await sync() }
     }
 
     func open(agent: ChatAgent) { update { try $0.open(agent: agent) } }
-    func close(_ id: String) { update { try $0.requestClose(id) } }
+    func close(_ id: String) {
+        // 書き終えた作成のタブは、見ている間は残す。閉じる操作をしたら、見終えたものとして扱う。
+        if id == selection { selection = tabs.first?.id }
+        update { try $0.requestClose(id) }
+    }
 
     func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) {
         update { try $0.startGrill(task, agent: agent, request: request) }
@@ -195,37 +336,101 @@ final class ChatController {
         update { try $0.startDraft(task, agent: agent, request: request) }
     }
 
-    /// 止まったAIを、前回の会話の続きから動かす。
-    func resume(_ id: String) {
-        guard let tab = tabs.first(where: { $0.id == id }) else { return }
-        restart(id) { launch(tab) }
+    /// 専用の作業場でAIに作業させる。
+    func startWork(_ task: String, agent: ChatAgent, model: String?, effort: String?) {
+        let stuck = workTab(of: task).flatMap { stopped[$0.id] == nil ? nil : $0.id }
+        Task {
+            await attempt { try $0.startWork(task, agent: agent, model: model, effort: effort) }
+            if let stuck { reset(stuck, agent: agent) } else { await sync() }
+        }
     }
 
-    /// 会話を最初からやり直す。
-    func reset(_ id: String, agent: ChatAgent) {
+    /// 外のアプリで、タブの端末を開く。
+    func openOutside(_ id: String) {
+        guard let runtime else { return }
+        Task { do { try await background { try runtime.open(id) } } catch { reportError(error) } }
+    }
+
+    /// 切り替えてよいかを、動いているAIを示して確かめる。
+    func requestSwitch(to plugin: Plugin, _ configuration: PluginConfiguration?) {
+        guard let environment else { return }
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
         Task {
-            await attempt { try $0.reset(id, agent: agent) }
-            restart(id) {}
+            let running = try? await background { try runtime.runningNames() }
+            switchRequest = SwitchRequest(plugin: plugin, configuration: configuration, running: running)
+        }
+    }
+
+    func confirmSwitch(_ request: SwitchRequest) {
+        guard let environment else { return }
+        let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+        Task {
+            do {
+                try await background {
+                    try runtime.switchTerminal(to: request.plugin, request.configuration, force: request.running == nil)
+                }
+            } catch {
+                reportError(error)
+            }
             await sync()
         }
     }
 
-    private func restart(_ id: String, _ launch: () -> Void) {
-        terminals.removeValue(forKey: id)?.close()
-        stopped[id] = nil
-        launch()
-        // 端末は監視の対象外なので、タブの一覧を入れ直して表示を更新する。
-        tabs = tabs.map { $0 }
+    func clean(_ task: String) {
+        guard let runtime, cleaning.insert(task).inserted else { return }
+        Task {
+            do { try await background { try runtime.clean(task) } } catch { reportError(error) }
+            cleaning.remove(task)
+            await sync()
+        }
+    }
+
+    /// 止まったAIを、前回の会話の続きから動かす。
+    func resume(_ id: String) {
+        guard stopped[id] != nil, let tab = tabs.first(where: { $0.id == id }) else { return }
+        launch(tab)
+    }
+
+    /// 会話を最初からやり直す。
+    func reset(_ id: String, agent: ChatAgent) {
+        guard let runtime, launching.insert(id).inserted else { return }
+        let store = store
+        detach(id)
+        Task {
+            do {
+                try await background {
+                    try runtime.terminate(id)
+                    try store.reset(id, agent: agent)
+                }
+                agents[id] = nil
+                stopped[id] = nil
+            } catch {
+                reportError(error)
+            }
+            launching.remove(id)
+            changes += 1
+            await sync()
+        }
     }
 
     // MARK: 表示
 
+    /// このMacで使える端末のプラグイン
+    @ObservationIgnored private(set) lazy var terminalPlugins = PluginCatalog(paths: paths).terminals
+    /// 使っている端末のプラグイン
+    var terminalPlugin: String? { (try? TerminalSelection(paths: paths).read())?.plugin }
+
     var selectedTab: ChatTab? { tabs.first { $0.id == selection } }
 
-    /// 起動時の確認に、オーナーの答えが必要そうか
+    /// オーナーの答えを待っているか
+    func isBlocked(_ tab: ChatTab) -> Bool { agents[tab.id]?.state == .blocked }
+
+    /// 起動時の確認に、オーナーの答えが必要そうか。状態を伝えないAIでは、時間で判断する。
     func isWaitingToStart(_ tab: ChatTab) -> Bool {
-        !tab.hasStarted && stopped[tab.id] == nil && slowToStart.contains(tab.id)
+        !tab.hasStarted && agents[tab.id].map { $0.state == nil } == true && slowToStart.contains(tab.id)
     }
+
+    func workTab(of task: String) -> ChatTab? { tabs.last { $0.kind == .work && $0.task == task && !$0.wantsClose } }
 
     var draftStates: [String: DraftState] {
         var states: [String: DraftState] = [:]
@@ -249,19 +454,14 @@ final class ChatController {
     }
 
     private func attempt(_ work: @escaping @Sendable (ChatStore) throws -> Void) async {
-        do { try await service.perform(work) } catch { reportError(error) }
-    }
-}
-
-/// DBの読み書きを、画面を止めないように順番に行う。
-private actor ChatService {
-    private let store: ChatStore
-
-    init(store: ChatStore) {
-        self.store = store
+        let store = store
+        do { try await background { try work(store) } } catch { reportError(error) }
     }
 
-    func perform<Value: Sendable>(_ work: @Sendable (ChatStore) throws -> Value) throws -> Value {
-        try work(store)
+    /// プラグインやGitの応答を待つので、画面とSwiftの並行処理のスレッドを塞がないように、別のスレッドで動かす。
+    private func background<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+        }
     }
 }
