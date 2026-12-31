@@ -242,6 +242,7 @@ final class Fixture {
         #expect(throws: ToddError.self) { try store.deleteNote(id, .first, at: 1) }
         #expect(throws: ToddError.self) { try store.writeNote(id, title: "Plan", content: "a\n---\nb") }
         #expect(throws: ToddError.self) { try store.writeNote(id, title: "ない", content: "a", ownedByOwner: true) }
+        #expect(throws: ToddError.self) { try store.writeNote(id, title: "\u{301}Plan", content: "a") }
         #expect(throws: ToddError.self) { try store.deleteAINote(id, title: "Note") }
         // AIが同じ題で書いても、オーナーのNoteは変わらない。
         try store.writeNote(id, title: "Note", content: "AI")

@@ -275,6 +275,8 @@ public final class TaskStore: Sendable {
                 guard !notes[index].isAIGenerated else { throw ToddError(.invalidInput, "オーナーのNoteには \(TaskNote.aiTag) を付けられません") }
             } else {
                 let note = TaskNote(aiTitle: title, content: content)
+                // 結合文字などで始まる題では、見出しや印として読み戻せない。
+                guard note.isAIGenerated, note.title == title else { throw ToddError(.invalidInput, "Noteの題に使えない文字があります: \(title)") }
                 if let index { notes[index] = note } else { notes.append(note) }
             }
         }
