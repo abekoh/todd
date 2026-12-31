@@ -223,7 +223,7 @@ public final class AppModel {
 
     /// AIと追加の依頼を尋ねてからGrillを始める。途中のGrillがあれば、尋ねずに前面に出す。
     func requestGrill(_ item: TaskItem) {
-        if chat.tabs.contains(where: { $0.kind == .grill && $0.task == item.id && !$0.isFinished && !$0.wantsClose }) {
+        if chat.tabs.contains(where: { $0.task == item.id && $0.isOngoingGrill }) {
             chat.startGrill(item.id, agent: agent)
         } else {
             grillRequest = item

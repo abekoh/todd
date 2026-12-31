@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 6
+    static let version = 7
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -180,7 +180,7 @@ public enum AssistantGuide {
                - 何ができたら完了とするか
                - やらないこと
                - 最初に取りかかること
-               - コードに関わるタスクなら、作業するリポジトリとブランチの名前。`todd repository list --json` を先に読み、推定したものを推奨の答えにする。
+               - コードに関わるタスクなら、作業するリポジトリとブランチの名前。`todd repository list --json` を先に読み、推定したものを推奨の答えにする。すでに登録されていても、Grillの前にAIが推定したものかもしれないので、合っているかを確かめる。違っていれば、合意してから `todd workspace unset` で外す。
             4. 決まった内容を短くまとめて見せ、合意を得る。
             5. 合意したら、`todd task section` で背景、ゴール、状況、Next Actionに書く。リポジトリは `todd workspace set` で登録する。タイトルが合わなくなっていれば直す。大きければ、サブタスクに分けることを提案する。
             6. どのグループに移すかを尋ね、答えに従って `todd task move` で移す。サブタスクは親と同じグループにあるので、移さない。

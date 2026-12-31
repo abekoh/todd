@@ -22,12 +22,12 @@ struct CommandLineTool: ~Copyable {
     }
 
     /// アプリの代わりに、タブの記録を作る。
-    func addTab(_ id: String, _ kind: String, task: String? = nil, repository: String? = nil) throws {
+    func addTab(_ id: String, _ kind: String, task: String? = nil, repository: String? = nil, stage: String? = nil) throws {
         _ = try run("chat", "list")
         let sqlite = Process()
         sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
         sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
-            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"));"]
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
         try sqlite.run()
         sqlite.waitUntilExit()
         try #require(sqlite.terminationStatus == 0)
@@ -164,6 +164,19 @@ struct CommandLineTool: ~Copyable {
         }
         #expect(try todd.run("task", "edit", id, "--title", "c", tab: "draft").status == 0)
         #expect(try todd.run("task", "edit", id, "--title", "c", tab: "work").status == 2)
+        // 場所を特定するAIは、読み取りと、対象のタスクへの登録だけができる。Grillが始まれば、本文も書ける。
+        try todd.addTab("locating", "grill", task: id, stage: "locating")
+        try todd.addTab("grill", "grill", task: id, stage: "interviewing")
+        let another = try #require(try todd.run("task", "add", "--title", "other", "--json").object()["id"] as? String)
+        try FileManager.default.createDirectory(at: todd.root.appending(path: "src/example.com/me/located/.git"), withIntermediateDirectories: true)
+        let locate = ["--repository", "example.com/me/located"]
+        #expect(try todd.run(["workspace", "set", id] + locate, tab: "locating").status == 0)
+        #expect(try todd.run(["workspace", "set", another] + locate, tab: "locating").status == 2)
+        #expect(try todd.run("workspace", "unset", id, "--repository", "located", tab: "locating").status == 2)
+        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "locating").status == 2)
+        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "grill").status == 0)
+        #expect(try todd.run("workspace", "unset", id, "--repository", "located", tab: "grill").status == 0)
+        #expect(try todd.run("grill", "finish", id, tab: "locating").status == 0)
         // 記録のないタブには、狭い方の制限をかける。
         #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "unknown").status == 2)
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)

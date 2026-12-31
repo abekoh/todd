@@ -102,15 +102,26 @@ public struct Workspaces: Sendable {
     ///
     /// 登録がないサブタスクでは、親のものを使う。作業を始めるときに、親と同じリポジトリを初めに選ぶためである。
     func references(_ task: String) throws -> [Workspace] {
-        let snapshot = try tasks.snapshot()
-        guard var item = snapshot[task] else { return [] }
-        if item.workspaces.isEmpty, let parent = item.parent.flatMap({ snapshot[$0] }) { item = parent }
+        guard let item = try registered(task) else { return [] }
         let folders = local(item).filter { $0.repository == nil }
         guard !item.workspaces.repositories.isEmpty else { return folders }
         let known = try repositories.all(), worktrees = try verified(item.id)
         return item.workspaces.repositories.flatMap { name in
             (known[name].map { [Workspace(path: $0, repository: name)] } ?? []) + worktrees.filter { $0.repository == name }
         } + folders
+    }
+
+    /// 作業する場所が決まっておらず、選べるリポジトリがあるか。登録済みでこのMacにないだけなら、`false` になる。
+    func needsLocating(_ task: String) throws -> Bool {
+        guard let item = try registered(task), item.workspaces.isEmpty, local(item).isEmpty else { return false }
+        return try !repositories.all().isEmpty
+    }
+
+    /// 場所の登録を見るタスク。登録がないサブタスクでは親になる。
+    private func registered(_ task: String) throws -> TaskItem? {
+        let snapshot = try tasks.snapshot(), item = snapshot[task]
+        guard item?.workspaces.isEmpty == true, let parent = item?.parent.flatMap({ snapshot[$0] }) else { return item }
+        return parent
     }
 
     private func addWorktree(of main: String, _ repository: String, _ branch: String) throws -> (path: String, notice: String?) {

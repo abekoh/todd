@@ -211,6 +211,15 @@ final class ChatController {
             current.removeAll { $0.id == tab.id }
         }
         guard self.runtime != nil else { return }
+        // 場所の特定が終わったGrillは、端末を切って、同じタブで始め直す。
+        for index in current.indices where current[index].wantsRestart && !current[index].wantsClose && !launching.contains(current[index].id) {
+            let id = current[index].id
+            detach(id)
+            (stopped[id], agents[id], self.agents[id]) = (nil, nil, nil)
+            guard let next = try await background({ try runtime.beginInterview(id); return try store.tab(id) }) else { continue }
+            current[index] = next
+        }
+        guard self.runtime != nil else { return }
         for tab in current where !tab.wantsClose && !launching.contains(tab.id) {
             if let agent = agents[tab.id], agent.isLive {
                 stopped[tab.id] = nil

@@ -64,6 +64,13 @@ public struct ChatRuntime: Sendable {
         guard let executable = AgentEnvironment.locate(tab.agent.rawValue, in: environment) else {
             throw ToddError(.failed, "\(tab.agent.rawValue) コマンドが見つかりません")
         }
+        var tab = tab
+        if tab.kind == .grill, tab.stage == nil {
+            // 調べられなければ、そのままGrillを始める。
+            let needsLocating = !tab.hasConversation && tab.task.flatMap { try? workspaces.needsLocating($0) } == true
+            tab.stage = needsLocating ? .locating : .interviewing
+            try chats.record(tab.stage!, for: tab.id)
+        }
         var workspace: Workspace?, notice: String?, others: [AgentCommand.Peer] = []
         if tab.kind == .work {
             guard let task = tab.task else { throw ToddError(.notFound, "タスクが見つかりません") }
@@ -97,6 +104,12 @@ public struct ChatRuntime: Sendable {
 
     /// 端末を止めて、一覧からも消す。
     public func terminate(_ tab: String) throws { try plugin().stop(tab) }
+
+    /// 場所の特定に使った端末を止め、Grillを始められるようにする。
+    public func beginInterview(_ tab: String) throws {
+        try terminate(tab)
+        try chats.beginInterview(tab)
+    }
 
     /// タブのAIを止め、記録を消す。作業場は残すので、また作業を始めると、そこから続けられる。
     public func close(_ tab: ChatTab) throws {
@@ -133,7 +146,7 @@ public struct ChatRuntime: Sendable {
         let title = switch tab.kind {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task)"
-        case .grill: "Grill: \(task)"
+        case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task)"
         case .work: tab.repository.map { TaskWorkspace.label(of: $0, among: snapshot[tab.task ?? ""]?.workspaces.repositories ?? []) } ?? "作業"
         }
         return .init(tab: tab.id, group: group, title: title)

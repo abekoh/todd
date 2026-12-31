@@ -39,19 +39,20 @@ enum Main {
         }
     }
 
-    /// 作成と作業のAIは、第三者が書いた文も読みながら、オーナーの見ていないところで進む。
+    /// 作成、作業、場所の特定のAIは、第三者が書いた文も読みながら、オーナーの見ていないところで進む。
     /// AIの種類や許可の設定に関係なく、対象のタスクを読み書きするコマンドだけを受け付ける。
     private static func restrict(_ command: any ParsableCommand) throws {
         guard let id = ProcessInfo.processInfo.environment["TODD_TAB_ID"] else { return }
         let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
         // 記録のないタブは、すでに閉じられたものとして、狭い方の制限をかける。
-        if let tab, [.resident, .grill, .manual].contains(tab.kind) { return }
+        if let tab, [.resident, .grill, .manual].contains(tab.kind), !tab.isLocating { return }
         // 使い方の表示は、ライブラリの型になる。
         if String(reflecting: type(of: command)).hasPrefix("ArgumentParser.") { return }
         var allowed: [any ParsableCommand.Type] = [
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
         ]
-        if tab != nil { allowed.append(TaskCommand.Section.self) }
+        if let tab, !tab.isLocating { allowed.append(TaskCommand.Section.self) }
+        if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
         if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
             throw ToddError(.invalidInput, "このタブのAIは、このコマンドを使えません")

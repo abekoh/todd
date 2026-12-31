@@ -176,6 +176,35 @@ import Testing
         #expect(!arguments().contains(worktree) && arguments().last?.contains(worktree) == true)
     }
 
+    @Test func locatesOnlyWhenNothingIsRegistered() throws {
+        let plain = try tasks.add(title: "登録なし")
+        // 選べるリポジトリがなければ、特定しない。
+        #expect(try !workspaces.needsLocating(plain.id))
+        try addRepository()
+        #expect(try workspaces.needsLocating(plain.id))
+        let parent = try tasks.add(title: "親", workspaces: [TaskWorkspace(repository: "example.com/me/none")])
+        let child = try tasks.add(title: "子", to: .parent(parent.id))
+        #expect(try !workspaces.needsLocating(parent.id) && !workspaces.needsLocating(child.id))
+        _ = try workspaces.prepare(plain.id, repository: nil)
+        #expect(try !workspaces.needsLocating(plain.id))
+
+        var tab = try chats.startGrill("t", agent: .claude, model: "opus")
+        try chats.record(.locating, for: tab.id)
+        try chats.finish(.grill, tab: tab.id, task: "t")
+        // 宣言してから切り替わるまでの間に頼まれても、2つめを始めない。
+        #expect(try chats.startGrill("t", agent: .claude).id == tab.id)
+        // 宣言したあとにAIが止まっても、次の段階へ進める。
+        try chats.processEnded(tab.id)
+        let located = try #require(try chats.tab(tab.id))
+        #expect(located.wantsRestart && !located.wantsClose)
+        try chats.beginInterview(tab.id)
+        tab = try #require(try chats.tab(tab.id))
+        #expect(tab.stage == .interviewing && !tab.isFinished && !tab.wantsRestart && tab.model == "opus" && tab.session != located.session)
+        try chats.finish(.grill, tab: tab.id, task: "t")
+        try chats.processEnded(tab.id)
+        #expect(try chats.tab(tab.id)?.wantsClose == true)
+    }
+
     @Test func cleansEverythingOrNothing() throws {
         let second = "example.com/me/web"
         try addRepository()

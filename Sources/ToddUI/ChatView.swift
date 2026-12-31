@@ -149,7 +149,7 @@ private struct TabButton: View {
         return switch tab.kind {
         case .resident, .manual: "bubble.left"
         case .draft: "pencil.line"
-        case .grill: "questionmark.bubble"
+        case .grill: tab.isLocating ? "magnifyingglass" : "questionmark.bubble"
         case .work: "hammer"
         }
     }
@@ -159,7 +159,7 @@ private struct TabButton: View {
         return switch tab.kind {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task ?? "")"
-        case .grill: "Grill: \(task ?? "")"
+        case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task ?? "")"
         case .work: "作業: \(task ?? "")\(tab.repository.map { " (\(TaskWorkspace.label(of: $0)))" } ?? "")"
         }
     }
