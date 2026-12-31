@@ -9,6 +9,7 @@ let package = Package(
         .executable(name: "todd", targets: ["ToddCLI"]),
         .executable(name: "ToddApp", targets: ["ToddApp"]),
         .executable(name: "gmail-plugin", targets: ["GmailPlugin"]),
+        .executable(name: "github-plugin", targets: ["GitHubPlugin"]),
         .executable(name: "hc-plugin", targets: ["HcPlugin"]),
     ],
     dependencies: [
@@ -38,12 +39,13 @@ let package = Package(
         ),
         // 外部プロセスとして動くので、ToddCoreには依存しない。
         .executableTarget(name: "GmailPlugin"),
+        .executableTarget(name: "GitHubPlugin"),
         .executableTarget(name: "HcPlugin"),
         // hcを使わない、テスト専用の端末プラグイン
         .executableTarget(name: "SampleTerminal", path: "Tests/SampleTerminal"),
         .executableTarget(name: "ToddApp", dependencies: ["ToddUI"]),
         .testTarget(name: "ToddUITests", dependencies: ["ToddUI", "ToddCLI", "HcPlugin", "SampleTerminal"]),
-        .testTarget(name: "ToddCoreTests", dependencies: ["ToddCore", "GmailPlugin", "HcPlugin"]),
+        .testTarget(name: "ToddCoreTests", dependencies: ["ToddCore", "GmailPlugin", "GitHubPlugin", "HcPlugin"]),
         .testTarget(name: "ToddCLITests", dependencies: ["ToddCLI"]),
     ]
 )

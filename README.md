@@ -55,14 +55,41 @@ AIの種類、モデル、effortは「Start」の画面で選べる。モデル�
 
 ## タイムライン
 
-右側に、Gmailのメールを新しい順に表示する。取得には [gws](https://github.com/googleworkspace/cli) を使うので、先に `gws auth login` で認証しておく。
+右側に、Gmailのメールと、GitHubのIssue・PRの更新を新しい順に表示する。取得には次のコマンドを使うので、先に認証しておく。
 
-初めは無効になっている。タイムラインの「Gmailを有効にする」を押すか、次のコマンドで有効にすると、受信トレイの直近30日分の件名、送信者、抜粋をこのMacに保存する。
+| プラグイン | コマンド | 認証 |
+|---|---|---|
+| Gmail | [gws](https://github.com/googleworkspace/cli) | `gws auth login` |
+| GitHub | [gh](https://cli.github.com) | `gh auth login` |
+
+どちらも初めは無効になっている。設定画面の「プラグイン」か、次のコマンドで有効にすると、直近30日分の件名、送信者、抜粋などをこのMacに保存する。
+
+### Gmail
+
+既定では受信トレイのメールを取得する。
 
 ```sh
 todd plugin enable gmail
 todd plugin set gmail query "in:inbox -category:promotions"
 ```
+
+### GitHub
+
+既定では、自分が関わるIssue・PRと、自分がレビューを依頼されたPRを取得する。
+
+```sh
+todd plugin enable github
+todd plugin set github query "involves:@me OR repo:example/app"
+```
+
+接続先は1つだけ選べる。GitHub Enterpriseを使うなら、そのホストで認証してから切り替える。Enterpriseの実機では、まだ動作を確かめていない。
+
+```sh
+gh auth login --hostname ghe.example.com
+todd plugin set github host ghe.example.com
+```
+
+### 項目からタスクを作る
 
 項目をツリーに落とすとタスクになり、既存のタスクに落とすと参考リンクになる。
 

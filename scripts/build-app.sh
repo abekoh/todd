@@ -12,7 +12,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 swift build -c "$configuration" --product ToddApp
 swift build -c "$configuration" --product todd
-for plugin in gmail hc; do swift build -c "$configuration" --product "$plugin-plugin"; done
+for plugin in gmail github hc; do swift build -c "$configuration" --product "$plugin-plugin"; done
 binaries=$(swift build -c "$configuration" --show-bin-path)
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
@@ -20,7 +20,7 @@ cp -f "$binaries/ToddApp" "$app/Contents/MacOS/ToddApp"
 cp -f "$binaries/todd" "$app/Contents/Helpers/todd"
 rm -rf "$app/Contents/Resources/plugins"
 mkdir -p "$app/Contents/Resources/plugins"
-for plugin in gmail hc; do
+for plugin in gmail github hc; do
     cp -R "Plugins/$plugin" "$app/Contents/Resources/plugins/$plugin"
     cp -f "$binaries/$plugin-plugin" "$app/Contents/Resources/plugins/$plugin/$plugin-plugin"
 done
@@ -43,6 +43,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --sign - "$app/Contents/Helpers/todd"
-for plugin in gmail hc; do codesign --force --sign - "$app/Contents/Resources/plugins/$plugin/$plugin-plugin"; done
+for plugin in gmail github hc; do codesign --force --sign - "$app/Contents/Resources/plugins/$plugin/$plugin-plugin"; done
 codesign --force --sign - "$app"
 echo "$app"
