@@ -180,6 +180,12 @@ extension ThemedCell {
         view.symbolConfiguration = isOnSelection ? .init(hierarchicalColor: color) : nil
     }
 
+    /// ロゴの色。選択中の行では、文字の明るさに合わせて黒か白にする。
+    var logoColor: NSColor {
+        guard backgroundStyle == .emphasized else { return .logo }
+        return HexColor(appearanceConfiguration.selectionText).isDark ? .black : .white
+    }
+
     /// 選択中の行では、その背景に合う色を使う。
     /// macOSの標準の色は選択に合わせて自動で変わるので、色が決まっている配色だけを扱う。
     private var isOnSelection: Bool { appearanceConfiguration.palette != nil && backgroundStyle == .emphasized }

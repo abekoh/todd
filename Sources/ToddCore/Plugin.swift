@@ -110,6 +110,8 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
     private let kind: Kind?
     /// SF Symbolsの名前
     public let icon: String
+    /// サービスのロゴなど、`icon` の代わりに見せる画像。1色とみなし、背景に合わせて黒か白で見せる。
+    let iconImage: String?
     let executable: String
     public let requires: [String]?
     /// `requires` のコマンドがないときに見せる、導入の方法
@@ -127,6 +129,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     public let manifest: PluginManifest
     let folder: URL
     let executable: URL
+    public let iconImage: URL?
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
@@ -184,10 +187,19 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             throw ToddError(.failed, "対応していないprotocolVersionです: \(manifest.protocolVersion)")
         }
         self.folder = folder.resolvingSymlinksInPath()
-        executable = self.folder.appending(path: manifest.executable).standardizedFileURL.resolvingSymlinksInPath()
+        let root = self.folder
+        func file(_ path: String) -> URL? {
+            let url = root.appending(path: path).standardizedFileURL.resolvingSymlinksInPath()
+            return url.path.hasPrefix(root.path + "/") ? url : nil
+        }
         // ほかの場所の実行ファイルを指していると、置き場所を分けて守っている意味がなくなる。
-        guard executable.path.hasPrefix(self.folder.path + "/"), FileManager.default.isExecutableFile(atPath: executable.path) else {
+        guard let executable = file(manifest.executable), FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ToddError(.failed, "プラグインのフォルダに実行ファイルがありません: \(manifest.executable)")
+        }
+        self.executable = executable
+        iconImage = manifest.iconImage.flatMap(file)
+        if let path = manifest.iconImage, iconImage.map({ FileManager.default.isReadableFile(atPath: $0.path) }) != true {
+            throw ToddError(.failed, "プラグインのフォルダにiconImageの画像がありません: \(path)")
         }
     }
 

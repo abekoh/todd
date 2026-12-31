@@ -3,6 +3,7 @@ name: GitHub
 version: 0.1.0
 protocolVersion: 1
 icon: arrow.triangle.pull
+iconImage: ./github.svg
 executable: ./github-plugin
 requires: [gh]
 setup: GitHub CLI(https://cli.github.com)をインストールしてください
