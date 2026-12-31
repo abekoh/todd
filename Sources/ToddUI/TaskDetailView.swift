@@ -50,14 +50,16 @@ private struct FixedSections: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 FoldingSection(name: SectionFolding.frontmatter) { FrontmatterField(editor: model.editor, appearance: model.appearance) }
                 ForEach(FixedSection.allCases, id: \.self) { section in
                     FoldingSection(name: section.rawValue) { content(section) }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            // 下のボタンや、右側のタブと同じ幅にそろえる。
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 10)
         }
     }
 
@@ -90,9 +92,9 @@ private struct FoldingSection<Content: View>: View {
 
     var body: some View {
         let isOpen = !SectionFolding.contains(collapsed, name)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Button { collapsed = SectionFolding.toggled(collapsed, name) } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
                     Text(name).font(.headline)
@@ -103,7 +105,7 @@ private struct FoldingSection<Content: View>: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
             .accessibilityValue(isOpen ? "開いています" : "閉じています")
-            if isOpen { content.padding(.leading, 17) }
+            if isOpen { content }
         }
     }
 }
@@ -120,7 +122,7 @@ private struct PaneField: View {
         VStack(alignment: .leading, spacing: 4) {
             GrowingPane(pane: pane, revision: pane.revision)
                 .background(alignment: .topLeading) {
-                    if pane.isEmpty { Text(prompt).font(.system(size: TextPane.fieldSize)).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 7).accessibilityHidden(true) }
+                    if pane.isEmpty { Text(prompt).font(.system(size: TextPane.fieldSize)).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 5).accessibilityHidden(true) }
                 }
                 .background(Color(nsColor: appearance.field), in: .rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(pane.error == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color(nsColor: appearance.attention))) }

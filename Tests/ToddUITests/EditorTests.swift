@@ -131,7 +131,7 @@ import Testing
         let context = pane(.context), small = context.height(width: 300)
         context.textView.insertText(String(repeating: "長い文章", count: 60), replacementRange: NSRange(location: 0, length: 0))
         let narrow = context.height(width: 300)
-        #expect(small >= 30 && narrow > small * 3 && context.height(width: 600) < narrow)
+        #expect(small >= 26 && narrow > small * 3 && context.height(width: 600) < narrow)
     }
 
     @Test func undoWorksWithinADocument() async throws {

@@ -80,7 +80,7 @@ final class TextPane: NSObject {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
-        textView.textContainerInset = fills ? NSSize(width: 16, height: 12) : NSSize(width: 4, height: 7)
+        textView.textContainerInset = fills ? NSSize(width: 16, height: 12) : NSSize(width: 4, height: 5)
         textView.drawsBackground = false
         textView.textContainer?.widthTracksTextView = true
         textView.setAccessibilityLabel(label)

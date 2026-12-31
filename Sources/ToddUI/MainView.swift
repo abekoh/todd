@@ -243,7 +243,7 @@ private struct DraftStatus: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
     }
 }
@@ -279,7 +279,7 @@ private struct TaskHeader: View {
                 Label(state.label, systemImage: state.symbol).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .padding(.top, 16)
         .onAppear { title = item.title }
         .onDisappear(perform: commit)
