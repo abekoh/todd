@@ -66,6 +66,9 @@ enum Main {
         }
         // オーナーのメモは、オーナーと話しているAIだけが書き換えられる。
         if (command as? TaskCommand.Memo.Set)?.owner == true { throw ToddError(.invalidInput, "このタブのAIは、オーナーのメモを書き換えられません") }
+        if (command as? TaskCommand.Edit)?.bodyFile != nil {
+            throw ToddError(.invalidInput, "このタブのAIは、本文の全体を書き換えられません。todd task section を使ってください")
+        }
         // 同じタスクで動くほかのAIが書いた内容を、消さないようにする。
         guard let tab, tab.kind == .work, let own = tab.repository, let task = tab.task,
               case let repositories = try Context().store.snapshot()[task]?.workspaces.repositories ?? [], repositories.count > 1 else { return }

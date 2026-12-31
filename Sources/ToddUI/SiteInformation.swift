@@ -4,7 +4,8 @@ import Observation
 /// リンク先のサイトのアイコンと、ページの題名。
 ///
 /// Cookieやログインの情報は送らない。アイコンは、サイト直下の `/favicon.ico` だけを取りに行く。
-/// リンクのURLそのものは使わないので、AIが書いたリンクでも、URLに埋め込まれた情報は送られない。
+/// AIが書いたリンクでも、パスとクエリに埋め込まれた情報は送られない。相手に伝わるのは、ホストの名前だけである。
+/// 手元や社内の機器には、アイコンを取りに行かない。
 @MainActor
 @Observable
 final class SiteInformation {
@@ -29,7 +30,7 @@ final class SiteInformation {
         Task {
             // 一度取得したものは、次の起動からファイルを使う。
             if let data = try? Data(contentsOf: file), let icon = NSImage(data: data) { return icons[site.key] = icon }
-            guard let (data, response) = await load(site.icon, 256 * 1024), response.statusCode == 200,
+            guard !Self.isLocal(site.icon), let (data, response) = await load(site.icon, 256 * 1024), response.statusCode == 200,
                   let icon = NSImage(data: data), icon.isValid else { return }
             icons[site.key] = icon
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -45,6 +46,15 @@ final class SiteInformation {
         // 名前をファイル名に使うので、区切りになる文字を除く。
         let key = "\(scheme)-\(host)\(url.port.map { "-\($0)" } ?? "")".replacing(/[^a-z0-9.\-]/, with: "_")
         return parts.url.map { (key, $0) }
+    }
+
+    /// 手元や社内のネットワークを指すURLかどうか。IPアドレスは、公開されたものも区別せずに含める。
+    /// 公開された名前が社内のアドレスを指している場合は、見分けられない。
+    nonisolated static func isLocal(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased(), !host.contains(":") else { return true }
+        let labels = host.split(separator: ".")
+        guard labels.count > 1, let last = labels.last else { return true }
+        return last.first?.isNumber == true || ["local", "localhost", "internal", "lan", "home", "arpa"].contains(last)
     }
 
     /// ページの題名。別のサイトのログイン画面などに移されたときは、そのページの題名ではないので使わない。
@@ -77,9 +87,19 @@ final class SiteInformation {
         return URLSession(configuration: configuration)
     }()
 
+    /// 公開されたサイトから、手元や社内の機器へ移されるのを断る。
+    private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+        ) async -> URLRequest? {
+            guard let from = task.originalRequest?.url, let to = request.url else { return nil }
+            return SiteInformation.isLocal(to) && !SiteInformation.isLocal(from) ? nil : request
+        }
+    }
+
     /// `limit` バイトまで読む。
     private static let download: Load = { url, limit in
-        guard let (bytes, response) = try? await session.bytes(from: url), let response = response as? HTTPURLResponse else { return nil }
+        guard let (bytes, response) = try? await session.bytes(from: url, delegate: RedirectGuard()), let response = response as? HTTPURLResponse else { return nil }
         var data = Data()
         do {
             for try await byte in bytes {

@@ -164,6 +164,7 @@ struct CommandLineTool: ~Copyable {
         }
         #expect(try todd.run("task", "edit", id, "--title", "c", tab: "draft").status == 0)
         #expect(try todd.run("task", "edit", id, "--title", "c", tab: "work").status == 2)
+        #expect(try todd.run("task", "edit", id, "--body-file", "-", input: "全部", tab: "draft").status == 2)
         // 場所を特定するAIは、読み取りと、対象のタスクへの登録だけができる。Grillが始まれば、本文も書ける。
         try todd.addTab("locating", "grill", task: id, stage: "locating")
         try todd.addTab("grill", "grill", task: id, stage: "interviewing")

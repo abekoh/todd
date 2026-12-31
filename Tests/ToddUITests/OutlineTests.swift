@@ -231,6 +231,14 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         requests.withLock { $0 = [] }
         _ = model.sites.icon(for: URL(string: "https://evil.example.com/?secret=1")!)
         #expect(await eventually { requests.withLock { $0 } == ["https://evil.example.com/favicon.ico"] })
+        requests.withLock { $0 = [] }
+        for local in ["http://localhost:8080/", "http://192.168.1.1/", "http://127.1/", "http://[::1]/", "http://nas.local/", "http://intranet/", "http://2130706433/"] {
+            #expect(SiteInformation.isLocal(URL(string: local)!))
+            _ = model.sites.icon(for: URL(string: local)!)
+        }
+        #expect(!SiteInformation.isLocal(URL(string: "https://example.com/")!))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(requests.withLock { $0.isEmpty })
         for refused in ["", "a b", "file:///etc/hosts", "word"] { #expect(AppModel.completedURL(refused) == nil) }
     }
 

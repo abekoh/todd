@@ -275,8 +275,9 @@ public struct TaskBody: Equatable, Sendable {
 
     // MARK: 行の扱い
 
+    /// 復帰文字も改行として扱う。残すと、検査では1行に見えた「---」が、ファイルを読み直したときに区切りになる。
     static func lines(_ text: String) -> [String] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        text.split(omittingEmptySubsequences: false) { ["\n", "\r\n", "\r"].contains($0) }.map(String.init)
     }
 
     public static func trimmed(_ text: String) -> String { trimmed(lines(text)[...]) }

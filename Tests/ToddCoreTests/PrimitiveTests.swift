@@ -167,6 +167,17 @@ struct SeededGenerator: RandomNumberGenerator {
         #expect(body == .template)
     }
 
+    /// 検査したときと、ファイルを読み直したときで、区切りの数が変わらない。
+    @Test(arguments: ["\r", "\r\n", "\r\r\n"])
+    func carriageReturnsCannotHideSeparators(newline: String) throws {
+        let content = ["前", "---", "# 偽"].joined(separator: newline)
+        var body = TaskBody.template
+        #expect(throws: ToddError.self) { try body.setSection(.context, to: content) }
+        #expect(try TaskBody.memos(in: content).count == 2)
+        body.setMemos([TaskMemo(content)])
+        #expect(!body.text.unicodeScalars.contains("\r"))
+    }
+
     @Test func rewritingMemosKeepsTheFixedPart() {
         var body = TaskBody(text)
         body.setMemos([TaskMemo("# Memo\n\n変えた"), TaskMemo(aiTitle: "Plan", content: "#ai-generated\n\n# Plan\n\n1. 書く")])
