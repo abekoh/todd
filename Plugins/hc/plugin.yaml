@@ -1,0 +1,12 @@
+id: hc
+name: Herdr
+version: 0.1.0
+protocolVersion: 1
+kind: terminal
+icon: terminal
+executable: ./hc-plugin
+requires: [hc]
+setup: herdr core(https://herdr.dev)をインストールしてください
+terminal:
+  arrange: true
+  openLabel: Herdrで開く

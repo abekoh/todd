@@ -13,7 +13,7 @@ struct Todd: ParsableCommand {
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
             Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self,
-            TimelineCommand.self, PluginCommand.self, Refresh.self, Config.self, Doctor.self,
+            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, Refresh.self, Config.self, Doctor.self,
         ]
     )
 }
@@ -23,6 +23,7 @@ enum Main {
     static func main() {
         do {
             var command = try Todd.parseAsRoot()
+            try restrict(command)
             try command.run()
         } catch let error as ToddError {
             fail(error.message, code: error.code.rawValue, exitCode: error.code.exitCode)
@@ -35,6 +36,30 @@ enum Main {
                 fail(Todd.fullMessage(for: error), code: ToddError.Code.invalidInput.rawValue, exitCode: 2, prefix: "")
             }
             fail("\(error)", code: ToddError.Code.failed.rawValue, exitCode: 1)
+        }
+    }
+
+    /// 作成と作業のAIは、第三者が書いた文も読みながら、オーナーの見ていないところで進む。
+    /// AIの種類や許可の設定に関係なく、対象のタスクを読み書きするコマンドだけを受け付ける。
+    private static func restrict(_ command: any ParsableCommand) throws {
+        guard let id = ProcessInfo.processInfo.environment["TODD_TAB_ID"] else { return }
+        let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
+        // 記録のないタブは、すでに閉じられたものとして、狭い方の制限をかける。
+        if let tab, [.resident, .grill, .manual].contains(tab.kind) { return }
+        // 使い方の表示は、ライブラリの型になる。
+        if String(reflecting: type(of: command)).hasPrefix("ArgumentParser.") { return }
+        var allowed: [any ParsableCommand.Type] = [
+            Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
+        ]
+        if tab != nil { allowed.append(TaskCommand.Section.self) }
+        if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, DraftCommand.Finish.self] }
+        guard allowed.contains(where: { $0 == type(of: command) }) else {
+            throw ToddError(.invalidInput, "このタブのAIは、このコマンドを使えません")
+        }
+        // 書き込めるのは、このタブのタスクだけにする。
+        let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task
+        if let target, try Context().id(target) != tab?.task {
+            throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
         }
     }
 

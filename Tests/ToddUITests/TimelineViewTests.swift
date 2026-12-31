@@ -33,7 +33,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
         model = try AppModel(
             store: scratch.store, defaults: scratch.defaults,
-            chat: ChatController(paths: paths, loadEnvironment: { [:] }),
+            chat: ChatController(tasks: scratch.store, loadEnvironment: { [:] }),
             timeline: TimelineController(paths: paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] })
         )
     }

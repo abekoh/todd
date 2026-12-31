@@ -99,7 +99,7 @@ struct TimelineView: View {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
             } description: {
-                Text(timeline.catalog.plugins.isEmpty ? "使えるプラグインがありません" : "有効にすると、取得した内容をこのMacに保存します")
+                Text(timeline.catalog.timeline.isEmpty ? "使えるプラグインがありません" : "有効にすると、取得した内容をこのMacに保存します")
             } actions: {
                 ForEach(timeline.disabledPlugins) { plugin in
                     let configuration = timeline.configuration(of: plugin)

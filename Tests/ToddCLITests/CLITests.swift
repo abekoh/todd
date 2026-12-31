@@ -18,6 +18,22 @@ struct CommandLineTool: ~Copyable {
     deinit { try? FileManager.default.removeItem(at: root) }
 
     func run(_ arguments: String..., input: String = "", tab: String? = nil) throws -> Result {
+        try run(arguments, input: input, tab: tab)
+    }
+
+    /// アプリの代わりに、タブの記録を作る。
+    func addTab(_ id: String, _ kind: String, task: String? = nil) throws {
+        _ = try run("chat", "list")
+        let sqlite = Process()
+        sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
+        sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"));"]
+        try sqlite.run()
+        sqlite.waitUntilExit()
+        try #require(sqlite.terminationStatus == 0)
+    }
+
+    func run(_ arguments: [String], input: String = "", tab: String? = nil) throws -> Result {
         let process = Process()
         process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "todd")
         process.arguments = arguments
@@ -77,10 +93,11 @@ struct CommandLineTool: ~Copyable {
         let file = todd.root.appending(path: "secret")
         try FileManager.default.createDirectory(at: todd.root, withIntermediateDirectories: true)
         try "秘密".write(to: file, atomically: true, encoding: .utf8)
+        try todd.addTab("resident", "resident")
         #expect(try todd.run("task", "add", "--title", "a", "--body-file", file.path).status == 0)
-        #expect(try todd.run("task", "add", "--title", "b", "--body-file", file.path, tab: "x").status != 0)
-        #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: "本文", tab: "x").status == 0)
-        #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "x").status != 0)
+        #expect(try todd.run("task", "add", "--title", "b", "--body-file", file.path, tab: "resident").status != 0)
+        #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: "本文", tab: "resident").status == 0)
+        #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "resident").status != 0)
     }
 
     @Test func chatsCannotApprovePlugins() throws {
@@ -95,7 +112,17 @@ struct CommandLineTool: ~Copyable {
         func sample() throws -> [String: Any] {
             try #require(try todd.run("plugin", "list", "--json").array().first { $0["id"] as? String == "sample" })
         }
-        #expect(try todd.run("plugin", "enable", "sample", input: "y\n", tab: "x").status != 0)
+        try todd.addTab("resident", "resident")
+        #expect(try todd.run("plugin", "enable", "sample", input: "y\n", tab: "resident").status != 0)
+        // 端末のプラグインも、オーナーが端末で直接操作したときだけ切り替えられる。
+        let terminal = todd.root.appending(path: "local-plugins/other")
+        try FileManager.default.copyItem(at: folder, to: terminal)
+        try "id: other\nname: x\nversion: '1'\nprotocolVersion: 1\nkind: terminal\nicon: x\nexecutable: ./run\n"
+            .write(to: terminal.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        #expect(try todd.run("plugin", "use", "other", input: "y\n", tab: "resident").status != 0)
+        #expect(try todd.run("plugin", "use", "other", input: "y\n").status != 0)
+        #expect(try todd.run("plugin", "enable", "other", input: "y\n").status != 0)
+        #expect(!FileManager.default.fileExists(atPath: settings.appending(path: "terminal.json").path))
         #expect(try todd.run("plugin", "enable", "sample", input: "y\n").status != 0)
         #expect(try sample()["enabled"] as? Bool == false)
 
@@ -104,11 +131,43 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("plugin", "set", "sample", "query", "c").status == 0)
         #expect(try sample()["enabled"] as? Bool == true)
         #expect(try todd.run("plugin", "set", "sample", "query", String(repeating: "x", count: 501)).status == 2)
-        #expect(try todd.run("plugin", "set", "sample", "query", "d", tab: "x").status == 0)
+        #expect(try todd.run("plugin", "set", "sample", "query", "d", tab: "resident").status == 0)
         #expect(try sample()["enabled"] as? Bool == false && sample()["needsApproval"] as? Bool == true)
         // 確認を待っている間は、オーナーが別の設定を変えても、AIの変更は承認されない。
         #expect(try todd.run("plugin", "set", "sample", "other", "e").status == 0)
         #expect(try sample()["needsApproval"] as? Bool == true)
+    }
+
+    /// 許可の設定がないCodexでも、裏で進むタブからは、対象のタスクに書くことしかできない。
+    @Test func backgroundTabsCanOnlyWriteTheirTask() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        let other = try #require(try todd.run("task", "add", "--title", "b", "--json").object()["id"] as? String)
+        try todd.addTab("draft", "draft", task: id)
+        try todd.addTab("work", "work", task: id)
+        try todd.addTab("resident", "resident")
+        for tab in ["draft", "work"] {
+            #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: tab).status == 0)
+            #expect(try todd.run("task", "section", other, "状況", "--body-file", "-", input: "b", tab: tab).status == 2)
+            #expect(try todd.run("task", "--help", tab: tab).status == 0)
+            for command in [["task", "done", id], ["task", "delete", id], ["task", "add", "--title", "x"], ["workspace", "start", id]] {
+                #expect(try todd.run(command, tab: tab).status == 2)
+            }
+        }
+        #expect(try todd.run("task", "edit", id, "--title", "c", tab: "draft").status == 0)
+        #expect(try todd.run("task", "edit", id, "--title", "c", tab: "work").status == 2)
+        // 記録のないタブには、狭い方の制限をかける。
+        #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "unknown").status == 2)
+        #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
+    }
+
+    @Test func workspacesNeedTheApp() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        #expect(try todd.run("workspace", "start", id, "--no-repository").status == 1)
+        #expect(try todd.run("workspace", "start", id, "--effort", "none").status == 2)
+        #expect(try todd.run("workspace", "clean", id).status == 3)
+        #expect(try todd.run("workspace", "list", "--json").array().isEmpty)
     }
 
     @Test func exitCodes() throws {

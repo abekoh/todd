@@ -72,7 +72,7 @@ import Testing
         let grill = try chats.startGrill("a", agent: .claude)
         let draft = try chats.startDraft("b", agent: .claude)
         #expect(try chats.startGrill("a", agent: .claude).id == grill.id)
-        try chats.recover()
+        try chats.recover(live: [grill.id])
         #expect(try chats.tabs().map(\.kind) == [.resident, .grill, .draft])
         #expect(try current(draft).hasFailed && !current(grill).hasFailed)
         let resident = try #require(try chats.tabs().first)
@@ -93,6 +93,8 @@ import Testing
         let cli = "/Applications/It's TODD.app/todd"
         var tab = try chats.startDraft("task", agent: .claude, request: "-- \"引用\"\n2行目")
         var arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
+        #expect(arguments[0...3] == ["--model", "sonnet", "--effort", "low"])
+        arguments.removeFirst(4)
         #expect(arguments[0] == "--settings")
         #expect(arguments[2...5] == ["--setting-sources", "user", "--plugin-dir", paths.claudePlugin.path])
         #expect(arguments[6...7] == ["--append-system-prompt", AssistantGuide.instructions])
@@ -126,8 +128,8 @@ import Testing
         let output = Data("起動時の表示\nMARK\0PATH=/opt/bin:/usr/bin\0EMPTY=\0MULTI=a\nb=c\0".utf8)
         #expect(AgentEnvironment.parse(output, after: "MARK") == ["PATH": "/opt/bin:/usr/bin", "EMPTY": "", "MULTI": "a\nb=c"])
         #expect(AgentEnvironment.parse(output, after: "NONE") == nil)
-        let host = AgentEnvironment.withoutHost(["CLAUDECODE": "1", "CLAUDE_CODE_X": "1", "TODD_TAB_ID": "x", "HOME": "/h"])
-        #expect(host == ["HOME": "/h"])
+        let host = AgentEnvironment.withoutHost(["CLAUDECODE": "1", "CLAUDE_CODE_X": "1", "HC_TERMINAL_ID": "t1", "HC_SESSION": "s", "TODD_TAB_ID": "x", "HOME": "/h"])
+        #expect(host == ["HOME": "/h", "HC_SESSION": "s"])
     }
 
     @Test func agentsCannotMoveTheDataFolder() throws {

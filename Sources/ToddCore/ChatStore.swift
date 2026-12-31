@@ -15,7 +15,7 @@ public enum ChatAgent: String, Codable, CaseIterable, Sendable, DatabaseValueCon
 /// チャットのタブ。端末そのものではなく、再開と終わりの判定に必要な記録を表す。
 public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableRecord, PersistableRecord {
     public enum Kind: String, Codable, Sendable, DatabaseValueConvertible {
-        case resident, draft, grill, manual
+        case resident, draft, grill, manual, work
     }
 
     public static let databaseTableName = "chat_tabs"
@@ -23,7 +23,11 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public let id: String
     public let kind: Kind
     public var agent: ChatAgent
-    /// 対象のタスク。作成とGrillのタブにある。
+    /// 使うモデル。`nil` なら `AgentCommand` の既定に従う。
+    public var model: String?
+    /// 考える量。`nil` なら `AgentCommand` の既定に従う。
+    public var effort: String?
+    /// 対象のタスク。作成、Grill、作業のタブにある。
     public let task: String?
     /// オーナーが作成画面に書いた依頼。作成をやり直すときにも使う。
     public let request: String?
@@ -41,6 +45,10 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var hasFailed = false
     /// 許可を待っているか
     public var needsPermission = false
+    /// 応答の途中か
+    var isWorking = false
+    /// 作業のタブで、最後に判定した待ち状態。これと違う結果が出たときだけ、タスクを書き換える。
+    var verdict: WaitingState?
     /// CLIからの依頼。アプリが処理したら消す。
     public var wantsFocus = false
     /// 閉じてよいか。アプリが端末を止めてから記録を消す。
@@ -151,6 +159,24 @@ public final class ChatStore: Sendable {
         }
     }
 
+    /// タスクの作業を始める。作業のタブがあれば、それを前面に出す。
+    @discardableResult
+    public func startWork(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, focus: Bool = true) throws -> ChatTab {
+        try AgentCommand.validate(model: model, effort: effort)
+        return try write { db in
+            if var tab = try find(.work, task, db) {
+                tab.wantsFocus = tab.wantsFocus || focus
+                // 次に起動するときから使う。
+                (tab.model, tab.effort) = (model ?? tab.model, effort ?? tab.effort)
+                try tab.update(db)
+                return tab
+            }
+            return try insert(.work, agent: agent, model: model, effort: effort, task: task, request: nil, focus: focus, db)
+        }
+    }
+
+    func record(_ verdict: WaitingState?, for id: String) throws { try change(id) { $0.verdict = verdict } }
+
     /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。
     public func finish(_ kind: ChatTab.Kind, tab id: String?, task: String) throws {
         guard let id else {
@@ -173,12 +199,14 @@ public final class ChatStore: Sendable {
         try change(id) { tab in
             // hookが届くのは、起動時の確認が済んだあとである。
             tab.hasStarted = true
+            if ["SessionStart", "Stop", "StopFailure"].contains(event.name) { tab.isWorking = false }
             switch event.name {
             case "SessionStart":
                 // `/clear` などで会話が変わったら、次の起動では新しい方を再開する。
                 if let session = event.session, AgentCommand.isSession(session) { tab.session = session }
                 tab.hasConversation = !["startup", "clear"].contains(event.source)
             case "UserPromptSubmit":
+                tab.isWorking = true
                 tab.hasConversation = true
                 tab.hasFailed = false
                 tab.needsPermission = false
@@ -206,14 +234,15 @@ public final class ChatStore: Sendable {
     public func processEnded(_ id: String) throws {
         try change(id) { tab in
             tab.hasStarted = false
+            tab.isWorking = false
             tab.needsPermission = false
             if tab.isFinished { tab.wantsClose = true } else if tab.kind == .draft { tab.hasFailed = true }
         }
     }
 
-    /// 前回の終了で止まったタブを、起動時に整理する。
-    public func recover() throws {
-        for tab in try tabs() { try processEnded(tab.id) }
+    /// アプリが動いていない間にAIが止まったタブを、起動時に整理する。
+    public func recover(live: Set<String> = []) throws {
+        for tab in try tabs() where !live.contains(tab.id) { try processEnded(tab.id) }
     }
 
     /// 会話を最初からやり直す。
@@ -225,6 +254,7 @@ public final class ChatStore: Sendable {
             tab.hasConversation = false
             tab.isFinished = false
             tab.hasFailed = false
+            tab.isWorking = false
             tab.needsPermission = false
         }
     }
@@ -284,11 +314,11 @@ public final class ChatStore: Sendable {
 
     @discardableResult
     private func insert(
-        _ kind: ChatTab.Kind, agent: ChatAgent, task: String?, request: String?, focus: Bool, _ db: Database
+        _ kind: ChatTab.Kind, agent: ChatAgent, model: String? = nil, effort: String? = nil, task: String?, request: String?, focus: Bool, _ db: Database
     ) throws -> ChatTab {
         let request = request?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tab = ChatTab(
-            id: UUIDv7.generate(), kind: kind, agent: agent, task: task, request: request?.isEmpty == false ? request : nil,
+            id: UUIDv7.generate(), kind: kind, agent: agent, model: model, effort: effort, task: task, request: request?.isEmpty == false ? request : nil,
             folder: folder, session: Self.initialSession(agent), wantsFocus: focus
         )
         try tab.insert(db)
@@ -376,6 +406,14 @@ enum StateDatabase {
                 table.column("fetchedAt", .datetime)
                 table.column("failures", .integer).notNull().defaults(to: 0)
                 table.column("error", .text)
+            }
+        }
+        migrator.registerMigration("work_tabs") { db in
+            try db.alter(table: "chat_tabs") { table in
+                table.add(column: "model", .text)
+                table.add(column: "effort", .text)
+                table.add(column: "isWorking", .boolean).notNull().defaults(to: false)
+                table.add(column: "verdict", .text)
             }
         }
         return migrator

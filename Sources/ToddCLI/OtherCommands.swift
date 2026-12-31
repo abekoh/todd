@@ -209,12 +209,17 @@ struct Daily: ParsableCommand {
 }
 
 struct Refresh: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "ファイルを読み直して、タスクの状態を調べ直す")
+    static let configuration = CommandConfiguration(abstract: "ファイルを読み直し、作業のAIの状態をhcに問い合わせて、タスクの状態を調べ直す")
 
     @OptionGroup var output: OutputOptions
 
     func run() throws {
-        let snapshot = try Context().store.snapshot()
+        let context = try Context(), chats = try ChatStore(paths: context.store.paths)
+        if try chats.tabs().contains(where: { $0.kind == .work }) {
+            let runtime = context.runtime(chats)
+            try runtime.updateWaiting(runtime.agents())
+        }
+        let snapshot = try context.store.snapshot()
         struct Result: Encodable { let tasks: Int }
         let count = snapshot.allItems.count
         try output.write(Result(tasks: count), text: "\(count)件のタスクを確認しました")
@@ -313,7 +318,8 @@ struct Doctor: ParsableCommand {
         if rebuildIndex { try store.rebuildIndex() }
         let snapshot = try store.snapshot()
         let problems = try store.problems()
-        let commands = ["claude", "codex", "herdr", "gws"].map { ($0, Self.locate($0)) }
+        let required = Set(PluginCatalog(paths: store.paths).plugins.flatMap { $0.manifest.requires ?? [] })
+        let commands = (["claude", "codex"] + required.subtracting(["claude", "codex"]).sorted()).map { ($0, Self.locate($0)) }
 
         var lines = ["保存先: \(store.paths.dataRoot.path)", "タスク: \(snapshot.allItems.count)件"]
         lines += commands.map { "\($0.0): \($0.1 ?? "見つかりません")" }

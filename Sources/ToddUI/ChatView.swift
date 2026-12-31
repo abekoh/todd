@@ -16,6 +16,11 @@ struct ChatView: View {
                     .frame(maxHeight: .infinity)
                 }
                 .scrollIndicators(.never)
+                if let label = chat.openLabel, let tab = chat.selectedTab, chat.agents[tab.id] != nil {
+                    Button(label, systemImage: "arrow.up.forward.app") { chat.openOutside(tab.id) }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).help(label)
+                }
+                if chat.terminalPlugins.count > 1 { terminalMenu }
                 Button("チャットを追加", systemImage: "plus") { chat.open(agent: model.agent) }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("チャットを追加")
                     .disabled(chat.unavailable != nil)
@@ -26,16 +31,52 @@ struct ChatView: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(nsColor: .textBackgroundColor))
+        .alert(
+            "\(chat.switchRequest?.plugin.name ?? "")に切り替えますか?",
+            isPresented: Binding { chat.switchRequest != nil } set: { if !$0 { chat.switchRequest = nil } },
+            presenting: chat.switchRequest
+        ) { request in
+            Button("切り替える", role: request.running == [] ? nil : .destructive) { chat.confirmSwitch(request) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { request in
+            let effect = switch request.running {
+            case nil: "いまのツールに問い合わせられないため、動いているAIが残る可能性があります。"
+            case []?: "動いているAIはありません。"
+            case let names?: "次のAIを止めます。会話は、切り替えたあとで再開できます。\n\(names.joined(separator: "\n"))"
+            }
+            let settings = request.plugin.describe(request.configuration)
+            Text("AIの起動コマンドと環境変数を、このツールに渡します。\n\(effect)\(settings.isEmpty ? "" : "\n\n設定:\n\(settings)")")
+        }
+    }
+
+    private var terminalMenu: some View {
+        Menu("端末のツール", systemImage: "terminal") {
+            let current = chat.terminalPlugin
+            ForEach(chat.terminalPlugins) { plugin in
+                Toggle(plugin.name, isOn: Binding { plugin.id == current } set: { _ in
+                    if plugin.id != current { chat.requestSwitch(to: plugin, model.snapshot?.configuration.plugins[plugin.id]) }
+                })
+            }
+        }
+        .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("AIの端末を動かすツール")
     }
 
     @ViewBuilder private var content: some View {
         if let reason = chat.unavailable {
-            ContentUnavailableView(reason, systemImage: "bubble.left.and.exclamationmark.bubble.right")
+            ContentUnavailableView {
+                Label("チャットを使えません", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+            } description: {
+                Text(reason)
+            } actions: {
+                Button("もう一度試す") { Task { await chat.connect() } }
+            }
         } else if let tab = chat.selectedTab {
             if let reason = chat.stopped[tab.id] {
                 StoppedView(model: model, tab: tab, reason: reason)
             } else if let terminal = chat.terminal(tab.id) {
                 TerminalContainer(terminal: terminal).padding(.leading, 8).padding(.top, 4)
+            } else {
+                ProgressView(tab.kind == .work ? "作業場を準備しています" : "AIを起動しています").controlSize(.small)
             }
         } else {
             ProgressView().controlSize(.small)
@@ -52,7 +93,8 @@ private struct TabButton: View {
         HStack(spacing: 5) {
             Image(systemName: symbol).foregroundStyle(needsAttention ? .orange : .secondary)
             Text(title).lineLimit(1).frame(maxWidth: 180)
-            if tab.kind != .resident {
+            // 作業のタブは、誤って止めないように、片付けるまで残す。
+            if ![.resident, .work].contains(tab.kind) {
                 Button("閉じる", systemImage: "xmark") { model.chat.close(tab.id) }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.small).help("タブを閉じる")
             }
@@ -68,11 +110,14 @@ private struct TabButton: View {
         .help(help)
         .contextMenu {
             Button("新しい会話") { model.chat.reset(tab.id, agent: model.agent) }
-            if tab.kind != .resident { Button("閉じる") { model.chat.close(tab.id) } }
+            if let label = model.chat.openLabel, model.chat.agents[tab.id] != nil {
+                Button(label) { model.chat.openOutside(tab.id) }
+            }
+            if ![.resident, .work].contains(tab.kind) { Button("閉じる") { model.chat.close(tab.id) } }
         }
     }
 
-    private var isWaiting: Bool { tab.needsPermission || model.chat.isWaitingToStart(tab) }
+    private var isWaiting: Bool { model.chat.isBlocked(tab) || model.chat.isWaitingToStart(tab) }
     private var needsAttention: Bool { isWaiting || tab.hasFailed }
 
     private var symbol: String {
@@ -82,6 +127,7 @@ private struct TabButton: View {
         case .resident, .manual: "bubble.left"
         case .draft: "pencil.line"
         case .grill: "questionmark.bubble"
+        case .work: "hammer"
         }
     }
 
@@ -91,11 +137,12 @@ private struct TabButton: View {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task ?? "")"
         case .grill: "Grill: \(task ?? "")"
+        case .work: "作業: \(task ?? "")"
         }
     }
 
     private var help: String {
-        if tab.needsPermission { return "許可か回答を待っています" }
+        if model.chat.isBlocked(tab) { return "許可か回答を待っています" }
         if model.chat.isWaitingToStart(tab) { return "起動時の確認を待っている可能性があります" }
         return tab.hasFailed ? "作成に失敗しました" : title
     }
@@ -113,6 +160,9 @@ private struct StoppedView: View {
             HStack {
                 if tab.kind == .draft, let task = tab.task {
                     Button("作成をやり直す") { model.chat.startDraft(task, agent: model.agent) }
+                }
+                if tab.kind == .work, let item = tab.task.flatMap({ model.snapshot?[$0] }), model.chat.workspaces[item.id] == nil {
+                    Button("場所を選ぶ") { model.requestStart(item) }
                 }
                 if tab.hasConversation {
                     Button("会話を再開") { model.chat.resume(tab.id) }

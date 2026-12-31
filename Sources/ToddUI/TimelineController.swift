@@ -49,10 +49,10 @@ final class TimelineController {
         }
     }
 
-    var enabledPlugins: [Plugin] { catalog.plugins.filter { state($0) == .enabled } }
-    var disabledPlugins: [Plugin] { catalog.plugins.filter { state($0) == .disabled } }
+    var enabledPlugins: [Plugin] { catalog.timeline.filter { state($0) == .enabled } }
+    var disabledPlugins: [Plugin] { catalog.timeline.filter { state($0) == .disabled } }
     /// 有効にしたあとで設定が変わり、確認を待っているプラグイン
-    var changedPlugins: [Plugin] { catalog.plugins.filter { state($0) == .changed } }
+    var changedPlugins: [Plugin] { catalog.timeline.filter { state($0) == .changed } }
 
     private func state(_ plugin: Plugin) -> PluginApprovals.State {
         PluginApprovals.state(plugin.id, approved, configurations)
@@ -158,7 +158,7 @@ final class TimelineController {
     func reload() async {
         needsReload = true
         if let reloading { return await reloading.value }
-        let ids = catalog.plugins.map(\.id)
+        let ids = catalog.timeline.map(\.id)
         let task = Task { @MainActor in
             while needsReload {
                 needsReload = false

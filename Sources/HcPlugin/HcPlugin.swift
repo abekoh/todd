@@ -1,0 +1,162 @@
+import Foundation
+
+struct Failure: Error { let message: String }
+
+/// TODDからの要求。使う項目は `method` によって違う。
+struct Request: Decodable {
+    struct Group: Decodable { let id: String, name: String }
+    struct Placement: Decodable { let tab: String, group: Group, title: String }
+    struct Start: Decodable {
+        let tab: String, group: Group, name: String, command: [String], folder: String
+        let environment: [String: String], unsetEnvironment: [String], size: HerdrCore.Size
+    }
+
+    let method: String
+    let tab: String?
+    let group: Group?
+    let start: Start?
+    let tabs: [Placement]?
+}
+
+struct Response: Encodable {
+    struct Terminal: Encodable, Equatable {
+        let id: String, tab: String, isLive: Bool, exitCode: Int?, state: String?, attach: [String]
+    }
+
+    var terminals: [Terminal]?
+    var terminal: Terminal?
+    var isComplete: Bool?
+}
+
+struct HcPlugin {
+    /// 端末がTODDのどのタブのものかを示すラベル
+    static let tabLabel = "todd.tab"
+    /// Herdr.appに伝えた名前。変わったときだけ伝え直し、オーナーがHerdrで付けた名前を上書きしない。
+    static let nameLabel = "todd.name"
+    /// Herdr.appは、この2つのラベルのある端末を、その場所に表示する。知らないIDなら、スペースやタブを作る。
+    static let spaceLabel = "herdr.space", spaceTabLabel = "herdr.tab"
+    /// Herdr.appが表示した端末に付けるラベル
+    static let shownLabel = "where"
+    static let launcher = "/usr/bin/env"
+
+    let environment: [String: String]
+    private var core: HerdrCore { HerdrCore(environment: environment) }
+
+    func respond(to input: Data) throws -> Data {
+        let request = try JSONDecoder().decode(Request.self, from: input)
+        var response = Response()
+        switch (request.method, request.tab) {
+        case ("list", _): response.terminals = try terminals().map(describe)
+        case ("start", _):
+            guard let start = request.start else { throw Failure(message: "startがありません") }
+            response.terminal = try describe(run(start))
+        case ("stop", let tab?): try stop(tab)
+        case ("arrange", _): response.isComplete = try arrange(request.tabs ?? [])
+        case ("open", let tab?): try open(tab, request.group)
+        default: throw Failure(message: "対応していない要求です: \(request.method)")
+        }
+        return try JSONEncoder().encode(response)
+    }
+
+    private func terminals() throws -> [HerdrCore.Terminal] { try core.terminals().filter { $0.labels?[Self.tabLabel] != nil } }
+
+    private func describe(_ terminal: HerdrCore.Terminal) throws -> Response.Terminal {
+        try Self.describe(terminal, hc: core.executable())
+    }
+
+    static func describe(_ terminal: HerdrCore.Terminal, hc: String) -> Response.Terminal {
+        let state: String? = switch terminal.status?.state {
+        case "working", "blocked", "done": terminal.status?.state
+        case "error": "done"
+        // 起動した直後のidleを、応答が終わったと誤らないようにする。
+        case "idle": terminal.turn ?? 0 > 0 ? "done" : "idle"
+        default: nil
+        }
+        return Response.Terminal(
+            id: terminal.address, tab: terminal.labels?[tabLabel] ?? "",
+            // Herdr.appに表示した端末は、AIが異常終了すると、同じ端末のままシェルに置き換わる。それはAIとみなさない。
+            isLive: terminal.state == "live" && terminal.argv?.first == launcher,
+            exitCode: terminal.exitCode, state: state, attach: [hc, "attach", terminal.address]
+        )
+    }
+
+    private func run(_ start: Request.Start) throws -> HerdrCore.Terminal {
+        var labels = Self.place(start.tab, start.group.id)
+        labels[Self.tabLabel] = start.tab
+        // herdr coreは、起動元の環境変数を端末に引き継ぐ。
+        let command = [Self.launcher] + start.unsetEnvironment.flatMap { ["-u", $0] } + start.command
+        return try core.start(
+            command, name: start.name, folder: start.folder, environment: start.environment, labels: labels, size: start.size
+        )
+    }
+
+    /// 端末を止めて、一覧からも消す。
+    private func stop(_ tab: String) throws {
+        for terminal in try terminals() where terminal.labels?[Self.tabLabel] == tab {
+            do {
+                if terminal.state == "live" { try core.kill(terminal.address) }
+                try core.remove(terminal.address)
+            } catch {
+                // GUIとCLIが同時に止めたときは、先に消えていることがある。
+                if try core.terminals().contains(where: { $0.address == terminal.address }) { throw error }
+            }
+        }
+    }
+
+    // MARK: Herdr.app
+
+    static func place(_ tab: String, _ group: String) -> [String: String] {
+        [spaceLabel: group, spaceTabLabel: "todd-\(tab)"]
+    }
+
+    /// Herdr.appで開けるようにし、名前を付ける。名前はHerdr.appが動いている間しか付けられないので、残りがあれば `false` を返す。
+    private func arrange(_ placements: [Request.Placement]) throws -> Bool {
+        let placements = Dictionary(placements.map { ($0.tab, $0) }) { $1 }
+        for terminal in try terminals() where try describe(terminal).isLive {
+            guard let labels = terminal.labels, let placement = labels[Self.tabLabel].flatMap({ placements[$0] }) else { continue }
+            // 以前の版が起動した端末。オーナーがHerdrの画面から外したものは、名前の記録があるので戻さない。
+            if labels[Self.spaceLabel] == nil, labels[Self.nameLabel] == nil {
+                try core.label(terminal.address, Self.place(placement.tab, placement.group.id))
+            }
+            guard labels[Self.shownLabel] != nil, labels[Self.spaceLabel] == placement.group.id else { continue }
+            let name = "\(placement.group.name) / \(placement.title)"
+            guard labels[Self.nameLabel] != name else { continue }
+            guard try app("space.rename", ["id": placement.group.id, "name": placement.group.name]) == 0,
+                  try app("tab.rename", ["id": "todd-\(placement.tab)", "name": placement.title]) == 0 else { return false }
+            try core.label(terminal.address, [Self.nameLabel: name])
+        }
+        return true
+    }
+
+    /// Herdr.appで端末を前面に出す。動いていなければ起動し、画面から外されていれば戻す。
+    private func open(_ tab: String, _ group: Request.Group?) throws {
+        guard let terminal = try terminals().first(where: { try $0.labels?[Self.tabLabel] == tab && describe($0).isLive }) else {
+            throw Failure(message: "AIの端末が見つかりません")
+        }
+        guard let command = Command.locate("herdr-app", in: environment) else {
+            throw Failure(message: "herdr-app コマンドが見つかりません。Herdr.app(https://herdr.dev)をインストールしてください")
+        }
+        if terminal.labels?[Self.spaceLabel] == nil, let group { try core.label(terminal.address, Self.place(tab, group.id)) }
+        // 別の設定フォルダを使う窓は、アプリの起動では開けない。
+        if environment["HERDR_APP_HOME"] == nil {
+            let bundle = URL(filePath: command).resolvingSymlinksInPath()
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            guard try Command.run("/usr/bin/open", [bundle.path], environment: environment, timeout: 10).status == 0 else {
+                throw Failure(message: "Herdr.appを開けません")
+            }
+        }
+        // 窓が開き、端末が並ぶまで待つ。
+        for _ in 0..<20 {
+            if try app("pane.focus", ["terminal": terminal.address]) == 0 { return }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        throw Failure(message: "Herdr.appに端末を表示できませんでした")
+    }
+
+    private func app(_ command: String, _ arguments: [String: String]) throws -> Int32 {
+        guard let app = Command.locate("herdr-app", in: environment) else { return -1 }
+        // 名前が `-` で始まっても引数と解釈されないように、JSONで渡す。
+        let json = String(decoding: try JSONEncoder().encode(arguments), as: UTF8.self)
+        return try Command.run(app, ["do", command, json], environment: environment, timeout: 3).status
+    }
+}
