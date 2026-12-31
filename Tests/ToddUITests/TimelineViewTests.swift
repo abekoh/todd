@@ -63,10 +63,11 @@ import Testing
         drag.draggingPasteboard.setString(event.id, forType: .toddTimeline)
         #expect(view.draggingEntered(drag) == .copy)
         #expect(view.performDragOperation(drag))
-        #expect(await eventually {
-            view.selectAll(nil)
-            return view.getSelection()?.trimmingCharacters(in: .whitespacesAndNewlines) == "TODDのタイムライン項目 \(event.id)"
-        })
+        // loginの起動メッセージを除く。改行を送るとcatが同じ文字列をもう一度出力する。
+        let input = "TODDのタイムライン項目 \(event.id)"
+        #expect(await eventually { view.screenText()?.contains(input) == true })
+        view.insertText("続き", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(await eventually { view.screenText()?.contains(input + " 続き") == true })
     }
 
     @Test func taskEventsAndDrops() async throws {

@@ -38,5 +38,5 @@ if ! mv "$staged" "$target"; then
     exit 1
 fi
 rm -rf "$previous"
-open "$target"
+env -u NO_COLOR open "$target"
 echo "$target"

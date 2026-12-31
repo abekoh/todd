@@ -1,85 +1,146 @@
+// Adapted from Ghostty v1.4.0 SurfaceView.swift and SurfaceView_AppKit.swift.
+// Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors. MIT, see Resources/Ghostty-LICENSE.
 import AppKit
-import SwiftTerm
+import GhosttyKit
 import ToddCore
 
-/// hcで動くAIの端末を、画面につないだもの。
 @MainActor
-final class ChatTerminal: NSObject, @MainActor LocalProcessTerminalViewDelegate {
-    let view: ChatTerminalView
-    private let ended: () -> Void
-    private let resized: (TerminalSize) -> Void
-    private var isClosing = false
+final class ChatTerminal {
+    let view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
 
     init(
         executable: String, arguments: [String], environment: [String: String], folder: URL,
         openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void,
         resized: @escaping (TerminalSize) -> Void, ended: @escaping () -> Void
     ) {
-        // 枠に入る前につなぐので、行と桁が決まる大きさにしておく。
-        view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
-        self.ended = ended
-        self.resized = resized
-        super.init()
         view.openLink = openLink
         view.reference = reference
         view.typed = typed
-        view.processDelegate = self
-        view.startProcess(
-            executable: executable, args: arguments,
-            environment: environment.map { "\($0.key)=\($0.value)" }, currentDirectory: folder.path
-        )
+        view.resized = resized
+        view.ended = ended
+        view.start(command: Self.command([executable] + arguments), environment: environment, folder: folder)
     }
 
-    /// 画面から切り離す。AIは止まらない。このあとの終了は知らせない。
+    // Ghosttyがシェルに渡すコマンドでは、引数を一つずつ引用する。
+    static func command(_ arguments: [String]) -> String {
+        arguments.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+    }
+
+    /// hc attachだけを終了する。AIはhcで動き続ける。
     func close() {
-        isClosing = true
-        view.terminate()
+        view.close()
         view.removeFromSuperview()
     }
 
-    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { resized(TerminalSize(cols: newCols, rows: newRows)) }
-    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-
-    func processTerminated(source: TerminalView, exitCode: Int32?) {
-        if !isClosing { ended() }
-    }
-
-    func processFailedToStart(source: TerminalView, error: LocalProcessError) {
-        if !isClosing { ended() }
-    }
+    isolated deinit { view.close() }
 }
 
-final class ChatTerminalView: LocalProcessTerminalView {
-    fileprivate var openLink: (URL) -> Void = { _ in }
-    /// タイムライン項目のIDから、入力欄に書く文字列を作る。
+final class ChatTerminalView: NSView {
+    private(set) var surface: ghostty_surface_t?
+    private var id: Int?
+    var openLink: (URL) -> Void = { _ in }
     fileprivate var reference: (String) -> String? = { _ in nil }
-    fileprivate var typed: () -> Void = {}
-    var appearanceConfiguration = AppearanceConfiguration() { didSet { if appearanceConfiguration != oldValue { applyColors() } } }
-    private let relay = TerminalRelay()
+    var typed: () -> Void = {}
+    fileprivate var resized: (TerminalSize) -> Void = { _ in }
+    fileprivate var ended: (() -> Void)?
+    var appearanceConfiguration = AppearanceConfiguration() {
+        didSet { if appearanceConfiguration != oldValue { applyColors() } }
+    }
+    var marked = ""
+    var committed: String?
+    private var tracking: NSTrackingArea?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        applyColors()
-        relay.view = self
         registerForDraggedTypes([.toddTimeline])
-        terminalDelegate = relay
         setAccessibilityLabel("チャット")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.string(forType: .toddTimeline) == nil ? [] : .copy
+    fileprivate func start(command: String, environment: [String: String], folder: URL) {
+        let runtime = GhosttyRuntime.shared
+        if let app = runtime.app {
+            let id = runtime.register(self)
+            self.id = id
+            var config = ghostty_surface_config_new()
+            config.userdata = UnsafeMutableRawPointer(bitPattern: id)
+            config.platform_tag = GHOSTTY_PLATFORM_MACOS
+            config.platform.macos.nsview = Unmanaged.passUnretained(self).toOpaque()
+            config.scale_factor = scale
+            var variables = environment.map { ghostty_env_var_s(key: UnsafePointer(strdup($0.key)), value: UnsafePointer(strdup($0.value))) }
+            defer {
+                for variable in variables {
+                    free(UnsafeMutablePointer(mutating: variable.key))
+                    free(UnsafeMutablePointer(mutating: variable.value))
+                }
+            }
+            surface = variables.withUnsafeMutableBufferPointer { buffer in
+                config.env_vars = buffer.baseAddress
+                config.env_var_count = buffer.count
+                return command.withCString { cmd in
+                    folder.path.withCString { dir in
+                        config.command = cmd
+                        config.working_directory = dir
+                        return ghostty_surface_new(app, &config)
+                    }
+                }
+            }
+        }
+        guard surface != nil else {
+            DispatchQueue.main.async { [weak self] in self?.didEnd() }
+            return
+        }
+        resize()
+        applyColors()
     }
 
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let id = sender.draggingPasteboard.string(forType: .toddTimeline), let text = reference(id) else { return false }
-        // 入力欄に書くだけで、送信はしない。
-        send(txt: text + " ")
-        window?.makeFirstResponder(self)
-        return true
+    fileprivate func close() {
+        ended = nil
+        if let id { GhosttyRuntime.shared.unregister(id) }
+        id = nil
+        if let surface {
+            self.surface = nil
+            ghostty_surface_free(surface)
+        }
+    }
+
+    func didEnd() {
+        let notify = ended
+        ended = nil
+        notify?()
+    }
+
+    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1 }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        resize()
+    }
+
+    override func viewDidChangeBackingProperties() { resize() }
+
+    override func viewDidMoveToWindow() {
+        guard let surface else { return }
+        ghostty_surface_set_occlusion(surface, window != nil)
+        if let window {
+            resize()
+            ghostty_surface_refresh(surface)
+            window.makeFirstResponder(self)
+        }
+    }
+
+    private func resize() {
+        guard let surface, bounds.width > 0, bounds.height > 0 else { return }
+        ghostty_surface_set_content_scale(surface, scale, scale)
+        ghostty_surface_set_size(surface, UInt32(bounds.width * scale), UInt32(bounds.height * scale))
+        reportSize()
+    }
+
+    func reportSize() {
+        guard let surface else { return }
+        let size = ghostty_surface_size(surface)
+        if size.columns > 0 && size.rows > 0 { resized(TerminalSize(cols: Int(size.columns), rows: Int(size.rows))) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -87,51 +148,33 @@ final class ChatTerminalView: LocalProcessTerminalView {
         applyColors()
     }
 
-    /// 端末は設定したときの色を使い続けるので、明るさの切り替えのたびに設定し直す。
     private func applyColors() {
+        guard let surface else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            func fixed(_ color: NSColor) -> NSColor { color.usingColorSpace(.deviceRGB) ?? color }
-            nativeForegroundColor = fixed(appearanceConfiguration.palette == nil ? .textColor : appearanceConfiguration.text)
-            nativeBackgroundColor = fixed(appearanceConfiguration.background)
+            guard let config = GhosttyConfiguration.make(appearanceConfiguration) else { return }
+            defer { ghostty_config_free(config) }
+            ghostty_surface_update_config(surface, config)
         }
     }
 
-    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        super.send(source: source, data: data)
-        // 端末の自動応答もここを通るので、キー入力だけを数える。
-        if NSApp?.currentEvent?.type == .keyDown { typed() }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.string(forType: .toddTimeline) == nil ? [] : .copy
     }
 
-    /// 端末に出たリンクも、本文のリンクと同じ制限で開く。
-    override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        if let url = URL(string: request.link) { openLink(url) }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let surface, let id = sender.draggingPasteboard.string(forType: .toddTimeline),
+              let text = reference(id) else { return false }
+        let input = text + " "
+        ghostty_surface_text(surface, input, UInt(input.utf8.count))
+        window?.makeFirstResponder(self)
+        return true
     }
-}
 
-/// 端末からの要求をそのまま端末のビューに渡し、クリップボードの読み書きだけを断る。
-/// 端末に特定の文字列が表示されるだけで、中身がAIに渡ったり、貼り付ける内容をすり替えられたりするためである。
-/// オーナーが端末の文字を選んでコピーする操作は、ここを通らない。
-@MainActor
-private final class TerminalRelay: @MainActor TerminalViewDelegate {
-    weak var view: ChatTerminalView?
-
-    func clipboardRead(source: TerminalView) -> Data? { nil }
-
-    func clipboardCopy(source: TerminalView, content: Data) {}
-    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        view?.sizeChanged(source: source, newCols: newCols, newRows: newRows)
-    }
-    func setTerminalTitle(source: TerminalView, title: String) { view?.setTerminalTitle(source: source, title: title) }
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        view?.hostCurrentDirectoryUpdate(source: source, directory: directory)
-    }
-    func send(source: TerminalView, data: ArraySlice<UInt8>) { view?.send(source: source, data: data) }
-    func scrolled(source: TerminalView, position: Double) { view?.scrolled(source: source, position: position) }
-    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        view?.requestOpenLink(source: source, request: request)
-    }
-    func bell(source: TerminalView, style: BellStyle) { view?.bell(source: source, style: style) }
-    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
-        view?.rangeChanged(source: source, startY: startY, endY: endY)
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        tracking = area
+        addTrackingArea(area)
     }
 }

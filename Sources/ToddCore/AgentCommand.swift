@@ -271,10 +271,12 @@ public enum AgentEnvironment {
         return result.isEmpty ? nil : result
     }
 
-    /// Claude Codeが、自分の起動したプログラムに渡す値
+    /// 起動元のAIや端末から引き継がない値。hcが保持する環境からも起動時に取り除く。
     static let hostVariables = [
         "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
         "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_EFFORT", "CLAUDE_PID",
+        // 非対話のビルド環境の指定で、チャットまで単色になるのを防ぐ。
+        "NO_COLOR",
     ]
 
     /// 起動元の端末やAIに固有の値を取り除く。

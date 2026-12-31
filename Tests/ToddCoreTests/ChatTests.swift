@@ -198,6 +198,16 @@ import Testing
         #expect(host == ["HOME": "/h", "HC_SESSION": "s"])
     }
 
+    @Test func terminalDoesNotInheritMonochromeBuildOutput() {
+        let host = AgentEnvironment.withoutHost(["NO_COLOR": "1", "TERM": "dumb", "COLORTERM": ""])
+        let terminal = AgentEnvironment.forTerminal(host)
+        #expect(terminal["NO_COLOR"] == nil)
+        #expect(terminal["TERM"] == "xterm-256color")
+        #expect(terminal["COLORTERM"] == "truecolor")
+        // ログインシェルで明示した設定は残す。
+        #expect(AgentEnvironment.forTerminal(["NO_COLOR": "1"])["NO_COLOR"] == "1")
+    }
+
     @Test func agentsCannotMoveTheDataFolder() throws {
         let environment = ["TODD_LOCAL_DIR": paths.localRoot.path]
         let folders = try ["old", "new", "evil"].map { name in

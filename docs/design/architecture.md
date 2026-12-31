@@ -41,7 +41,7 @@ Swift Packageとして構成する。
 
 | ライブラリ | 用途 |
 |---|---|
-| SwiftTerm | 端末の表示と入力([ADR 0004](../adr/0004-swiftterm-for-embedded-terminal.md)) |
+| GhosttyKit v1.4.0 | 端末の表示と入力([ADR 0011](../adr/0011-ghostty-for-embedded-terminal.md)) |
 | GRDB | SQLite |
 | Yams | YAML |
 | swift-argument-parser | CLIの引数 |
@@ -55,7 +55,7 @@ Swift Packageとして構成する。
 | タスクツリー | `NSOutlineView` | 階層をまたぐ並べ替えと、外部からのドロップを細かく制御する |
 | タイムラインの一覧 | `NSTableView` | ツリー、編集欄、端末へのドラッグで、落とす先ごとに渡す内容を分ける |
 | Markdown編集 | `NSTextView` | 日本語入力を保ったまま装飾する。NoteとDaily NoteはTextKit 2、内容に合わせて高さが変わる固定項目の欄はTextKit 1を使う |
-| 端末 | SwiftTermの `LocalProcessTerminalView` | 端末プラグインが返した表示用のコマンドを子プロセスとして動かし、AIの端末を表示する |
+| 端末 | Ghosttyのsurfaceを持つ `ChatTerminalView` | 端末プラグインが返した表示用のコマンドを子プロセスとして動かし、AIの端末を表示する |
 
 ## 変更の伝わり方
 

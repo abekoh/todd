@@ -131,16 +131,6 @@ extension Scratch {
         )
     }
 
-    @Test func doesNotGiveTheClipboardToTheTerminal() throws {
-        let view = ChatTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let delegate = try #require(view.terminalDelegate)
-        #expect(delegate !== view)
-        #expect(delegate.clipboardRead(source: view) == nil)
-        let before = NSPasteboard.general.changeCount
-        delegate.clipboardCopy(source: view, content: Data("すり替え".utf8))
-        #expect(NSPasteboard.general.changeCount == before)
-    }
-
     @Test func doesNotStartCodexWithCommandsFromTheSharedFolder() async throws {
         let folder = scratch.store.paths.dataRoot.appending(path: ".codex", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -184,13 +174,28 @@ extension Scratch {
         #expect(await eventually { chat.terminal(resident.id) != nil })
         let terminal = try #require(chat.terminal(resident.id))
         #expect(await eventually {
-            terminal.view.selectAll(nil)
-            return terminal.view.getSelection()?.contains("端末の表示") == true
+            return terminal.view.screenText()?.contains("端末の表示") == true
         })
         try type("exit", .resident)
         #expect(await eventually { chat.stopped.values.first == "AIが終了しました(終了コード 3)" })
         chat.reset(resident.id, agent: .claude)
         #expect(await eventually { starts().count == 2 && chat.stopped.isEmpty })
+    }
+
+    @Test func terminalKeyAnswersPermissionRequest() async throws {
+        await model.start()
+        defer { chat.stop() }
+        #expect(await eventually { tab(.resident)?.session == "s" })
+        try type("ask", .resident)
+        #expect(await eventually { tab(.resident)?.needsPermission == true })
+        let id = try #require(tab(.resident)?.id)
+        let view = try #require(chat.terminal(id)?.view)
+        let key = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "y", charactersIgnoringModifiers: "y", isARepeat: false, keyCode: 16
+        ))
+        view.keyDown(with: key)
+        #expect(await eventually { tab(.resident)?.needsPermission == false })
     }
 
     @Test func draftClosesOnSuccessAndStaysOnFailure() async throws {
@@ -544,8 +549,7 @@ extension Scratch {
         #expect(chat.openLabel == nil)
         #expect(await eventually {
             guard let view = chat.terminal(resident.id)?.view else { return false }
-            view.selectAll(nil)
-            return view.getSelection()?.contains("端末の表示") == true
+            return view.screenText()?.contains("端末の表示") == true
         })
 
         let item = try scratch.store.add(title: "調べる")
