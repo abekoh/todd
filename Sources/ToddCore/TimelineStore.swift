@@ -155,6 +155,13 @@ public final class TimelineStore: Sendable {
         }
     }
 
+    /// IssueやPRの題名。所有者とリポジトリの名前は、大文字と小文字を区別しない。
+    private func gitHubTitle(of url: String) throws -> String? {
+        try queue.read {
+            try String.fetchOne($0, sql: "SELECT title FROM timeline_items WHERE url = ? COLLATE NOCASE ORDER BY occurredAt DESC LIMIT 1", arguments: [url])
+        }
+    }
+
     public func status(_ plugin: String) throws -> PluginStatus {
         try queue.read { try PluginStatus.fetchOne($0, key: plugin) } ?? PluginStatus(plugin: plugin)
     }
@@ -264,10 +271,9 @@ public final class TimelineStore: Sendable {
     }
 
     /// 取得した出来事を、関係するタスクのLogsに書く。`name` は、プラグインのIDから名前を求める。
-    /// 1つのタスクに書けなくても、ほかのタスクには書く。
+    /// 登録したIssueとPRの題名が分かれば、Linksにも補う。1つのタスクに書けなくても、ほかのタスクには書く。
     public func recordEvents(in tasks: TaskStore, name: (String) -> String?) throws {
         let rows = try queue.read { try Row.fetchAll($0, sql: "SELECT * FROM plugin_events ORDER BY occurredAt") }
-        guard !rows.isEmpty else { return }
         let events = rows.map { row in
             (plugin: row["plugin"] as String, event: ExternalEvent(
                 id: row["id"], subject: row["subject"], label: row["label"], text: row["text"], occurredAt: row["occurredAt"],
@@ -285,6 +291,14 @@ public final class TimelineStore: Sendable {
                 } catch {
                     failure = failure ?? error
                 }
+            }
+        }
+        // 上で登録したものも含めるため、読み直す。
+        for item in try tasks.snapshot().allItems where !item.github.isEmpty {
+            do {
+                try tasks.completeGitHubLinks(item.id, title: gitHubTitle)
+            } catch {
+                failure = failure ?? error
             }
         }
         if let failure { throw failure }

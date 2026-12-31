@@ -505,6 +505,55 @@ import Testing
         #expect(throws: ToddError.self) { try tasks.addGitHub(made, url: "https://github.com/o/r") }
     }
 
+    @Test func linksRegisteredOnesOnce() throws {
+        let tasks = try TaskStore(paths: ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local")))
+        func record() throws { try store.recordEvents(in: tasks) { _ in "GitHub" } }
+        func links(_ id: String) throws -> [TaskBody.ReferenceLink] { try tasks.body(of: id).referenceLinks }
+        func titles(_ id: String) throws -> [String] { try links(id).map(\.title) }
+        let pull = "https://github.com/o/r/pull/", now = Date().addingTimeInterval(5)
+
+        // 題名が未取得なら短い名前にし、同じものは重ねない。
+        let id = try tasks.add(title: "登録").id
+        try tasks.addGitHub(id, url: "https://github.com/O/R/pull/1/files")
+        try tasks.addGitHub(id, url: pull + "1")
+        try tasks.addLink(id, url: pull + "2/files", title: "参考")
+        try tasks.addGitHub(id, url: pull + "2")
+        try tasks.addGitHub(id, url: "https://github.com/o/r/issues/3")
+        try record()
+        #expect(try titles(id) == ["PR R#1", "参考", "Issue r#3"])
+
+        // Frontmatterで加えたものだけをリンクにする。
+        let edited = try tasks.add(title: "編集").id
+        try tasks.addGitHub(edited, url: pull + "4")
+        try tasks.deleteLink(edited, try #require(try links(edited).first))
+        try tasks.saveFrontmatter(edited, "github:\n- \(pull)4/files\n- \(pull)5/files", base: "github:\n- \(pull)4")
+        #expect(try links(edited).map { $0.url?.absoluteString } == [pull + "5"])
+
+        // 題名が分かったら補う。オーナーが変えた題名と、書き足した文は残す。
+        let renamed = try tasks.add(title: "題名を変えた").id
+        try tasks.addGitHub(renamed, url: pull + "1")
+        try tasks.updateLink(renamed, try #require(try links(renamed).first), url: pull + "1", title: "自分の題名")
+        let noted = try tasks.add(title: "書き足した").id
+        try tasks.addGitHub(noted, url: pull + "1")
+        try tasks.setSection(noted, .links, to: "- [PR r#1](\(pull)1) あとで読む")
+        let made = try tasks.add(title: "自動", workspaces: [TaskWorkspace(repository: "github.com/o/r", branch: "feature")]).id
+        try setPages([[pullRequest(1, created: now)]])
+        try fetch()
+        try record()
+        #expect(try titles(id) == ["PR R#1 件名 1", "参考", "Issue r#3"])
+        #expect(try titles(renamed) == ["自分の題名"])
+        #expect(try tasks.body(of: noted).section(.links) == "- [PR r#1 件名 1](\(pull)1) あとで読む")
+        #expect(try titles(made) == ["PR r#1 件名 1"])
+
+        // オーナーが消したリンクは戻さず、登録を外してもリンクは残す。
+        try tasks.deleteLink(made, try #require(try links(made).first))
+        try tasks.addGitHub(made, url: pull + "1")
+        try record()
+        #expect(try links(made).isEmpty && tasks.snapshot()[made]?.github == [pull + "1"])
+        try tasks.removeGitHub(id, url: pull + "1")
+        #expect(try titles(id).first == "PR R#1 件名 1")
+    }
+
     @Test func ignoresEventsThatCannotBeTraced() {
         func event(_ id: String, _ subject: String = "https://github.com/o/r/pull/1", text: String = "をマージした") -> ExternalEvent? {
             ExternalEvent(id: id, subject: subject, label: "PR r#1", text: text, occurredAt: Date(), repository: nil, branch: nil).cleaned

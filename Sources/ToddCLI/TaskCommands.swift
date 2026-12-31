@@ -261,7 +261,7 @@ struct TaskCommand: ParsableCommand {
         struct Add: ParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "IssueかPRを登録する",
-                discussion: "作成、承認、マージなどをLogsに書きます。GitHubプラグインが有効なMacで動きます。参考にするだけのものは、task link で加えてください。"
+                discussion: "Linksに加え、作成、承認、マージなどをLogsに書きます。Logsに書くのは、GitHubプラグインが有効なMacだけです。参考にするだけのものは、task link で加えてください。"
             )
             @Argument(help: "タスク") var task: String
             @Option(help: "IssueかPRのURL") var url: String
@@ -276,7 +276,7 @@ struct TaskCommand: ParsableCommand {
         }
 
         struct Remove: ParsableCommand {
-            static let configuration = CommandConfiguration(abstract: "登録を外す。Logsに書いたものは残る")
+            static let configuration = CommandConfiguration(abstract: "登録を外す。LinksとLogsに書いたものは残る")
             @Argument(help: "タスク") var task: String
             @Option(help: "IssueかPRのURL") var url: String
             @OptionGroup var output: OutputOptions

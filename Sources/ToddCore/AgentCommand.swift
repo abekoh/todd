@@ -99,7 +99,8 @@ public struct AgentCommand: Equatable, Sendable {
             2. このフォルダで作業する。ほかの作業と混ざらないように、このタスクのために用意した場所である。
             \(progress(tab, task, others))
 
-            - このタスクのPRを作ったら、`todd task github add \(task) --url <PRのURL>` で登録する。TODDが、承認やマージなどをLogsに書く。参考にするだけのPRやIssueは登録しない。
+            - このタスクのPRを作ったら、`todd task github add \(task) --url <PRのURL>` で登録する。TODDが、Linksに加え、承認やマージなどをLogsに書く。参考にするだけのPRやIssueは登録しない。
+            - 作業や判断の参考にした記事、文書、リポジトリ、Issue、PRは、`todd task link \(task) --url <URL> --title "題名"` でLinksに加える。迷ったら加える。開いただけで役に立たなかったページは加えない。NoteにあるURLも加える。
             - Goalや進め方がはっきりしないときと、オーナーの判断が必要なときは、作業を止めて質問する。
             - タスクの完了や移動はオーナーが行う。終わったら、したことと確かめたことを伝えて応答を終える。
             - コミット、push、外部への送信は、タスクかリポジトリの指示にあるときだけ行う。
@@ -200,8 +201,8 @@ public struct AgentCommand: Equatable, Sendable {
         // 作成はオーナーが見ていない裏のタブで進み、第三者の書いた項目も読むので、内容を書くためのコマンドに限る。
         // 作業のAIにも、対象のタスクを読み、進み具合を書くことだけを、確認なしで許す。
         let commands: [String]? = switch tab.kind {
-        case .draft: ["current", "task list", "task show", "task section", "task log", "task edit", "type list", "timeline show", "draft finish", "workspace set", "repository list"]
-        case .work: tab.task.map { ["task show \($0)", "task section \($0)", "task log \($0)", "task note list \($0)", "task note set \($0)", "task github add \($0)", "timeline show"] } ?? []
+        case .draft: ["current", "task list", "task show", "task section", "task log", "task edit", "task link", "type list", "timeline show", "draft finish", "workspace set", "repository list"]
+        case .work: tab.task.map { ["task show \($0)", "task section \($0)", "task log \($0)", "task note list \($0)", "task note set \($0)", "task github add \($0)", "task link \($0)", "timeline show"] } ?? []
         case .grill where tab.isLocating: ["current", "task list", "task show", "timeline show", "repository list", "workspace set", "grill finish"]
         case .resident, .grill, .manual: nil
         }

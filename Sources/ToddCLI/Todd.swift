@@ -56,15 +56,16 @@ enum Main {
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
-        if tab?.kind == .work { allowed += [TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self] }
+        if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self] }
         if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
-        if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
+        if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, TaskCommand.Link.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
             throw ToddError(.invalidInput, "このタブのAIは、このコマンドを使えません")
         }
         // 書き込めるのは、このタブのタスクだけにする。
         let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
             ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Note.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
+            ?? (command as? TaskCommand.Link)?.task
         if let target, try Context().id(target) != tab?.task {
             throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
         }

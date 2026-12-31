@@ -269,6 +269,10 @@ public struct TaskBody: Equatable, Sendable {
             if case .url(let url) = destination { return url }
             return nil
         }
+        /// 指定したIssueかPRへのリンクかどうか。`/files` などの違いは無視する。
+        func isGitHub(_ target: String) -> Bool {
+            url.flatMap { GitHubLink.normalized($0.absoluteString) }.map { GitHubLink.isSame($0, target) } ?? false
+        }
         /// 書かれている行。どのリンクを変えるかを示すために使う。
         public let line: String
     }

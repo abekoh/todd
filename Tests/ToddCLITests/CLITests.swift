@@ -262,6 +262,10 @@ struct CommandLineTool: ~Copyable {
         let other = try #require(try todd.run("task", "add", "--title", "b", "--json").object()["id"] as? String)
         let web = "example.com/me/web"
         try todd.addTab("draft", "draft", task: id)
+        func link(_ task: String, _ tab: String) throws -> Int32 {
+            try todd.run("task", "link", task, "--url", "https://example.com/\(tab)", "--title", tab, tab: tab).status
+        }
+        #expect(try link(id, "draft") == 0 && link(other, "draft") == 2)
         #expect(try todd.run("repository", "list", "--json", tab: "draft").array().map { $0["repository"] as? String } == ["example.com/me/app"])
         #expect(try todd.run("workspace", "set", id, "--repository", web, "--branch", "login", tab: "draft").status == 0)
         #expect(try todd.run("workspace", "set", other, "--repository", web, tab: "draft").status == 2)
@@ -286,11 +290,18 @@ struct CommandLineTool: ~Copyable {
             try todd.run("task", "github", action, task, "--url", "https://github.com/o/r/pull/1", tab: "work").status
         }
         #expect(try github("add", id) == 0 && github("add", other) == 2 && github("remove", id) == 2)
+        #expect(try link(id, "work") == 0 && link(other, "work") == 2 && link(id, "closed") == 2)
         let item = try todd.run("task", "show", id, "--json").object()["task"] as? [String: Any]
         #expect(item?["github"] as? [String] == ["https://github.com/o/r/pull/1"])
         #expect(try todd.run("task", "log", other, "--body-file", "-", input: "x", tab: "work").status == 2)
         let shown = try todd.run("task", "show", id, "--json").object()
         #expect((shown["notes"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Note", "Plan: web"])
+        #expect((shown["body"] as? String)?.contains("""
+            ## Links
+            - [draft](https://example.com/draft)
+            - [PR r#1](https://github.com/o/r/pull/1)
+            - [work](https://example.com/work)
+            """) == true)
         // 場所と、担当のリポジトリの名前は、AIに書かせずに付ける。
         let body = try #require(shown["body"] as? String)
         #expect(body.contains(" | hc | web: 設計を終えた |") && body.contains(" | TODD | 頼まれた |"))

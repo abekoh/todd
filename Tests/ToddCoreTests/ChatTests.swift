@@ -169,7 +169,7 @@ import Testing
 
         // 裏で進む作成タブには、内容を書くためのコマンドだけを許す。
         let allowed = try #require((settings["permissions"] as? [String: [String]])?["allow"])
-        #expect(allowed.contains("Bash(todd task section:*)") && !allowed.contains("Bash(todd:*)"))
+        #expect(allowed.contains("Bash(todd task section:*)") && allowed.contains("Bash(todd task link:*)") && !allowed.contains("Bash(todd:*)"))
 
         let asked = try #require((settings["permissions"] as? [String: [String]])?["ask"])
         #expect(Set(["Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]).isSubset(of: asked))
