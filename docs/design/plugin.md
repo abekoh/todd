@@ -83,10 +83,23 @@ TODDは実行のたびにプロセスを起動し、標準入力にJSONを1つ�
       "url": "https://mail.google.com/..."
     }
   ],
+  "events": [
+    {
+      "id": "https://github.com/example/app/pull/12#event-1",
+      "subject": "https://github.com/example/app/pull/12",
+      "label": "PR app#12",
+      "text": "をマージした(octocat)",
+      "occurredAt": "2026-12-12T09:15:00Z",
+      "repository": "github.com/example/app",
+      "branch": "feature/login"
+    }
+  ],
   "cursor": "次回の取得位置",
   "hasMore": false
 }
 ```
+
+- `events` は、IssueやPRの節目の出来事である。省いてもよい。TODDは30日間残し、[紐づいたタスク](../spec.md#githubとの紐づけ)のLogsに書く。`id` は `subject` に `#` と識別子を付けたURLとし、そうでないものは捨てる。`repository` と `branch` はPRのもとになったブランチで、タスクの作業場と比べるために使う。
 
 - `cursor` の中身はプラグインが自由に決める。TODDは保存し、次の要求にそのまま渡す。
 - `hasMore` が `true` なら、続きを取得するためにすぐ次の要求を送る。1回で取りきれない量を、60秒の制限の中で分けて取得するためにある。
@@ -123,6 +136,8 @@ IssueかPRの1件を、1つの項目にする。`externalId` はURLで、`occurr
 検索には、`OR` と括弧を使える `ISSUE_ADVANCED` を指定する。GitHub Enterpriseの古い版でこれを使えるかは、確かめていない。
 
 1回の要求で取得するのは、更新の新しい順に50件までとし、続きがあれば `hasMore` で知らせる。GitHubの検索が返すのは1,000件までなので、初回にそれを超えた分は取得しない。検索への反映が遅れた更新を拾えるように、次回は1日前から調べ直し、更新日時が変わったものだけを返す。ホストか検索条件が変わったら、30日前から取り直す。
+
+作成、承認、変更の依頼、マージ、クローズ、再オープンは、`events` としても返す。PRのもとのリポジトリには、forkから作られたPRならforkの方を入れる。他人のforkに同じ名前のブランチがあっても、タスクと取り違えないためである。
 
 認証は `gh` が管理し、TODDはトークンを扱わない。未認証なら、設定したホストを付けて `gh auth login` の実行を案内する。GitHubへの書き込みや、通知を既読にする操作はしない。
 

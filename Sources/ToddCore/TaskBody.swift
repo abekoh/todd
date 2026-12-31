@@ -211,6 +211,16 @@ public struct TaskBody: Equatable, Sendable {
         try setSection(.logs, to: current + (hasTable ? "\n" : (current.isEmpty ? "" : "\n\n") + LogEntry.header.joined(separator: "\n") + "\n") + entry.row)
     }
 
+    /// 日時の順になる位置に1行加える。あとから知った出来事に使う。
+    mutating func insertLog(_ entry: LogEntry) throws {
+        var lines = Self.lines(section(.logs) ?? "")
+        guard let next = lines.firstIndex(where: { LogEntry(row: $0).map { $0.timestamp > entry.timestamp } ?? false }) else {
+            return try appendLog(entry)
+        }
+        lines.insert(entry.row, at: next)
+        try setSection(.logs, to: lines.joined(separator: "\n"))
+    }
+
     // MARK: リンク
 
     /// `[[ID|表示名]]` の形で書かれた、ほかのタスクへのリンク。

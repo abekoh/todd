@@ -388,7 +388,11 @@ public final class AppClaim: Sendable {
         }
     }
 
-    deinit { close(descriptor) }
+    deinit {
+        // ほかのスレッドが起動している途中の子プロセスにも、一瞬だけ引き継がれる。閉じるだけでは、その間ロックが残る。
+        flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
 }
 
 /// Markdownから作り直せない記録を入れるDB(`state.sqlite`)。
@@ -479,6 +483,19 @@ enum StateDatabase {
             try db.alter(table: "chat_tabs") { table in
                 table.add(column: "stage", .text)
                 table.add(column: "wantsRestart", .boolean).notNull().defaults(to: false)
+            }
+        }
+        // 節目の出来事。IssueやPRをあとから登録しても、それまでの分をLogsに書けるように残す。
+        migrator.registerMigration("plugin_events") { db in
+            try db.create(table: "plugin_events") { table in
+                table.primaryKey("id", .text)
+                table.column("plugin", .text).notNull()
+                table.column("subject", .text).notNull()
+                table.column("label", .text).notNull()
+                table.column("text", .text).notNull()
+                table.column("occurredAt", .datetime).notNull()
+                table.column("repository", .text)
+                table.column("branch", .text)
             }
         }
         return migrator

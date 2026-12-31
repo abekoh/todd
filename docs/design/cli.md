@@ -33,6 +33,8 @@
 | `todd task memo list <task>` | メモの一覧 |
 | `todd task memo set <task> --title T [--owner] --body-file F` | 同じ題名のAIのメモを書き換える。なければ作る。`--owner` を付けると、オーナーのメモを書き換える |
 | `todd task memo remove <task> --title T` | AIのメモを消す |
+| `todd task github add <task> --url U` | タスクで進めるIssueかPRの登録。取得済みの出来事は、すぐLogsに書く |
+| `todd task github remove <task> --url U` | 登録を外す。Logsに書いたものは残る |
 | `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
 | `todd task move <task> --parent P` | サブタスクにする |
 | `todd task done <task> [--with-subtasks]` | 完了 |

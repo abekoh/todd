@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 8
+    static let version = 9
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -144,6 +144,7 @@ public enum AssistantGuide {
         - Statusは3行以内で、終わったこと、残っていること、詰まっていることを書く。
         - Next Actionは、次に行うことを1〜3行で書く。
         - 参照するページは、`todd task link` に題名を付けてLinksに加える。
+        - このタスクで進めるGitHubのIssueやPRは、`todd task github add <ID> --url <URL>` で登録する。TODDが、作成、承認、マージなどをLogsに書く。参考にするだけのものは登録せず、Linksに加える。
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
         - 固定項目とメモの中で、`---` だけの行を使わない。次のメモとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task memo set` で別のメモにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のメモだけで、オーナーのメモは、頼まれたときだけ `--owner` を付けて書き換える。

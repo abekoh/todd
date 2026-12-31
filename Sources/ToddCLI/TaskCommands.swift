@@ -7,7 +7,7 @@ struct TaskCommand: ParsableCommand {
         commandName: "task",
         abstract: "タスクの操作",
         subcommands: [
-            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Memo.self, Move.self, Done.self,
+            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Memo.self, GitHub.self, Move.self, Done.self,
             Reopen.self, Wait.self, Link.self, Delete.self, Restore.self,
         ]
     )
@@ -245,6 +245,41 @@ struct TaskCommand: ParsableCommand {
             func run() throws {
                 let context = try Context()
                 try context.write(try context.store.deleteAIMemo(try context.id(task), title: title), output)
+            }
+        }
+    }
+
+    struct GitHub: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "github", abstract: "タスクで進めるGitHubのIssueとPRの登録", subcommands: [Add.self, Remove.self]
+        )
+
+        struct Add: ParsableCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "IssueかPRを登録する",
+                discussion: "作成、承認、マージなどをLogsに書きます。GitHubプラグインが有効なMacで動きます。参考にするだけのものは、task link で加えてください。"
+            )
+            @Argument(help: "タスク") var task: String
+            @Option(help: "IssueかPRのURL") var url: String
+            @OptionGroup var output: OutputOptions
+
+            func run() throws {
+                let context = try Context()
+                let item = try context.store.addGitHub(try context.id(task), url: url)
+                try TimelineCommand.recordEvents(context)
+                try context.write(item, output)
+            }
+        }
+
+        struct Remove: ParsableCommand {
+            static let configuration = CommandConfiguration(abstract: "登録を外す。Logsに書いたものは残る")
+            @Argument(help: "タスク") var task: String
+            @Option(help: "IssueかPRのURL") var url: String
+            @OptionGroup var output: OutputOptions
+
+            func run() throws {
+                let context = try Context()
+                try context.write(try context.store.removeGitHub(try context.id(task), url: url), output)
             }
         }
     }

@@ -210,6 +210,12 @@ struct CommandLineTool: ~Copyable {
         #expect(try memo("Plan") == 2 && memo("Plan: app") == 2 && memo("Memo", "--owner") == 2)
         #expect(try todd.run("task", "log", id, "--body-file", "-", input: "設計を終えた\n", tab: "work").status == 0)
         #expect(try todd.run("task", "log", id, "--body-file", "-", input: "頼まれた").status == 0)
+        func github(_ action: String, _ task: String) throws -> Int32 {
+            try todd.run("task", "github", action, task, "--url", "https://github.com/o/r/pull/1", tab: "work").status
+        }
+        #expect(try github("add", id) == 0 && github("add", other) == 2 && github("remove", id) == 2)
+        let item = try todd.run("task", "show", id, "--json").object()["task"] as? [String: Any]
+        #expect(item?["github"] as? [String] == ["https://github.com/o/r/pull/1"])
         #expect(try todd.run("task", "log", other, "--body-file", "-", input: "x", tab: "work").status == 2)
         let shown = try todd.run("task", "show", id, "--json").object()
         #expect((shown["memos"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Memo", "Plan: web"])
