@@ -171,13 +171,21 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(plan(done.id, .group(.builtIn(.later))) == nil)
         // 親がゴミ箱にあると、サブタスクだけは戻せない。
         #expect(plan(child.id, .group(.builtIn(.later))) == nil)
-        #expect(plan(other.id, .trash) == nil)
+        #expect(plan(item.id, .trash) == nil)
+        #expect(plan(other.id, .trash)?.destination == .trash)
+        #expect(plan(other.id, .trashed(item.id))?.destination == .trash)
 
         let drop = try #require(plan(item.id, .group(.builtIn(.later))))
         model.perform(drop, moving: item.id)
         #expect(await eventually { model.selection == .task(item.id) })
         #expect(model.snapshot.map { $0.group(of: $0[item.id]!) } == .builtIn(.later))
         #expect(model.snapshot?.subtasks(of: item.id).map(\.id) == [child.id])
+
+        // ゴミ箱に落とすと、サブタスクごと削除する。
+        let current = try #require(model.snapshot)
+        let discard = try #require(DropPlan(dragging: item.id, onto: .trash, at: nil, in: current, tree: model.tree))
+        model.perform(discard, moving: item.id)
+        #expect(await eventually { Set(model.deletedTasks.map(\.id)) == [item.id, child.id, done.id] })
         #expect(model.errorMessage == nil)
     }
 

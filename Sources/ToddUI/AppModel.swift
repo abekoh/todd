@@ -452,9 +452,11 @@ public final class AppModel {
     func send(_ id: String, to group: GroupID) { run { _ = try $0.move(id, to: .group(group)) } }
 
     func perform(_ plan: DropPlan, moving id: String) {
-        let destination: TaskStore.Destination = switch plan.destination {
-        case .group(let group): .group(group)
-        case .parent(let parent): .parent(parent)
+        let destination: TaskStore.Destination
+        switch plan.destination {
+        case .group(let group): destination = .group(group)
+        case .parent(let parent): destination = .parent(parent)
+        case .trash: return delete(id)
         }
         let position: TaskStore.Position = switch plan.position {
         case .last: .last

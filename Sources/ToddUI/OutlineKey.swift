@@ -29,6 +29,8 @@ struct DropPlan: Equatable {
     enum Destination: Equatable {
         case group(GroupID)
         case parent(String)
+        /// 削除する
+        case trash
     }
 
     enum Position: Equatable {
@@ -44,6 +46,15 @@ struct DropPlan: Equatable {
     /// - Parameter index: 落とす行の子の中での位置。`nil` なら行そのものの上。
     init?(dragging id: String, onto target: OutlineKey, at index: Int?, in snapshot: TaskSnapshot, tree: [GroupNode], trash: [DeletedTask] = []) {
         let live = snapshot[id]
+        // ゴミ箱の中の行の上も、ゴミ箱に落としたとみなす。完了したタスクも削除できる。
+        switch target {
+        case .trash, .trashed:
+            guard live != nil else { return nil }
+            (destination, position, restores) = (.trash, .last, false)
+            return
+        case .group, .day, .task:
+            break
+        }
         guard let item = live ?? trash.first(where: { $0.id == id })?.item, !item.isDone else { return nil }
         restores = live == nil
         // 親がないか完了していると、元に戻せない。

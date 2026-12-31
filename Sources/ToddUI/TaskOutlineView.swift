@@ -285,7 +285,10 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
             if linkTarget(item, index) == nil { outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex) }
             return entry.url == nil && linkTarget(item, index) != nil ? [] : .copy
         }
-        return plan(info, item, index) == nil ? [] : .move
+        guard let drop = plan(info, item, index)?.plan else { return [] }
+        // ゴミ箱の中には並べる場所を選べないので、ゴミ箱の行を示す。
+        if drop.destination == .trash { outlineView.setDropItem(rows[.trash], dropChildIndex: NSOutlineViewDropOnItemIndex) }
+        return .move
     }
 
     func outlineView(
@@ -463,34 +466,13 @@ final class OutlineCell: NSTableCellView, ThemedCell {
     private func update(_ content: OutlineRow.Content, _ model: AppModel, _ drafts: [String: ChatController.DraftState]) {
         let size = NSFont.systemFontSize
         var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor]
-        var text: String
+        var text = ""
         var description: String?
         icon.isHidden = true
         waiting.isHidden = true
         toolTip = nil
 
-        switch content {
-        case .group(let group, let date):
-            text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
-            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
-            attributes[.foregroundColor] = secondaryTextColor
-        case .day(let date):
-            text = date.description
-            attributes[.foregroundColor] = secondaryTextColor
-        case .trash:
-            text = "ゴミ箱"
-            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
-            attributes[.foregroundColor] = secondaryTextColor
-        case .trashed(let task):
-            text = task.item.title
-            toolTip = task.item.title
-            let type = model.typeDefinition(task.item.type)
-            icon.isHidden = false
-            icon.image = NSImage(systemSymbolName: type.icon, accessibilityDescription: type.name)
-                ?? NSImage(systemSymbolName: "circle", accessibilityDescription: type.name)
-            tint(icon, secondaryTextColor)
-            attributes[.foregroundColor] = secondaryTextColor
-        case .task(let item):
+        func show(_ item: TaskItem) {
             text = item.title
             toolTip = item.title
             let type = model.typeDefinition(item.type)
@@ -512,6 +494,23 @@ final class OutlineCell: NSTableCellView, ThemedCell {
                     attributes[.obliqueness] = 0.2
                 }
             }
+        }
+
+        switch content {
+        case .group(let group, let date):
+            text = group.name + (date.map { " (\($0.month)/\($0.day))" } ?? "")
+            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+            attributes[.foregroundColor] = secondaryTextColor
+        case .day(let date):
+            text = date.description
+            attributes[.foregroundColor] = secondaryTextColor
+        case .trash:
+            text = "ゴミ箱"
+            attributes[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+            attributes[.foregroundColor] = secondaryTextColor
+        // ゴミ箱のタスクも、ほかのタスクと同じ見た目にする。
+        case .task(let item): show(item)
+        case .trashed(let task): show(task.item)
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
