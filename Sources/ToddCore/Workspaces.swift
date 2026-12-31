@@ -176,7 +176,7 @@ public struct Workspaces: Sendable {
             path = LocalPath.expand(recorded)
             // 別のMacで作ったフォルダは、同じ名前で作り直す。
             if !manager.fileExists(atPath: path) {
-                guard URL(filePath: path).deletingLastPathComponent().path == paths.workspaces.standardizedFileURL.path else { throw outside(path) }
+                guard LocalPath.isPlain(path), URL(filePath: path).deletingLastPathComponent().path == paths.workspaces.standardizedFileURL.path else { throw outside(path) }
                 try manager.createDirectory(atPath: path, withIntermediateDirectories: true)
             }
         } else if manager.fileExists(atPath: paths.legacyWorkFolder(item.id).path) {
@@ -210,7 +210,7 @@ public struct Workspaces: Sendable {
 
     /// リンクで別の場所を指していないか、たどった先で確かめる。
     private func isWorkFolder(_ path: String, of task: String) -> Bool {
-        guard let actual = LocalPath.canonical(path) else { return false }
+        guard LocalPath.isPlain(path), let actual = LocalPath.canonical(path) else { return false }
         let name = URL(filePath: path).lastPathComponent
         let allowed = [
             LocalPath.canonical(paths.workspaces.path).map { "\($0)/\(name)" },

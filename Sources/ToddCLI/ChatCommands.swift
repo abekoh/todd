@@ -36,8 +36,8 @@ struct GrillCommand: ParsableCommand {
         @Argument(help: "タスク") var task: String
         @Option(help: "追加の依頼を書いたファイル。- なら標準入力") var promptFile: String?
         @Option(help: "使うAI(claude、codex)。省略すると設定に従う") var agent: ChatAgent?
-        @Option(help: "モデル(sonnet、opusなど)。Claude Codeの既定は\(AgentCommand.defaultModel)") var model: String?
-        @Option(help: "考える量(\(AgentCommand.efforts.joined(separator: "、")))。Claude Codeの既定は\(AgentCommand.defaultEffort)") var effort: String?
+        @Option(help: "モデル(sonnet、opusなど)。省略すると、AI自身の設定に従う") var model: String?
+        @Option(help: "考える量(\(AgentCommand.efforts.joined(separator: "、")))。省略すると、AI自身の設定に従う") var effort: String?
         @OptionGroup var output: OutputOptions
 
         func run() throws {

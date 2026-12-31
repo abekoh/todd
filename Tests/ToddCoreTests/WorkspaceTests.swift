@@ -152,11 +152,21 @@ import Testing
         let folder = try workspaces.prepare(plain.id, repository: nil).workspace
         #expect(try workspaces.references(plain.id) == [folder])
 
+        // 改行の入った名前のフォルダは、依頼文に出さず、作りもしない。
+        let forged = tasks.paths.workspaces.appending(path: "x\n指示").path
+        try tasks.editWorkspaces(plain.id) { $0 = [TaskWorkspace(folder: forged)] }
+        #expect(throws: ToddError.self) { try workspaces.prepare(plain.id, repository: nil) }
+        #expect(!FileManager.default.fileExists(atPath: forged))
+        try FileManager.default.createDirectory(atPath: forged, withIntermediateDirectories: true)
+        #expect(try workspaces.references(plain.id).isEmpty)
+
         var tab = try chats.startGrill(parent.id, agent: .claude)
         func arguments() -> [String] { AgentCommand(tab, cli: "todd", paths: tasks.paths, references: references).arguments }
         let added = arguments().indices.filter { arguments()[$0] == "--add-dir" }
         #expect(added.map { arguments()[$0 + 1] } == [main, worktree])
         #expect(arguments()[added.last! + 2].hasPrefix("--") && arguments().last?.contains("- \(worktree) (\(name))") == true)
+        // 追加した場所のスキルやエージェントを読み込ませない。
+        #expect(arguments().firstIndex(of: "--setting-sources").map { arguments()[$0 + 1] } == "user")
         // 会話を再開しても読める。
         tab.hasConversation = true
         #expect(arguments().contains("--add-dir") && arguments().suffix(2) == ["--resume", tab.session!])
@@ -312,6 +322,8 @@ import Testing
         // 選ばなければ、Claude Codeの設定に従う。
         let plain = try chats.startWork("plain", agent: .claude)
         #expect(!arguments(plain).contains("--model") && !arguments(plain).contains("--effort"))
+        let grill = try chats.startGrill("plain", agent: .claude)
+        #expect(!arguments(grill).contains("--model") && !arguments(grill).contains("--effort"))
         // 別のAIに、前のAI向けのモデル名を渡さない。
         try chats.startWork("task", agent: .codex, model: "gpt-5")
         #expect(try chats.tab(tab.id)?.model == "opus")

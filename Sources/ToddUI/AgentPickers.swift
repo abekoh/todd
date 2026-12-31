@@ -13,8 +13,8 @@ struct AgentOptions: Equatable {
 
 struct AgentPickers: View {
     @Binding var options: AgentOptions
-    /// 作業の既定はAI自身の設定、チャットの既定はTODDが決めた軽い設定になる。
-    let isWork: Bool
+    /// Claude Codeでの「既定」の説明
+    var standard = "「既定」では、Claude Codeの settings.json に従います。"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -24,25 +24,21 @@ struct AgentPickers: View {
                 }
                 if options.agent == .claude {
                     Picker("モデル", selection: $options.model) {
-                        Text(isWork ? "既定" : "既定(\(AgentCommand.defaultModel.capitalized))").tag(String?.none)
+                        Text("既定").tag(String?.none)
                         Divider()
                         ForEach(["haiku", "sonnet", "opus", "fable"], id: \.self) { Text($0.capitalized).tag(Optional($0)) }
                     }
                     Picker("effort", selection: $options.effort) {
-                        Text(isWork ? "既定" : "既定(\(AgentCommand.defaultEffort))").tag(String?.none)
+                        Text("既定").tag(String?.none)
                         Divider()
                         ForEach(AgentCommand.efforts, id: \.self) { Text($0).tag(Optional($0)) }
                     }
                 }
             }
             .fixedSize()
-            if let note { Text(note).font(.callout).foregroundStyle(.secondary) }
+            Text(options.agent == .claude ? standard : "モデルとeffortは、Codexの設定に従います。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private var note: String? {
-        if options.agent == .codex { return "モデルとeffortは、Codexの設定に従います。" }
-        return isWork ? "「既定」では、Claude Codeの settings.json に従います。" : nil
     }
 }
 
@@ -58,7 +54,7 @@ struct GrillSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("「\(item.title)」をGrillする").font(.headline)
             TextField("Prompt(任意)。特に詰めたいことや、前提を書く", text: $prompt, axis: .vertical).lineLimit(4...10)
-            AgentPickers(options: $options, isWork: false)
+            AgentPickers(options: $options)
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

@@ -74,6 +74,11 @@ public enum LocalPath {
         URL(filePath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
     }
 
+    /// 場所はAIへの依頼文にも書くので、改行などで指示を紛れ込ませないようにする。
+    static func isPlain(_ path: String) -> Bool {
+        path.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }
+    }
+
     /// リンクをたどり、大文字と小文字も実際の名前にそろえた場所。なければ `nil`。
     static func canonical(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }

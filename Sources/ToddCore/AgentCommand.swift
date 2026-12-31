@@ -2,7 +2,7 @@ import Foundation
 
 /// チャットのAIを起動するコマンド。
 public struct AgentCommand: Equatable, Sendable {
-    /// チャットと要約は短いやり取りが多いので、軽い設定で動かす。作業では使わず、指定がなければAI自身の設定に従う。
+    /// チャットと要約は短いやり取りが多いので、軽い設定で動かす。作業とGrillでは使わず、指定がなければAI自身の設定に従う。
     public static let defaultModel = "sonnet", defaultEffort = "low"
     public static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
@@ -23,11 +23,12 @@ public struct AgentCommand: Equatable, Sendable {
         let isRepository = workspace?.repository != nil
         switch tab.agent {
         case .claude:
-            let isWork = tab.kind == .work
+            let usesOwnSettings = [.work, .grill].contains(tab.kind)
             var arguments = ["--settings", Self.claudeSettings(hook: hook, tab)]
-            if let model = model ?? (isWork ? nil : Self.defaultModel) { arguments += ["--model", model] }
-            if let effort = effort ?? (isWork ? nil : Self.defaultEffort) { arguments += ["--effort", effort] }
+            if let model = model ?? (usesOwnSettings ? nil : Self.defaultModel) { arguments += ["--model", model] }
+            if let effort = effort ?? (usesOwnSettings ? nil : Self.defaultEffort) { arguments += ["--effort", effort] }
             if !isRepository { arguments += ["--setting-sources", "user"] }
+            // 上の --setting-sources がないと、追加した場所のスキルやエージェントも読み込まれる。
             // 値をいくつでも取るオプションなので、依頼文を場所と解釈されないように、必ずほかのオプションを後に続ける。
             for reference in references { arguments += ["--add-dir", reference.path] }
             if tab.kind != .work {

@@ -409,7 +409,10 @@ private struct NewTaskSheet: View {
             TextField(request.entry == nil ? "Prompt(任意)。書くと、AIがタスクの内容を作ります" : "Prompt(任意)。AIが項目をもとにタスクの内容を作ります", text: $prompt, axis: .vertical)
                 .lineLimit(4...10)
                 .disabled(isChatUnavailable)
-            AgentPickers(options: $options, isWork: false).disabled(isChatUnavailable)
+            AgentPickers(
+                options: $options,
+                standard: "「既定」では、GrillはClaude Codeの settings.json に従い、AIでの作成は\(AgentCommand.defaultModel.capitalized)の\(AgentCommand.defaultEffort)を使います。"
+            ).disabled(isChatUnavailable)
             HStack {
                 Button("Grill", systemImage: "questionmark.bubble") { add(.grill) }
                     .help("タスクを作り、AIの質問に答えて内容を詰める")

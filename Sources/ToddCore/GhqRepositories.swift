@@ -75,9 +75,7 @@ public struct GhqRepositories: Sendable {
 
     /// 記録されたworktreeが、使ってよい場所にある同じ名前のリポジトリのものなら返す。短い間隔で呼ぶので、`ghq` には尋ねない。
     func worktree(at path: String, of repository: String) -> LinkedWorktree? {
-        // 場所はAIへの依頼文にも書くので、改行などで指示を紛れ込ませないようにする。
-        guard path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }),
-              let worktree = LinkedWorktree(LocalPath.expand(path)), usable(worktree.repository) != nil,
+        guard LocalPath.isPlain(path), let worktree = LinkedWorktree(LocalPath.expand(path)), usable(worktree.repository) != nil,
               worktree.repository.lowercased().hasSuffix("/" + repository.lowercased()) else { return nil }
         return worktree
     }

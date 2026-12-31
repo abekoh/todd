@@ -52,7 +52,7 @@ struct StartSheet: View {
             } else {
                 repositoryRows
             }
-            AgentPickers(options: $options, isWork: true)
+            AgentPickers(options: $options)
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
