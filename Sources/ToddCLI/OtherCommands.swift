@@ -206,8 +206,7 @@ struct Refresh: ParsableCommand {
     func run() throws {
         let context = try Context(), chats = try ChatStore(paths: context.store.paths)
         if try chats.tabs().contains(where: { $0.kind == .work }) {
-            let runtime = context.runtime(chats)
-            try runtime.updateWaiting(runtime.agents())
+            try context.runtime(chats).refresh()
         }
         let snapshot = try context.store.snapshot()
         struct Result: Encodable { let tasks: Int }

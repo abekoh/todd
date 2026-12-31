@@ -13,6 +13,7 @@ public struct AgentCommand: Equatable, Sendable {
 
     /// hookを同期フォルダに置くと、そこへ書き込める別の端末から、実行するコマンドを差し替えられてしまう。
     /// そのため、起動するたびに引数で渡す。引数なら、AIがさらに起動したAIにも引き継がれない。
+    /// 作業のAIには渡さない。オーナーが自分で開いたAIと同じく、`Integrations` で登録したhookを使う。
     init(_ tab: ChatTab, cli: String, paths: ToddPaths, workspace: Workspace? = nil, others: [Peer] = [], references: [Workspace] = []) {
         let hook = "\(Self.quoted(cli)) hook"
         let resumed = tab.hasConversation ? tab.session.flatMap { Self.isSession($0) ? $0 : nil } : nil
@@ -54,7 +55,7 @@ public struct AgentCommand: Equatable, Sendable {
             if !isRepository { options += ["-c", "project_root_markers=[]"] }
             if let model { options += ["--model", model] }
             if let effort { options += ["-c", "model_reasoning_effort=\(Self.toml(effort))"] }
-            for event in ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"] {
+            for event in tab.kind == .work ? [] : ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"] {
                 options += ["-c", "hooks.\(event)=[{hooks=[{type=\"command\",command=\(Self.toml(hook))}]}]"]
             }
             if let resumed {
@@ -178,7 +179,7 @@ public struct AgentCommand: Equatable, Sendable {
             struct Matcher: Encodable { let hooks: [Hook] }
             struct Hook: Encodable { let type = "command", command: String }
             let permissions: Permissions
-            let hooks: [String: [Matcher]]
+            let hooks: [String: [Matcher]]?
         }
         let events = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "StopFailure"]
         let matcher = Settings.Matcher(hooks: [.init(command: hook)])
@@ -193,7 +194,8 @@ public struct AgentCommand: Equatable, Sendable {
         let allow = commands?.map { "Bash(todd \($0):*)" } ?? ["Bash(todd:*)"]
         // 作業は、必ず専用の作業場で行わせる。
         let deny = ["Bash(todd hook:*)"] + (tab.kind == .work ? [] : ["Edit", "Write", "NotebookEdit"])
-        let settings = Settings(permissions: .init(allow: allow, deny: deny), hooks: Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
+        let settings = Settings(permissions: .init(allow: allow, deny: deny),
+            hooks: tab.kind == .work ? nil : Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try! encoder.encode(settings), as: UTF8.self)

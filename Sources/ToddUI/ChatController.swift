@@ -5,7 +5,8 @@ import ToddCore
 /// チャットのタブと、そこで動くAIを管理する。
 ///
 /// タブの記録はDBにあり、CLIとAIのhookも書き換える。ここではその記録に合わせて、AIを端末のプラグインで起動し、止める。
-/// AIはプラグインの用意した端末で動くので、アプリを終了しても止まらない。画面には、選んだタブの端末だけをつなぐ。
+/// AIはプラグインの用意した端末で動くので、アプリを終了しても止まらない。画面には、選んだチャットの端末だけをつなぐ。
+/// 作業のAIは画面に出さず、状態だけを追って、止まったら知らせる。
 @MainActor
 @Observable
 final class ChatController {
@@ -20,7 +21,10 @@ final class ChatController {
         let isFromSettings: Bool
     }
 
+    /// 作業を含む、すべてのタブ
     private(set) var tabs: [ChatTab] = []
+    /// 作業場でオーナーが自分で開いたAI
+    private(set) var sessions: [AgentSession] = []
     private(set) var selection: String?
     /// AIが動いていないタブと、その理由
     private(set) var stopped: [String: String] = [:]
@@ -39,6 +43,8 @@ final class ChatController {
     /// 確認を待っている、端末のプラグインの切り替え
     var switchRequest: SwitchRequest?
 
+    /// 作業のAIが止まったことを、オーナーに知らせる。
+    @ObservationIgnored var notify: (WorkAlert) -> Void = { _ in }
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
     @ObservationIgnored var timelineReference: (String) -> String? = { _ in nil }
@@ -59,6 +65,7 @@ final class ChatController {
     /// 最後に接続を試みたときに選ばれていたプラグイン
     private var choice: TerminalSelection.Choice?
     @ObservationIgnored private var nextArrange = Date.distantPast
+    @ObservationIgnored private var attention = AttentionTracker()
     @ObservationIgnored private var arranged: [String: String] = [:]
     @ObservationIgnored private var lastFailure: String?
     /// 起動の途中のタブ
@@ -147,6 +154,7 @@ final class ChatController {
         runtime = nil
         openLabel = nil
         (agents, stopped, slowToStart, nextArrange, lastFailure) = ([:], [:], [], .distantPast, nil)
+        attention = AttentionTracker()
         for terminal in terminals.values { terminal.close() }
         terminals = [:]
     }
@@ -196,10 +204,9 @@ final class ChatController {
     private func reconcile() async throws {
         guard let runtime else { return }
         let store = store, changes = changes
-        var (current, agents, workspaces) = try await background {
-            let agents = try runtime.agents()
-            try runtime.updateWaiting(agents)
-            return (try store.tabs(), agents, try runtime.workspaces.all())
+        var (current, agents, workspaces, sessions) = try await background {
+            let agents = try runtime.refresh()
+            return (try store.tabs(), agents, try runtime.workspaces.all(), try store.sessions())
         }
         guard self.runtime != nil else { return }
         guard changes == self.changes else { return needsSync = true }
@@ -227,6 +234,7 @@ final class ChatController {
                 agents[tab.id] = nil
                 try await background { try runtime.terminate(tab.id) }
                 ended(tab.id, "AIが終了しました(\(agent.exitCode.map { "終了コード \($0)" } ?? "強制終了"))")
+                if tab.kind == .work, agent.hasCrashed, attention.isReady { notify(WorkAlert(tab, .failed)) }
             } else if stopped[tab.id] == nil {
                 if self.agents[tab.id] != nil {
                     ended(tab.id, "AIの端末がなくなりました")
@@ -243,11 +251,33 @@ final class ChatController {
         if agents != self.agents { self.agents = agents }
         if workspaces != self.workspaces { self.workspaces = workspaces }
         if current != tabs { tabs = current }
-        if let requested = current.last(where: \.wantsFocus) { selection = requested.id }
-        for tab in current where tab.wantsFocus { try await background { try store.clearFocusRequest(tab.id) } }
-        if !current.contains(where: { $0.id == selection }) { selection = current.first?.id }
+        announce(current, agents, sessions)
+        let gone = sessions.filter { $0.isOver }
+        if !gone.isEmpty {
+            try await background { try runtime.forget(gone) }
+            sessions.removeAll { $0.isOver }
+        }
+        if sessions != self.sessions { self.sessions = sessions }
+        if let requested = current.last(where: { $0.wantsFocus && $0.kind != .work }) { selection = requested.id }
+        // 作業は、AIが動き出してから外のアプリで開く。始められなかったら、理由を詳細に出すだけにする。
+        for tab in current where tab.wantsFocus && (tab.kind != .work || agents[tab.id] != nil || stopped[tab.id] != nil) {
+            try await background { try store.clearFocusRequest(tab.id) }
+            if tab.kind == .work, agents[tab.id] != nil, openLabel != nil { openOutside(tab.id) }
+        }
+        if !chats.contains(where: { $0.id == selection }) { selection = chats.first?.id }
         attachSelected()
         await arrange(runtime)
+    }
+
+    private func announce(_ tabs: [ChatTab], _ agents: [String: RunningAgent], _ sessions: [AgentSession]) {
+        let works = tabs.filter { $0.kind == .work && !$0.wantsClose }
+        let observations = works.compactMap { tab in
+            agents[tab.id].map { AttentionTracker.Observation(tab, $0, isStuck: isWaitingToStart(tab)) }
+        } + sessions.filter { !$0.isOver || $0.hasCrashed }.map { AttentionTracker.Observation($0) }
+        for (id, attention) in attention.update(observations) {
+            if let tab = works.first(where: { $0.id == id }) { notify(WorkAlert(tab, attention)) }
+            if let session = sessions.first(where: { $0.id == id }) { notify(WorkAlert(session, attention)) }
+        }
     }
 
     /// 外のアプリが後から起動されることもあるので、変わらなくても、間を置いて並べ直す。表示の補助なので、失敗は知らせない。
@@ -272,6 +302,7 @@ final class ChatController {
             do {
                 let agent = try await background { try runtime.launch(tab, size: size) }
                 agents[tab.id] = agent
+                attention.forget(tab.id)
                 if let notice = agent.notice { reportError(ToddError(.failed, notice)) }
                 watchStartup(tab.id, agent.id)
             } catch {
@@ -285,7 +316,7 @@ final class ChatController {
 
     /// 選んだタブの端末を画面につなぐ。
     private func attachSelected() {
-        guard let id = selection, terminals[id] == nil, let agent = agents[id], agent.isLive,
+        guard let id = selection, terminals[id] == nil, selectedTab?.kind != .work, let agent = agents[id], agent.isLive,
               let runtime, let executable = agent.attach.first else { return }
         terminals[id] = ChatTerminal(
             executable: executable, arguments: Array(agent.attach.dropFirst()), environment: runtime.environment, folder: paths.dataRoot,
@@ -335,7 +366,7 @@ final class ChatController {
     func open(agent: ChatAgent) { update { try $0.open(agent: agent) } }
     func close(_ id: String) {
         // 書き終えた作成のタブは、見ている間は残す。閉じる操作をしたら、見終えたものとして扱う。
-        if id == selection { selection = tabs.first?.id }
+        if id == selection { selection = chats.first?.id }
         update { try $0.requestClose(id) }
     }
 
@@ -359,7 +390,31 @@ final class ChatController {
     /// 外のアプリで、タブの端末を開く。
     func openOutside(_ id: String) {
         guard let runtime else { return }
-        Task { do { try await background { try runtime.open(id) } } catch { reportError(error) } }
+        let session = sessions.first { $0.id == id }
+        Task {
+            do {
+                try await background { if let session { try runtime.open(session) } else { try runtime.open(id) } }
+            } catch {
+                reportError(error)
+            }
+        }
+    }
+
+    /// 作業のAIを止める。会話は残すので、あとで再開できる。
+    func halt(_ id: String) {
+        guard let runtime, launching.insert(id).inserted else { return }
+        Task {
+            do {
+                try await background { try runtime.halt(id) }
+                agents[id] = nil
+                stopped[id] = "AIを止めました"
+            } catch {
+                reportError(error)
+            }
+            launching.remove(id)
+            changes += 1
+            await sync()
+        }
     }
 
     /// 切り替えてよいかを、動いているAIを示して確かめる。
@@ -435,6 +490,9 @@ final class ChatController {
     }
     var terminalPlugin: String? { terminalChoice?.plugin }
 
+    /// 画面に端末を出すタブ。作業は含めない。
+    var chats: [ChatTab] { tabs.filter { $0.kind != .work } }
+
     var selectedTab: ChatTab? { tabs.first { $0.id == selection } }
 
     /// オーナーの答えを待っているか
@@ -451,6 +509,8 @@ final class ChatController {
     func workTab(of task: String, repository: String?) -> ChatTab? {
         tabs.last { $0.kind == .work && $0.task == task && $0.repository == repository && !$0.wantsClose }
     }
+
+    func sessions(of task: String, repository: String?) -> [AgentSession] { sessions.filter { $0.task == task && $0.repository == repository } }
 
     var draftStates: [String: DraftState] {
         var states: [String: DraftState] = [:]

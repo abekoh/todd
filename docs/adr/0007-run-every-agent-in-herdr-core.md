@@ -1,6 +1,6 @@
 # AIの端末はすべてherdr coreに置く
 
-> `hc` の呼び出しは、[ADR 0008](0008-terminal-tools-as-plugins.md) でプラグインに移した。
+> `hc` の呼び出しは、[ADR 0008](0008-terminal-tools-as-plugins.md) でプラグインに移した。作業の端末は、[ADR 0010](0010-hand-work-to-herdr-app.md) でTODDに表示しないことにした。
 
 [ADR 0006](0006-chat-in-app-workspaces-in-herdr.md) では、チャットをアプリの子プロセスとして動かし、作業場だけをherdrに置くと決めた。これを改め、チャットも作業も、herdr core(`hc`)の端末で動かす。TODDは `hc attach` で画面につなぐだけにする。
 

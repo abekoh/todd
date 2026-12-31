@@ -4,9 +4,31 @@
 
 現在は、[ロードマップ](docs/roadmap.md)のv0.1の機能をひととおり実装し、CLIと、タスクツリー、詳細、チャット、タイムライン、作業場、設定画面を備えたアプリを使える。保存先をクラウドストレージに置くと、Mac間で同期する。
 
-## ビルド
+## インストール
 
 macOS 27とXcode 27が必要になる。
+
+```sh
+scripts/install.sh
+```
+
+ビルドしたTODD.appを `/Applications` に入れて開く。更新するときも同じコマンドを使う。起動中のTODDは終了させて入れ替えるが、動いているAIは止めない。
+
+続けて、設定画面の「連携」で次のものを登録する。
+
+- **todd コマンド**: `~/.local/bin/todd` にリンクを作る。`~/.local/bin` にPATHを通しておく。
+- **Claude CodeとCodexのhook**: 作業のAIが止まったときの通知に使う。Codexでは、登録したあとに `/hooks` を開いて信頼する。
+- **.todd**: 作業場に置く目印を、Gitの対象から外す。
+
+CLIでの変更は、開いているアプリにすぐ反映される。
+
+```sh
+todd task add --title "UIを実装する" --group today
+todd task list
+todd --help
+```
+
+## 開発
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -14,15 +36,7 @@ scripts/build-app.sh
 swift test
 ```
 
-1行目は、`xcode-select` でXcodeを選択していれば要らない。
-
-`.build/TODD.app` ができるので、`/Applications` などに置いて開く。`todd` コマンドは `TODD.app/Contents/Helpers/todd` にあり、PATHの通った場所からシンボリックリンクを張ると使える。CLIでの変更は、開いているアプリにすぐ反映される。
-
-```sh
-todd task add --title "UIを実装する" --group today
-todd task list
-todd --help
-```
+1行目は、`xcode-select` でXcodeを選択していれば要らない。`.build/TODD.app` ができる。
 
 ## チャット
 
@@ -45,7 +59,7 @@ AIに守らせたいことは、データのフォルダの `instructions.md` �
 
 作業は、チャットではなく、タスクごとの作業場で別のAIが行う。始めるには、タスクの詳細で「Start」を押すか、常駐チャットで頼む。リポジトリは[ghq](https://github.com/x-motemen/ghq)で管理しているものから選び、1つのタスクで複数を使える。
 
-リポジトリを選ぶと、新しいブランチのworktreeを `~/worktrees/github.com/example/app/<ブランチ>` のような場所に作り、リポジトリごとに別のAIが作業する。選ばなければ、`~/workspaces/` にタスク用のフォルダを作る。AIが確認や質問で止まるとタブに手のマークが付き、ツリーではオーナー待ちになる。
+リポジトリを選ぶと、新しいブランチのworktreeを `~/worktrees/github.com/example/app/<ブランチ>` のような場所に作り、リポジトリごとに別のAIが作業する。選ばなければ、`~/workspaces/` にタスク用のフォルダを作る。AIの端末はHerdr.appで開く。確認や質問で止まるか、応答を終えると、macOSの通知が届き、ツリーではオーナー待ちになる。通知をクリックすると、その端末が開く。同じ作業場で自分で開いたAIからも届く。
 
 「タスク」メニューの「リポジトリの索引を更新」を実行すると、各リポジトリの概要と利用技術を `~/todd/repositories.yaml` にまとめる。AIはこの索引を読んで、タスクの作業場を提案する。要約のために、READMEなどの抜粋を、非公開のリポジトリの分もClaudeに送る。
 

@@ -54,4 +54,9 @@
 
 Codexでの作業は、起動の引数だけを確かめ、最後まで動かす確認はまだしていない。
 
+2026-12-31に、作業の端末の表示を外のアプリに移した([ADR 0010](adr/0010-hand-work-to-herdr-app.md))。同じ日に次のことを確かめた。
+
+- Claude Code 2.1.358では、質問(AskUserQuestion)も許可の確認も `PermissionRequest` のhookで届く。Stop hookで差し戻すと、進み具合を書いてから応答を終える。
+- Codex 0.180.0は、信頼の確認を省いた `codex exec` で、必要なhookを届け、Stop hookの差し戻しにも従う。対話画面ではまだ試していない。
+
 6段階目では、1台のMacに2台分のフォルダを作り、変更の取り込み、書き出し、競合の扱いを自動テストで確かめた。DropboxやOneDriveを通した、2台のMacでの同期はまだ試していない。

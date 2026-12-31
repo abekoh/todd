@@ -10,3 +10,4 @@ setup: herdr core(https://herdr.dev)をインストールしてください
 terminal:
   arrange: true
   openLabel: Herdrで開く
+  idVariable: HC_TERMINAL_ID

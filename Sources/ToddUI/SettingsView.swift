@@ -16,6 +16,7 @@ public struct SettingsView: View {
             Tab("種類", systemImage: "tag") { TypeSettings(model: model) }
             Tab("リポジトリ", systemImage: "externaldrive") { RepositorySettings(model: model) }
             Tab("プラグイン", systemImage: "puzzlepiece.extension") { PluginSettings(model: model) }
+            Tab("連携", systemImage: "link") { IntegrationSettings(model: model) }
             Tab("同期", systemImage: "arrow.triangle.2.circlepath") { SyncSettings(model: model) }
         }
         .frame(width: 580, height: 560)

@@ -14,6 +14,8 @@ struct HerdrCore {
         /// 終えた応答の数
         let turn: Int?
         let exitCode: Int?
+        /// 終わった理由。`kill` やHerdr.appの操作で止めると `killed` になる。
+        let reason: String?
     }
 
     struct Size: Codable { let cols: Int, rows: Int }

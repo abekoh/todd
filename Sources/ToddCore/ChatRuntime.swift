@@ -9,6 +9,8 @@ public struct RunningAgent: Equatable, Sendable {
     public let exitCode: Int?
     /// AIが伝えた状態。まだ分からなければ `nil`。
     public let state: State?
+    /// エラーや強制終了で、AIが自分から終わったか。オーナーが外のアプリで閉じたときは `false`。
+    public let hasCrashed: Bool
     /// 端末を画面に表示するコマンド
     public let attach: [String]
     /// 起動はできたが、オーナーに知らせたいこと
@@ -16,8 +18,9 @@ public struct RunningAgent: Equatable, Sendable {
 
     init(_ terminal: TerminalPlugin.Terminal, tab: ChatTab) {
         (id, isLive, exitCode, attach) = (terminal.id, terminal.isLive, terminal.exitCode, terminal.attach)
+        hasCrashed = !terminal.isLive && terminal.wasKilled != true && terminal.exitCode != 0
         // プラグインが状態を伝えなければ、hookの記録から判断する。
-        state = terminal.state ?? (tab.needsPermission ? .blocked : tab.isWorking ? .working : tab.hasConversation ? .done : nil)
+        state = terminal.state ?? tab.recordedState
     }
 }
 
@@ -127,16 +130,49 @@ public struct ChatRuntime: Sendable {
     public func close(_ tab: ChatTab) throws {
         try terminate(tab.id)
         try chats.remove(tab.id)
-        try clearWaiting([tab])
+        try clearWaiting(tab.task, [tab.verdict])
+    }
+
+    /// 作業のAIを止める。タブと会話は残すので、続きから再開できる。
+    public func halt(_ id: String) throws {
+        try exclusively {
+            try terminate(id)
+            try chats.processEnded(id)
+            guard let tab = try chats.tab(id) else { return }
+            try chats.record(nil as WaitingState?, for: id)
+            try clearWaiting(tab.task, [tab.verdict])
+        }
+    }
+
+    /// 作業のAIの状態を問い合わせ、タスクの待ち状態に反映する。
+    @discardableResult
+    public func refresh() throws -> [String: RunningAgent] {
+        try exclusively {
+            let agents = try agents()
+            try updateWaiting(agents)
+            return agents
+        }
+    }
+
+    /// 問い合わせている間にAIを止めると、止める前の状態を書き戻してしまうので、同時には行わない。
+    private func exclusively<T>(_ body: () throws -> T) throws -> T {
+        // プラグインの応答は20秒まで待つので、それより長くする。
+        try FileLock.withLock(at: tasks.paths.locks.appending(path: "agents.lock"), timeout: 25, body)
+    }
+
+    /// 終わったAIの記録を消す。異常終了したものは、オーナーが気付けるように待ち状態を残す。
+    public func forget(_ sessions: [AgentSession]) throws {
+        try chats.removeSessions(sessions.map(\.id))
+        for (task, sessions) in Dictionary(grouping: sessions.filter { !$0.hasCrashed }, by: \.task) { try clearWaiting(task, sessions.map(\.verdict)) }
     }
 
     /// 作業を続けるAIがいなくなるので、自動で付けた待ち状態を、残りのAIに合わせる。オーナーが直した値は残す。
-    private func clearWaiting(_ closed: [ChatTab]) throws {
-        guard let task = closed.first?.task, closed.allSatisfy({ $0.kind == .work }), let item = try tasks.snapshot()[task], !item.isDone else { return }
-        let rest = try chats.tabs().filter { tab in
-            tab.kind == .work && tab.task == task && !tab.wantsClose && !closed.contains { $0.id == tab.id }
-        }.map(\.verdict)
-        guard let before = Self.combine(rest + closed.map(\.verdict)), item.waiting == before else { return }
+    /// 止めたAIの記録は、先に消すか、判定を消しておく。
+    private func clearWaiting(_ task: String?, _ closed: [WaitingState?]) throws {
+        guard let task, let item = try tasks.snapshot()[task], !item.isDone else { return }
+        let rest = try chats.tabs().filter { $0.kind == .work && $0.task == task && !$0.wantsClose }.map(\.verdict)
+            + chats.sessions().filter { $0.task == task }.map(\.verdict)
+        guard let before = Self.combine(rest + closed), item.waiting == before else { return }
         try tasks.setWaiting(task, Self.combine(rest))
     }
 
@@ -182,6 +218,12 @@ public struct ChatRuntime: Sendable {
         try plugin().open(tab.id, in: Self.place(tab, tasks.snapshot(), repositories).group)
     }
 
+    /// オーナーが自分で開いたAIの端末を、外のアプリで開く。
+    public func open(_ session: AgentSession) throws {
+        guard let terminal = session.terminal else { throw ToddError(.failed, "このAIの端末は、TODDからは開けません") }
+        try plugin().open(terminal: terminal)
+    }
+
     // MARK: プラグインの切り替え
 
     /// 動いているAIの名前。切り替えの確認に使う。
@@ -215,20 +257,28 @@ public struct ChatRuntime: Sendable {
     ///
     /// AIが複数あれば、1つでも止まっていればオーナー待ちとする。
     /// 判定が前回と変わったときだけ書き換えるので、オーナーが直した値は、次に変わるまで残る。
-    public func updateWaiting(_ agents: [String: RunningAgent]) throws {
-        let tabs = try chats.tabs().filter { $0.kind == .work && !$0.wantsClose }
-        guard !tabs.isEmpty else { return }
+    func updateWaiting(_ agents: [String: RunningAgent]) throws {
+        struct Source { let id: String, task: String, last: WaitingState?, next: WaitingState?, isTab: Bool }
+        let sources = try chats.tabs().filter { $0.kind == .work && !$0.wantsClose }.compactMap { tab in
+            tab.task.map { Source(id: tab.id, task: $0, last: tab.verdict, next: Self.verdict(agents[tab.id], last: tab.verdict), isTab: true) }
+        } + chats.sessions().filter { !$0.isEnded }.map { session in
+            let next = session.hasCrashed ? (session.verdict == .ai ? .owner : nil) : Self.verdict(session.state)
+            return Source(id: session.id, task: session.task, last: session.verdict, next: next, isTab: false)
+        }
+        guard !sources.isEmpty else { return }
         let snapshot = try tasks.snapshot()
-        for (task, tabs) in Dictionary(grouping: tabs.filter { $0.task != nil }, by: { $0.task! }) {
+        for (task, sources) in Dictionary(grouping: sources, by: \.task) {
             // 完了を取り消したら、そのときの状態から判定し直す。
             let isOpen = snapshot[task]?.isDone == false
-            let verdicts = tabs.map { isOpen ? Self.verdict(agents[$0.id], last: $0.verdict) ?? $0.verdict : nil }
+            let verdicts = sources.map { isOpen ? $0.next ?? $0.last : nil }
             // 止まったままのAIがいても、別のAIが新しく止まったら知らせる。
-            let stopped = zip(tabs, verdicts).contains { $1 == .owner && $0.verdict != .owner }
-            if isOpen, let combined = Self.combine(verdicts), stopped || combined != Self.combine(tabs.map(\.verdict)) {
+            let stopped = zip(sources, verdicts).contains { $1 == .owner && $0.last != .owner }
+            if isOpen, let combined = Self.combine(verdicts), stopped || combined != Self.combine(sources.map(\.last)) {
                 try tasks.setWaiting(task, combined)
             }
-            for (tab, verdict) in zip(tabs, verdicts) where verdict != tab.verdict { try chats.record(verdict, for: tab.id) }
+            for (source, verdict) in zip(sources, verdicts) where verdict != source.last {
+                if source.isTab { try chats.record(verdict, for: source.id) } else { try chats.record(verdict, forSession: source.id) }
+            }
         }
     }
 
@@ -238,7 +288,11 @@ public struct ChatRuntime: Sendable {
 
     static func verdict(_ agent: RunningAgent?, last: WaitingState?) -> WaitingState? {
         guard let agent, agent.isLive else { return last == .ai ? .owner : nil }
-        return switch agent.state {
+        return verdict(agent.state)
+    }
+
+    static func verdict(_ state: RunningAgent.State?) -> WaitingState? {
+        switch state {
         case .working: .ai
         case .blocked, .done: .owner
         case .idle, nil: nil
@@ -253,6 +307,10 @@ public struct ChatRuntime: Sendable {
         guard !tabs.contains(where: { agents[$0.id]?.isLive == true && agents[$0.id]?.state == .working }) else {
             throw ToddError(.failed, "AIが作業中です。止めてから片付けてください")
         }
+        let sessions = try chats.sessions().filter { $0.task == task && !$0.isEnded }
+        guard !sessions.contains(where: { $0.state == .working && !$0.hasCrashed }) else {
+            throw ToddError(.failed, "この作業場で開いたAIが作業中です。止めてから片付けてください")
+        }
         try workspaces.requireClean(task)
         for tab in tabs {
             // 先にタブを閉じる扱いにして、アプリがAIの終了と誤って表示しないようにする。
@@ -261,6 +319,8 @@ public struct ChatRuntime: Sendable {
         }
         try workspaces.remove(task)
         _ = try? tasks.addLog(task, from: "TODD", "作業場を片付けた")
-        try clearWaiting(tabs)
+        // 作業場がなくなるので、オーナーが開いたAIの状況も追わない。
+        try chats.removeSessions(sessions.map(\.id))
+        try clearWaiting(task, tabs.map(\.verdict) + sessions.map(\.verdict))
     }
 }

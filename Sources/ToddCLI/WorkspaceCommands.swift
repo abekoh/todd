@@ -93,13 +93,13 @@ struct WorkspaceCommand: ParsableCommand {
                 targets = names.isEmpty ? [nil] : names
             }
             let agent = try agent ?? store.configuration().agent
-            let tabs = try targets.map { TabOutput(try chats.startWork(id, repository: $0, agent: agent, model: model, effort: effort)) }
+            let tabs = try targets.map { TabOutput(try chats.startWork(id, repository: $0, agent: agent, model: model, effort: effort, focus: false)) }
             try output.write(tabs, text: tabs.map(\.line).joined(separator: "\n"))
         }
     }
 
     struct Open: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "作業のタブを前面に出す")
+        static let configuration = CommandConfiguration(abstract: "作業のAIの端末を、外のアプリ(Herdr.appなど)で開く")
         @Argument(help: "タスク") var task: String
         @Option(help: "リポジトリ。省略すると、最後に始めたもの") var repository: String?
 
@@ -183,6 +183,17 @@ struct RepositoryCommand: ParsableCommand {
 
 extension Context {
     var workspaces: Workspaces { Workspaces(tasks: store, environment: ProcessInfo.processInfo.environment) }
+    /// 進み具合を書いた時点の、作業場の内容を覚える。書き込みは済んでいるので、失敗しても知らせるだけにする。
+    func reported(_ task: String) {
+        let environment = ProcessInfo.processInfo.environment
+        do {
+            try WorkReports(tasks: store, chats: ChatStore(paths: store.paths), environment: environment)
+                .reported(task, tab: environment["TODD_TAB_ID"], folder: FileManager.default.currentDirectoryPath)
+        } catch {
+            Output.standardError("作業場の内容を記録できませんでした: \(error)")
+        }
+    }
+
     var index: RepositoryIndex { RepositoryIndex(paths: store.paths, environment: ProcessInfo.processInfo.environment) }
 
     func runtime(_ chats: ChatStore) -> ChatRuntime {

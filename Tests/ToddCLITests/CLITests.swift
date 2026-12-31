@@ -183,6 +183,21 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
     }
 
+    @Test func registeredHookIsSilentOutsideWorkspaces() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        let input = #"{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/"}"#
+        for agent in ["claude", "codex"] {
+            let result = try todd.run("hook", "--agent", agent, input: input)
+            #expect(result.status == 0 && result.output.isEmpty && result.error.isEmpty)
+        }
+        // 読めない入力でも、AIの作業は止めない。
+        #expect(try todd.run("hook", "--agent", "claude", input: "{").status == 0)
+        try todd.addTab("work", "work", task: id)
+        #expect(try todd.run("hook", "--agent", "codex", input: input, tab: "work").output.isEmpty)
+        #expect(try todd.run("task", "log", id, "--body-file", "-", input: "書いた", tab: "work").error.isEmpty)
+    }
+
     @Test func recordsWorkspaces() throws {
         let todd = CommandLineTool()
         try FileManager.default.createDirectory(at: todd.root.appending(path: "src/example.com/me/app/.git"), withIntermediateDirectories: true)

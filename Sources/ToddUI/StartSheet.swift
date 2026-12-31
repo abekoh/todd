@@ -34,6 +34,7 @@ struct StartSheet: View {
     @State private var options = AgentOptions()
     /// 取得してよいか確認しているリポジトリ
     @State private var cloning: String?
+    @State private var integrations: IntegrationStatus
     @Environment(\.dismiss) private var dismiss
     private var repositories: RepositoryController { model.repositories }
 
@@ -53,6 +54,7 @@ struct StartSheet: View {
                 repositoryRows
             }
             AgentPickers(options: $options)
+            hookWarning
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -71,6 +73,7 @@ struct StartSheet: View {
         .frame(width: 580)
         .onAppear { (usesFolder, rows, options.agent) = (request.usesFolder, request.rows, request.agent) }
         .task { await repositories.load() }
+        .task { await integrations.load() }
         .alert(
             "リポジトリを取得しますか?", isPresented: Binding { cloning != nil } set: { if !$0 { cloning = nil } },
             presenting: cloning.map { ($0, repositories.url(of: $0)) }
@@ -79,6 +82,32 @@ struct StartSheet: View {
             Button("キャンセル", role: .cancel) {}
         } message: { _, url in
             Text("次のURLから、ghqのフォルダに取得します。\n\n\(url)")
+        }
+    }
+
+    init(model: AppModel, request: StartRequest) {
+        (self.model, self.request) = (model, request)
+        _integrations = State(initialValue: IntegrationStatus(model))
+    }
+
+    /// hookがなくても作業はできるが、停止の知らせと会話の再開が働かない。
+    @ViewBuilder private var hookWarning: some View {
+        let needed: [Integrations.Item] = [.command, options.agent == .claude ? .claude : .codex] + (usesFolder ? [] : [.ignore])
+        let missing = needed.filter { integrations.states[$0].map { $0 != .registered } ?? false }
+        if !missing.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(missing == [.ignore]
+                    ? "作業場に置く \(Integrations.markerName) が、Gitの対象から外れていません。このままでは、コミットに混ざることがあります。"
+                    : "\(options.agent.name)のhookが未登録です。このままでは、AIが止まっても通知が届かないことがあり、会話も再開できません。", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("必要なものを登録") { Task { for item in missing { await integrations.change(item, isOn: true) } } }
+                    SettingsLink { Text("設定を開く…") }
+                }
+                .controlSize(.small)
+                if let error = integrations.error { Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            .font(.callout)
         }
     }
 
@@ -128,7 +157,7 @@ struct StartSheet: View {
 
     @ViewBuilder private func status(_ row: StartRequest.Row) -> some View {
         if row.isStarted {
-            Text("作業のタブがあります")
+            Text("すでに作業を始めています")
         } else if repositories.cloning.contains(row.repository) {
             HStack { ProgressView().controlSize(.small); Text("取得しています") }
         } else if repositories.isLoaded, repositories.error == nil, !repositories.isLocal(row.repository) {
