@@ -41,12 +41,14 @@
 | `todd task reopen <task>` | 完了の取り消し |
 | `todd task wait <task> ai\|others\|owner\|none` | 待ち状態の変更 |
 | `todd task link <task> --url U [--title T]` | Linksへの追加 |
+| `todd task attach <task> <file>...` | ファイルをコピーして添付し、Markdownのリンクを出力する。本文は変えない。AIのタブからは使えない |
 | `todd task delete <task>`、`todd task restore <task>` | ゴミ箱への移動と復元 |
 | `todd task purge <task> \| --all` | ゴミ箱から完全に消す。サブタスクも消し、作業場を片付ける。片付けられないタスクは残す。`--all` で残したものがあれば、理由を出して終了コード1にする |
 | `todd refresh [<task>]` | 状態の再チェック。ファイルを読み直し、作業のAIの状態を端末プラグインに問い合わせる |
 | `todd group list\|add\|rename\|move\|delete` | グループの操作 |
 | `todd type list\|add\|delete` | タスクの種類の操作 |
 | `todd daily show\|edit [DATE]` | Daily Note |
+| `todd daily attach <file>... [--date DATE]` | Daily Noteへの添付。日付の既定は今日。出力は `task attach` と同じ |
 | `todd timeline list [--plugin P] [--favorite] [--limit N]` | タイムラインの一覧。既定は100件まで |
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
 | `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |

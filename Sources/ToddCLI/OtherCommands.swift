@@ -162,7 +162,7 @@ struct TypeCommand: ParsableCommand {
 }
 
 struct Daily: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "Daily Note", subcommands: [Show.self, Edit.self])
+    static let configuration = CommandConfiguration(abstract: "Daily Note", subcommands: [Show.self, Edit.self, Attach.self])
 
     private struct Note: Encodable { let date: LocalDate, path: String, body: String }
 
@@ -194,6 +194,22 @@ struct Daily: ParsableCommand {
             let date = try date ?? store.snapshot().today
             try store.setDailyNote(date, to: try readInput(bodyFile), append: append)
             try Daily.write(date, store, output)
+        }
+    }
+
+    struct Attach: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "ファイルをコピーして添付し、Markdownのリンクを出力する",
+            discussion: "本文は変えません。出力されたリンクを、todd daily edit --append などで書き加えてください。"
+        )
+
+        @Argument(help: "添付するファイル") var files: [String]
+        @Option(help: "日付(YYYY-MM-DD)。省略すると今日") var date: LocalDate?
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let store = try Context().store
+            try AttachmentOutput.write(try store.attach(files.map(AttachmentOutput.url), to: .daily(try date ?? store.snapshot().today)), output)
         }
     }
 }

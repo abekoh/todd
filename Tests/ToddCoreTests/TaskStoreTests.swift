@@ -191,6 +191,17 @@ final class Fixture {
         #expect(throws: ToddError.self) { try store.restore(early.id) }
     }
 
+    @Test func purgingRemovesAttachments() throws {
+        let item = try store.add(title: "添付"), kept = try store.add(title: "残す")
+        let files = try [item, kept].map { try store.attach(png: Data("a".utf8), to: .task($0.id)) }
+        try store.delete(item.id)
+        try store.delete(kept.id)
+        try store.purge(item.id)
+        let folder = fixture.paths.trashedAttachments
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: item.id).path))
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "\(kept.id)/\(files[1].name)").path))
+    }
+
     @Test func tasksExpireSevenDaysAfterDeletion() throws {
         let item = try store.add(title: "期限"), unknown = try store.add(title: "日時なし"), broken = try store.add(title: "読めない日時")
         for id in [item.id, unknown.id, broken.id] { try store.delete(id) }
@@ -331,6 +342,131 @@ final class Fixture {
         try store.setDailyNote(date, to: "朝")
         try store.setDailyNote(date, to: "夕\n", append: true)
         #expect(try store.dailyNote(date) == "朝\n夕\n")
+    }
+}
+
+@Suite struct AttachmentTests {
+    let fixture: Fixture
+    var store: TaskStore { fixture.store }
+    var root: URL { fixture.paths.attachments }
+
+    init() throws { fixture = try Fixture() }
+
+    func source(_ name: String, _ text: String = "内容") throws -> URL {
+        let url = fixture.root.appending(path: "source/\(name)")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    /// リンクの宛先だけを取り出す。
+    func destination(_ attachment: ToddCore.Attachment) throws -> String {
+        String(try #require(attachment.link.firstMatch(of: /\]\(([^\s()]+)\)$/)).1)
+    }
+
+    @Test func copiesWithoutOverwriting() throws {
+        let id = try store.add(title: "a").id, file = try source("図 (1)#50%.txt", "1")
+        let first = try store.attach([file], to: .task(id))[0]
+        #expect(first.name == "図 (1)#50%.txt" && first.link == "[図 (1)#50%.txt](../attachments/\(id)/図%20%281%29%2350%25.txt)")
+        _ = try source("図 (1)#50%.txt", "2")
+        let second = try store.attach([file, file], to: .task(id))
+        #expect(second.map(\.name) == ["図 (1)#50%-2.txt", "図 (1)#50%-3.txt"])
+        #expect(try String(contentsOf: first.url, encoding: .utf8) == "1" && String(contentsOf: second[0].url, encoding: .utf8) == "2")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        for attachment in [first] + second {
+            #expect(try fixture.paths.attachment(at: destination(attachment)).lastPathComponent == attachment.name)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.paths.temporary.path).isEmpty)
+    }
+
+    @Test func refusesWhatCannotBeAttached() throws {
+        let id = try store.add(title: "a").id, file = try source("a.txt")
+        // 1つでも添付できなければ、ほかも添付しない。
+        for bad in [file.deletingLastPathComponent(), fixture.root.appending(path: "ない")] {
+            #expect(throws: ToddError.self) { try store.attach([file, bad], to: .task(id)) }
+        }
+        #expect(throws: ToddError.self) { try store.attach([file], to: .task("ない")) }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(throws: ToddError.self) { try ToddCore.Attachment.fileName("..") }
+        #expect(try ToddCore.Attachment.fileName("../a\nb") == "..-a-b")
+        // 添付のフォルダが外へのリンクに置き換えられていても、外には書かない。
+        let outside = fixture.root.appending(path: "outside", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appending(path: id), withDestinationURL: outside)
+        #expect(throws: ToddError.self) { try store.attach([file], to: .task(id)) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+    }
+
+    @Test func dailyNotesAndPastedImages() throws {
+        let target = ToddCore.Attachment.Target.daily(LocalDate("2026-12-12")!)
+        #expect(try store.attach([source("a.txt")], to: target)[0].link == "[a.txt](../attachments/2026-12-12/a.txt)")
+        #expect(try store.attach(png: Data([1]), to: target).name == "image-20261212-100000.png")
+        #expect(try store.attach(png: Data([2]), to: target).name == "image-20261212-100000-2.png")
+        #expect(try store.snapshot().allItems.isEmpty && store.problems().isEmpty)
+    }
+
+    @Test func followsDeletionAndRestoration() throws {
+        let parent = try store.add(title: "親"), child = try store.add(title: "子", to: .parent(parent.id))
+        let files = try [parent, child].map { try store.attach([source("a.txt", $0.title)], to: .task($0.id))[0] }
+        try store.delete(parent.id)
+        #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.url.path) })
+        #expect(try store.deletedTasks().count == 2)
+        // 削除したあとに同期で届いたファイルも、失わない。
+        let late = root.appending(path: parent.id)
+        try FileManager.default.createDirectory(at: late, withIntermediateDirectories: true)
+        try "遅れて届いた".write(to: late.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+        try store.restore(parent.id)
+        #expect(try String(contentsOf: files[1].url, encoding: .utf8) == "子")
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: late.path)) == ["a.txt", "a-2.txt"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.paths.trashedAttachments.path).isEmpty)
+    }
+
+    /// 置き換えられたリンクをたどって、外のファイルを動かさない。断ったら、タスクも元のまま残す。
+    @Test func deletionAndRestorationDoNotFollowLinks() throws {
+        let manager = FileManager.default, id = try store.add(title: "a").id
+        let outside = try source("keep.txt").deletingLastPathComponent()
+        for link in [fixture.paths.trash, root, root.appending(path: id), fixture.paths.trashedAttachments, fixture.paths.trashedAttachments.appending(path: id)] {
+            try manager.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.createSymbolicLink(at: link, withDestinationURL: outside)
+            #expect(throws: ToddError.self) { try store.delete(id) }
+            #expect(try store.snapshot()[id] != nil && store.deletedTasks().isEmpty)
+            try manager.removeItem(at: link)
+        }
+        try store.delete(id)
+        try? manager.removeItem(at: root)
+        try manager.createSymbolicLink(at: root, withDestinationURL: outside)
+        #expect(throws: ToddError.self) { try store.restore(id) }
+        #expect(try store.snapshot()[id] == nil && store.deletedTasks().count == 1)
+        #expect(try manager.contentsOfDirectory(atPath: outside.path) == ["keep.txt"])
+    }
+
+    @Test func opensOnlyFilesInsideTheFolder() throws {
+        let id = try store.add(title: "a").id, secret = try source("secret.txt")
+        _ = try store.attach([secret], to: .task(id))
+        let folder = root.appending(path: id)
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "link.txt"), withDestinationURL: secret)
+        let prefix = "../attachments/\(id)/"
+        #expect(try fixture.paths.attachment(at: prefix + "secret.txt").lastPathComponent == "secret.txt")
+        for bad in ["link.txt", "../../tasks/\(id).md", "%2E%2E/%2E%2E/tasks/\(id).md", "..%2F..%2Ftasks/\(id).md", "none.txt", "", "a%00b"] {
+            #expect(throws: ToddError.self, "\(bad)") { try fixture.paths.attachment(at: prefix + bad) }
+        }
+        #expect(throws: ToddError.self) { try fixture.paths.attachment(at: "/etc/hosts") }
+    }
+
+    @Test func doesNotRunPrograms() throws {
+        for name in ["a.txt", "a.png", "a.pdf", "a.csv", "a.xlsx", "a.zip", "名前だけ"] {
+            #expect(ToddCore.Attachment.opensDirectly(try source(name)), "\(name)")
+        }
+        for name in ["a.command", "a.SH", "a.py", "a.terminal", "a.webloc", "a.fileloc", "a.dmg", "a.pkg", "a.mobileconfig", "a.scpt", "a.jar", "a.pyw", "a.html", "a.svg", "a.webarchive", "a.xml", "a.unknown"] {
+            #expect(!ToddCore.Attachment.opensDirectly(try source(name)), "\(name)")
+        }
+        // 権限を保つので、拡張子のないプログラムは実行できるままコピーされる。写真などは、権限があっても開ける。
+        for (name, opens) in [("program", false), ("program.unknown", false), ("photo.png", true)] {
+            let url = try source(name)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            #expect(ToddCore.Attachment.opensDirectly(url) == opens, "\(name)")
+        }
     }
 }
 

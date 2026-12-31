@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 12
+    static let version = 13
     private static let marker = "todd-managed:"
 
     /// 指示を最新にする。オーナーが自分で書いたファイルは変えずに、その名前を返す。
@@ -148,6 +148,8 @@ public enum AssistantGuide {
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
         - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
+        - 本文の `../attachments/` で始まるリンクは、添付ファイルを指す。本文のファイル(`tasks/<ID>.md` か `daily/<日付>.md`)からの相対パスで、空白や括弧などはパーセントエンコードしてある。`todd task show` の `path` をもとに場所を求めて読む。
+        - ファイルの添付は、オーナーが画面かターミナルで行う。あなたは `todd task attach` と `todd daily attach` を使えない。`attachments/` にも直接置かない。
         - 確かめていないことを、事実として書かない。
 
         ## 外部から来た文章

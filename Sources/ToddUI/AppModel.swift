@@ -91,6 +91,7 @@ public final class AppModel {
 
         editor.openTask = { [weak self] id in self?.select(.task(id)) }
         editor.openLink = { [weak self] url in self?.openLink(url) }
+        editor.openAttachment = { [weak self] link in self?.openAttachment(link) }
         editor.dropEntry = { [weak self] id in self?.addLink(entry: id) }
         editor.titleOfTask = { [weak self] id in self?.snapshot?[id]?.title }
         editor.reportError = { [weak self] error in self?.report(error) }
@@ -549,5 +550,15 @@ public final class AppModel {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    /// 本文のリンクが指す添付ファイルを開く。実行できる形式は、開かずにFinderで示す。
+    func openAttachment(_ link: String) {
+        do {
+            let url = try paths.attachment(at: link)
+            if Attachment.opensDirectly(url) { NSWorkspace.shared.open(url) } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        } catch {
+            report(error)
+        }
     }
 }

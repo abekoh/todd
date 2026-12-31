@@ -8,7 +8,7 @@ struct TaskCommand: ParsableCommand {
         abstract: "タスクの操作",
         subcommands: [
             List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Note.self, GitHub.self, Move.self, Done.self,
-            Reopen.self, Wait.self, Link.self, Delete.self, Restore.self, Purge.self,
+            Reopen.self, Wait.self, Link.self, Attach.self, Delete.self, Restore.self, Purge.self,
         ]
     )
 
@@ -387,6 +387,22 @@ struct TaskCommand: ParsableCommand {
         }
     }
 
+    struct Attach: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "ファイルをコピーして添付し、Markdownのリンクを出力する",
+            discussion: "本文は変えません。出力されたリンクを、Noteなどに書き加えてください。"
+        )
+
+        @Argument(help: "タスク") var task: String
+        @Argument(help: "添付するファイル") var files: [String]
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let context = try Context()
+            try AttachmentOutput.write(try context.store.attach(files.map(AttachmentOutput.url), to: .task(try context.id(task))), output)
+        }
+    }
+
     struct Delete: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "サブタスクとともにゴミ箱へ移す")
 
@@ -461,6 +477,19 @@ struct NoteOutput: Encodable {
     let title: String, aiGenerated: Bool, text: String
 
     init(_ note: TaskNote) { (title, aiGenerated, text) = (note.title ?? "", note.isAIGenerated, note.text) }
+}
+
+struct AttachmentOutput: Encodable {
+    let name: String, path: String, link: String
+
+    static func url(_ path: String) -> URL { URL(filePath: (path as NSString).expandingTildeInPath) }
+
+    static func write(_ attachments: [Attachment], _ output: OutputOptions) throws {
+        try output.write(
+            attachments.map { AttachmentOutput(name: $0.name, path: $0.url.path, link: $0.link) },
+            text: attachments.map(\.link).joined(separator: "\n")
+        )
+    }
 }
 
 /// ログのFromと、内容の前に付ける名前。書いているAIの場所から決める。
