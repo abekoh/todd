@@ -332,7 +332,7 @@ final class TimelineCell: NSTableCellView, ThemedCell {
     private static let padding: CGFloat = 7
     private let texts = NSStackView()
     let icon = NSImageView()
-    private var isLogo = false
+    private var logo: NSImage?
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
     let summary = NSTextField(labelWithString: "")
@@ -378,7 +378,11 @@ final class TimelineCell: NSTableCellView, ThemedCell {
         title.textColor = textColor
         detail.textColor = secondaryTextColor
         summary.textColor = isExpanded ? textColor : secondaryTextColor
-        tint(icon, isLogo ? logoColor : secondaryTextColor)
+        if let logo {
+            // 選択中の行では、macOSが `contentTintColor` を使わずに画像を白くするので、色を付けた画像に替える。
+            icon.image = backgroundStyle == .emphasized ? logo.filled(with: logoColor) : logo
+        }
+        tint(icon, logo == nil ? secondaryTextColor : logoColor)
         star.contentTintColor = isFavorite ? .systemYellow : appearanceConfiguration.palette == nil ? .tertiaryLabelColor : secondaryTextColor
     }
 
@@ -407,8 +411,7 @@ final class TimelineCell: NSTableCellView, ThemedCell {
 
     func configure(_ entry: TimelineEntry, plugin: Plugin?, toggle: @escaping () -> Void) {
         self.toggle = toggle
-        let logo = plugin.flatMap(PluginIcon.logo)
-        isLogo = logo != nil
+        logo = plugin.flatMap(PluginIcon.logo)
         icon.image = logo ?? NSImage(systemSymbolName: plugin?.manifest.icon ?? "tray", accessibilityDescription: entry.plugin)
             ?? NSImage(systemSymbolName: "tray", accessibilityDescription: entry.plugin)
         let label = entry.isFavorite ? "お気に入りを外す" : "お気に入りにする"

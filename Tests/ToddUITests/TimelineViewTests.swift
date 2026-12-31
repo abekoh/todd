@@ -144,33 +144,36 @@ import Testing
         return try Plugin(folder: folder)
     }
 
-    /// ロゴは、配色の色で塗らずに黒か白で見せる。
+    /// ロゴは、配色の色で塗らずに黒か白で見せる。選択中の行では、文字の明るさに合わせる。
     @Test(arguments: ["github", "gmail"]) func showsLogosInBlackOrWhite(id: String) throws {
         let plugin = try bundled(id)
         let entry = TimelineEntry(
             id: "1", plugin: id, externalId: "1", occurredAt: Date(), title: "件名", summary: "抜粋", author: "octocat",
             url: nil, isFavorite: false, task: nil
         )
-        for (name, isDark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
+        for (name, isDark, isSelected) in [(NSAppearance.Name.aqua, false, false), (.darkAqua, true, false), (.aqua, false, true), (.darkAqua, true, true)] {
             let cell = TimelineCell()
             cell.appearance = NSAppearance(named: name)
             cell.appearanceConfiguration.theme = isDark ? .mocha : .latte
             cell.show(entry, isExpanded: false)
             cell.configure(entry, plugin: plugin) {}
+            cell.backgroundStyle = isSelected ? .emphasized : .normal
             cell.frame = NSRect(x: 0, y: 0, width: 280, height: 62)
             cell.layoutSubtreeIfNeeded()
             let icon = cell.icon
-            #expect(icon.image?.isTemplate == true && icon.image?.size == NSSize(width: 16, height: 16))
+            #expect(icon.image?.size == NSSize(width: 16, height: 16))
             let bitmap = try #require(icon.bitmapImageRepForCachingDisplay(in: icon.bounds))
             icon.cacheDisplay(in: icon.bounds, to: bitmap)
             let pixels = (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).compactMap { bitmap.colorAt(x: $0, y: y) } }
                 .filter { $0.alphaComponent > 0.95 }.compactMap { $0.usingColorSpace(.sRGB) }
             #expect(pixels.count > 50)
-            #expect(pixels.allSatisfy { isDark ? $0.redComponent > 0.95 : $0.redComponent < 0.05 })
+            // 選択中の行の文字は、latteでは明るく、mochaでは暗い。
+            let isWhite = isDark != isSelected
+            #expect(pixels.allSatisfy { isWhite ? $0.redComponent > 0.95 : $0.redComponent < 0.05 })
             if let path = ProcessInfo.processInfo.environment["LOGO_SNAPSHOT"] {
                 let whole = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
                 cell.cacheDisplay(in: cell.bounds, to: whole)
-                try whole.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(id)-\(isDark ? "dark" : "light").png"))
+                try whole.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(id)-\(isDark ? "dark" : "light")\(isSelected ? "-selected" : "").png"))
             }
         }
     }

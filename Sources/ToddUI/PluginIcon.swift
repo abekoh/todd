@@ -30,6 +30,20 @@ struct PluginIcon: View {
     }
 }
 
+extension NSImage {
+    /// 1色の画像を、指定した色で塗ったもの
+    func filled(with color: NSColor) -> NSImage {
+        let image = NSImage(size: size, flipped: false) { [self] rect in
+            draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        image.accessibilityDescription = accessibilityDescription
+        return image
+    }
+}
+
 extension NSColor {
     /// ロゴの色。ロゴの多くは着色を禁じているので、配色の色は使わず、背景の明るさに合わせて黒か白にする。
     static let logo = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black }
