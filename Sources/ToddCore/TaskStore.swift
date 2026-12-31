@@ -491,7 +491,9 @@ public final class TaskStore: Sendable {
             let snapshot = try snapshot()
             guard snapshot[id] != nil else { throw Self.missing(id) }
             let deletedAt = Timestamp.format(now(), timeZone: timeZone)
-            for target in snapshot.subtasks(of: id).map(\.id) + [id] {
+            let targets = snapshot.subtasks(of: id).map(\.id) + [id]
+            try targets.forEach(checkAttachmentFolders)
+            for target in targets {
                 var file = try file(target)
                 file.frontmatter[node: "deletedAt"] = YAMLMapping.plain(deletedAt)
                 try Files.write(Data(try file.serialized().utf8), to: paths.trashFile(target), temporary: paths.temporary)
@@ -524,6 +526,7 @@ public final class TaskStore: Sendable {
             let targets = trashed.filter {
                 $0.item.id == item.id || ($0.item.parent == item.id && $0.frontmatter["deletedAt"] == deletedAt)
             }
+            try targets.forEach { try checkAttachmentFolders(of: $0.item.id) }
             for var file in targets {
                 guard snapshot[file.item.id] == nil else {
                     throw ToddError(.failed, "同じIDのタスクがすでにあります: \(file.item.id)")
@@ -550,6 +553,17 @@ public final class TaskStore: Sendable {
                   let file = try? TaskFile(parsing: text), "\(file.item.id).md" == name
             else { return nil }
             return file
+        }
+    }
+
+    /// 同期フォルダは別の端末からも書き換えられる。添付のフォルダが別の場所へのリンクに置き換えられていたら、書き込みも移動もしない。
+    private func checkAttachmentFolders(of name: String) throws {
+        for folder in [paths.attachments, paths.trashedAttachments] {
+            for url in [folder, folder.appending(path: name)] {
+                // 属性は、リンクの先ではなくリンクそのものを調べる。
+                guard let type = try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType else { continue }
+                guard type == .typeDirectory else { throw ToddError(.failed, "添付のフォルダが、フォルダではないものに置き換えられています: \(url.path)") }
+            }
         }
     }
 
@@ -602,11 +616,8 @@ public final class TaskStore: Sendable {
         return try locked {
             if case .task(let id) = target, !manager.fileExists(atPath: paths.taskFile(id).path) { throw Self.missing(id) }
             let folder = paths.attachments.appending(path: target.folder, directoryHint: .isDirectory)
+            try checkAttachmentFolders(of: target.folder)
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            // 同期フォルダは別の端末からも書き換えられる。別の場所へのリンクに置き換えられていたら、そこには書かない。
-            guard let root = Files.realPath(paths.dataRoot), Files.realPath(folder) == "\(root)/attachments/\(target.folder)" else {
-                throw ToddError(.failed, "添付のフォルダが別の場所を指しているため、添付できません: \(folder.path)")
-            }
             var added: [Attachment] = []
             do {
                 for (index, name) in names.enumerated() {

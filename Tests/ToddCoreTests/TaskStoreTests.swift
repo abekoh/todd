@@ -370,6 +370,26 @@ final class Fixture {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.paths.trashedAttachments.path).isEmpty)
     }
 
+    /// 置き換えられたリンクをたどって、外のファイルを動かさない。断ったら、タスクも元のまま残す。
+    @Test func deletionAndRestorationDoNotFollowLinks() throws {
+        let manager = FileManager.default, id = try store.add(title: "a").id
+        let outside = try source("keep.txt").deletingLastPathComponent()
+        try manager.createDirectory(at: fixture.paths.trash, withIntermediateDirectories: true)
+        for link in [root, root.appending(path: id), fixture.paths.trashedAttachments, fixture.paths.trashedAttachments.appending(path: id)] {
+            try manager.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.createSymbolicLink(at: link, withDestinationURL: outside)
+            #expect(throws: ToddError.self) { try store.delete(id) }
+            #expect(try store.snapshot()[id] != nil && store.deletedTasks().isEmpty)
+            try manager.removeItem(at: link)
+        }
+        try store.delete(id)
+        try? manager.removeItem(at: root)
+        try manager.createSymbolicLink(at: root, withDestinationURL: outside)
+        #expect(throws: ToddError.self) { try store.restore(id) }
+        #expect(try store.snapshot()[id] == nil && store.deletedTasks().count == 1)
+        #expect(try manager.contentsOfDirectory(atPath: outside.path) == ["keep.txt"])
+    }
+
     @Test func opensOnlyFilesInsideTheFolder() throws {
         let id = try store.add(title: "a").id, secret = try source("secret.txt")
         _ = try store.attach([secret], to: .task(id))
@@ -384,10 +404,10 @@ final class Fixture {
     }
 
     @Test func doesNotRunPrograms() throws {
-        for name in ["a.txt", "a.png", "a.pdf", "a.csv", "a.xlsx", "a.zip", "a.unknown", "名前だけ"] {
+        for name in ["a.txt", "a.png", "a.pdf", "a.csv", "a.xlsx", "a.zip", "名前だけ"] {
             #expect(ToddCore.Attachment.opensDirectly(try source(name)), "\(name)")
         }
-        for name in ["a.command", "a.SH", "a.py", "a.terminal", "a.webloc", "a.fileloc", "a.dmg", "a.pkg", "a.mobileconfig", "a.scpt", "a.jar"] {
+        for name in ["a.command", "a.SH", "a.py", "a.terminal", "a.webloc", "a.fileloc", "a.dmg", "a.pkg", "a.mobileconfig", "a.scpt", "a.jar", "a.pyw", "a.html", "a.svg", "a.webarchive", "a.unknown"] {
             #expect(!ToddCore.Attachment.opensDirectly(try source(name)), "\(name)")
         }
         // 権限を保つので、拡張子のないプログラムは実行できるままコピーされる。写真などは、権限があっても開ける。

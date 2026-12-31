@@ -68,18 +68,23 @@ public struct Attachment: Equatable, Sendable {
     public static func opensDirectly(_ url: URL) -> Bool {
         if blockedExtensions.contains(url.pathExtension.lowercased()) { return false }
         guard let values = try? url.resourceValues(forKeys: [.contentTypeKey, .isExecutableKey]), let type = values.contentType else { return false }
-        // 拡張子で種類が決まらなければ、実行権限のあるファイルはターミナルで実行される。
-        if values.isExecutable == true, type.isDynamic || type == .data { return false }
+        // このMacで種類の分からない拡張子は、何が起きるか決められない。
+        if type.isDynamic { return false }
+        // 拡張子のないファイルは、実行権限があるとターミナルで実行される。
+        if values.isExecutable == true, type == .data { return false }
         return !blockedTypes.contains { type.conforms(to: $0) }
     }
 
     private static let blockedTypes: [UTType] = [
         .executable, .script, .application, .bundle, .package, .diskImage, .aliasFile, .symbolicLink, .internetLocation, .systemPreferencesPane,
+        // ブラウザーで開くと、中のスクリプトが動く。
+        .html, .svg, .webArchive,
     ]
     private static let blockedExtensions: Set<String> = [
-        "command", "tool", "terminal", "sh", "bash", "zsh", "csh", "ksh", "fish", "py", "pyc", "rb", "pl", "php", "js", "jse", "vbs", "ps1", "bat", "cmd", "exe",
+        "command", "tool", "terminal", "sh", "bash", "zsh", "csh", "ksh", "fish", "py", "pyc", "pyw", "pyz", "rb", "pl", "php", "js", "jse", "vbs", "ps1", "bat", "cmd", "exe",
         "scpt", "scptd", "applescript", "workflow", "action", "shortcut", "jar", "jnlp", "class", "app", "pkg", "mpkg", "dmg", "iso", "xip",
         "mobileconfig", "configprofile", "prefpane", "saver", "kext", "webloc", "inetloc", "fileloc", "afploc", "ftploc", "vncloc", "url",
+        "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "webarchive", "mht", "mhtml",
     ]
 }
 
