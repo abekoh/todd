@@ -45,7 +45,7 @@ struct TaskOutput: Encodable {
     let parent: String?
     let scheduledOn: LocalDate?
     let waiting: WaitingState?
-    let repository: String?
+    let workspaces: [TaskWorkspace]
     let registeredAt: Date
     let doneAt: Date?
     let doneOn: LocalDate?
@@ -62,7 +62,7 @@ struct TaskOutput: Encodable {
         parent = item.parent
         scheduledOn = item.scheduledOn
         waiting = item.waiting
-        repository = item.repository
+        workspaces = item.workspaces
         registeredAt = item.registeredAt
         doneAt = item.doneAt
         doneOn = snapshot.doneOn(item)
@@ -76,6 +76,10 @@ extension TaskItem {
         let state = waiting.map { " [\($0.label)]" } ?? ""
         return "\(id.suffix(8))  \(mark)\(title)\(state)"
     }
+}
+
+extension TaskWorkspace {
+    var line: String { [repository, branch.map { "(\($0))" }, worktree ?? folder].compactMap { $0 }.joined(separator: " ") }
 }
 
 extension WaitingState {
@@ -94,6 +98,8 @@ struct Context {
     init() throws {
         store = try TaskStore(paths: try ToddPaths.resolve())
     }
+
+    var repositories: GhqRepositories { GhqRepositories(paths: store.paths, environment: ProcessInfo.processInfo.environment) }
 
     func resolve(_ reference: String, _ snapshot: TaskSnapshot) throws -> TaskItem {
         guard reference == "current" else { return try snapshot.resolve(reference) }

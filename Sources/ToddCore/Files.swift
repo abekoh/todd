@@ -34,14 +34,19 @@ public struct ToddPaths: Sendable {
         localRoot.deletingLastPathComponent()
             .appending(path: "\(localRoot.lastPathComponent)-plugins", directoryHint: .isDirectory)
     }
-    /// リポジトリのないタスクの作業フォルダ
-    func workFolder(_ id: String) -> URL { dataRoot.appending(path: "work/\(id)", directoryHint: .isDirectory) }
-    /// 作業場のworktree。空白を含む場所では動かない開発ツールがあるので、既定ではホームの直下に置く。
-    var worktrees: URL {
+    /// 以前の版が使っていた、リポジトリのないタスクの作業フォルダ
+    func legacyWorkFolder(_ id: String) -> URL { dataRoot.appending(path: "work/\(id)", directoryHint: .isDirectory) }
+    /// worktreeを、ghqと同じ並びで置く場所。空白を含む場所では動かない開発ツールがあるので、既定ではホームの直下に置く。
+    var worktrees: URL { workRoot("worktrees") }
+    /// リポジトリのないタスクの作業フォルダを置く場所
+    var workspaces: URL { workRoot("workspaces") }
+    private func workRoot(_ name: String) -> URL {
         localRoot.standardizedFileURL.path == Self.standardLocalRoot.standardizedFileURL.path
-            ? .homeDirectory.appending(path: ".todd/worktrees", directoryHint: .isDirectory)
-            : localRoot.deletingLastPathComponent().appending(path: "\(localRoot.lastPathComponent)-worktrees", directoryHint: .isDirectory)
+            ? .homeDirectory.appending(path: name, directoryHint: .isDirectory)
+            : localRoot.deletingLastPathComponent().appending(path: "\(localRoot.lastPathComponent)-\(name)", directoryHint: .isDirectory)
     }
+    /// リポジトリの索引
+    public var repositories: URL { dataRoot.appending(path: "repositories.yaml") }
     var temporary: URL { localRoot.appending(path: "tmp", directoryHint: .isDirectory) }
 
     public func taskFile(_ id: String) -> URL { tasks.appending(path: "\(id).md") }

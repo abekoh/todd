@@ -19,15 +19,12 @@ public final class TaskStore: Sendable {
     public struct Edit: Sendable {
         public var title: String?
         public var type: String?
-        /// 空文字列なら設定を消す。
-        public var repository: String?
         /// 本文の全体。固定項目とメモを含む。
         public var body: String?
 
-        public init(title: String? = nil, type: String? = nil, repository: String? = nil, body: String? = nil) {
+        public init(title: String? = nil, type: String? = nil, body: String? = nil) {
             self.title = title
             self.type = type
-            self.repository = repository
             self.body = body
         }
     }
@@ -77,13 +74,14 @@ public final class TaskStore: Sendable {
     @discardableResult
     public func add(
         title: String, to destination: Destination = .group(.builtIn(.draft)),
-        type: String = TypeDefinition.other, repository: String? = nil, body: TaskBody = .template
+        type: String = TypeDefinition.other, workspaces: [TaskWorkspace] = [], body: TaskBody = .template
     ) throws -> TaskItem {
         let title = try Self.validTitle(title)
+        try TaskWorkspace.validate(workspaces)
         return try write { snapshot in
             var item = TaskItem(
                 id: UUIDv7.generate(at: now()), title: title, type: type, order: "a0",
-                repository: repository, registeredAt: now()
+                workspaces: workspaces, registeredAt: now()
             )
             let siblings = try place(&item, in: destination, snapshot)
             var file = TaskFile(item: item, body: body)
@@ -99,8 +97,35 @@ public final class TaskStore: Sendable {
         return try update(id) { file, _ in
             if let title { file.item.title = title }
             if let type = edit.type { file.item.type = type }
-            if let repository = edit.repository { file.item.repository = repository.isEmpty ? nil : repository }
             if let body = edit.body { file.body = TaskBody(body) }
+        }
+    }
+
+    /// 作業場の記録を変える。
+    @discardableResult
+    public func editWorkspaces(_ id: String, _ change: (inout [TaskWorkspace]) throws -> Void) throws -> TaskItem {
+        try update(id) { file, _ in
+            var workspaces = file.item.workspaces
+            try change(&workspaces)
+            guard workspaces != file.item.workspaces else { return }
+            try TaskWorkspace.validate(workspaces)
+            file.item.workspaces = workspaces
+        }
+    }
+
+    /// 作業場を加える。同じリポジトリがあれば、ブランチだけを変える。
+    @discardableResult
+    public func setWorkspace(_ id: String, repository: String, branch: String?) throws -> TaskItem {
+        try editWorkspaces(id) { workspaces in
+            guard let index = workspaces.firstIndex(where: { $0.repository == repository }) else {
+                return workspaces.append(TaskWorkspace(repository: repository, branch: branch))
+            }
+            guard let branch, branch != workspaces[index].branch else { return }
+            // 記録したworktreeと食い違わないようにする。
+            guard workspaces[index].worktree == nil else {
+                throw ToddError(.failed, "worktreeを作ったあとは、ブランチを変えられません: \(repository)")
+            }
+            workspaces[index].branch = branch
         }
     }
 
@@ -129,6 +154,25 @@ public final class TaskStore: Sendable {
             } else {
                 try file.body.setSection(section, to: content)
             }
+        }
+    }
+
+    /// 状況のうち、1つのリポジトリの行だけを書き換える。同時に動くAIが、互いの行を消さないようにするために使う。
+    @discardableResult
+    public func setStatus(_ id: String, of repository: String, to content: String) throws -> TaskItem {
+        let content = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty, !content.contains(where: \.isNewline) else {
+            throw ToddError(.invalidInput, "リポジトリごとの状況は、空でない1行で書いてください")
+        }
+        return try update(id) { file, _ in
+            let repositories = file.item.workspaces.repositories
+            guard repositories.contains(repository) else {
+                throw ToddError(.notFound, "このタスクの作業場にないリポジトリです: \(repository)")
+            }
+            let prefix = "- \(TaskWorkspace.label(of: repository, among: repositories)): "
+            var lines = (file.body.section(.situation) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }
+            if let index = lines.firstIndex(where: { $0.hasPrefix(prefix) }) { lines[index] = prefix + content } else { lines.append(prefix + content) }
+            try file.body.setSection(.situation, to: lines.joined(separator: "\n"))
         }
     }
 

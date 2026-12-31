@@ -13,7 +13,7 @@ struct Todd: ParsableCommand {
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
             Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self,
-            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, Refresh.self, Sync.self, Config.self, Doctor.self,
+            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, RepositoryCommand.self, Refresh.self, Sync.self, Config.self, Doctor.self,
         ]
     )
 }
@@ -52,14 +52,22 @@ enum Main {
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
         ]
         if tab != nil { allowed.append(TaskCommand.Section.self) }
-        if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, DraftCommand.Finish.self] }
+        if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
             throw ToddError(.invalidInput, "このタブのAIは、このコマンドを使えません")
         }
         // 書き込めるのは、このタブのタスクだけにする。
-        let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task
+        let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
         if let target, try Context().id(target) != tab?.task {
             throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
+        }
+        // 同じタスクで動くほかのAIが書いた内容を、消さないようにする。
+        if let command = command as? TaskCommand.Section, let tab, tab.kind == .work, let own = tab.repository, let task = tab.task,
+           try Context().store.snapshot()[task]?.workspaces.repositories.count ?? 0 > 1 {
+            let isOwnStatus = command.section == .situation && command.repository == own
+            guard isOwnStatus || (command.section == .log && command.append) else {
+                throw ToddError(.invalidInput, "リポジトリが複数あるタスクで書けるのは、状況の自分の行(--repository \(own))と、ログの追記(--append)だけです")
+            }
         }
     }
 

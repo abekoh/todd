@@ -29,7 +29,7 @@ final class ChatController {
     /// 作業場を片付けているタスク
     private(set) var cleaning: Set<String> = []
     /// タスクのIDごとの、このMacの作業場
-    private(set) var workspaces: [String: Workspace] = [:]
+    private(set) var workspaces: [String: [Workspace]] = [:]
     /// 起動してしばらくたっても、入力を受け付けていないタブ
     private(set) var slowToStart: Set<String> = []
     /// チャットを使えない理由
@@ -263,6 +263,7 @@ final class ChatController {
             do {
                 let agent = try await background { try runtime.launch(tab, size: size) }
                 agents[tab.id] = agent
+                if let notice = agent.notice { reportError(ToddError(.failed, notice)) }
                 watchStartup(tab.id, agent.id)
             } catch {
                 ended(tab.id, (error as? ToddError)?.message ?? error.localizedDescription)
@@ -338,11 +339,11 @@ final class ChatController {
     }
 
     /// 専用の作業場でAIに作業させる。
-    func startWork(_ task: String, agent: ChatAgent, model: String?, effort: String?) {
-        let stuck = workTab(of: task).flatMap { stopped[$0.id] == nil ? nil : $0.id }
+    func startWork(_ task: String, repository: String? = nil, agent: ChatAgent, model: String?, effort: String?) {
+        let stuck = workTab(of: task, repository: repository).flatMap { stopped[$0.id] == nil ? nil : $0.id }
         Task {
-            await attempt { try $0.startWork(task, agent: agent, model: model, effort: effort) }
-            if let stuck { reset(stuck, agent: agent) } else { await sync() }
+            await attempt { try $0.startWork(task, repository: repository, agent: agent, model: model, effort: effort) }
+            if let stuck { reset(stuck, agent: agent, options: (model, effort)) } else { await sync() }
         }
     }
 
@@ -393,7 +394,7 @@ final class ChatController {
     }
 
     /// 会話を最初からやり直す。
-    func reset(_ id: String, agent: ChatAgent) {
+    func reset(_ id: String, agent: ChatAgent, options: (model: String?, effort: String?)? = nil) {
         guard let runtime, launching.insert(id).inserted else { return }
         let store = store
         detach(id)
@@ -401,7 +402,7 @@ final class ChatController {
             do {
                 try await background {
                     try runtime.terminate(id)
-                    try store.reset(id, agent: agent)
+                    try store.reset(id, agent: agent, options: options)
                 }
                 agents[id] = nil
                 stopped[id] = nil
@@ -436,6 +437,11 @@ final class ChatController {
     }
 
     func workTab(of task: String) -> ChatTab? { tabs.last { $0.kind == .work && $0.task == task && !$0.wantsClose } }
+
+    /// 決まった作業場のタブ。リポジトリを使わないフォルダなら、`repository` は `nil`。
+    func workTab(of task: String, repository: String?) -> ChatTab? {
+        tabs.last { $0.kind == .work && $0.task == task && $0.repository == repository && !$0.wantsClose }
+    }
 
     var draftStates: [String: DraftState] {
         var states: [String: DraftState] = [:]

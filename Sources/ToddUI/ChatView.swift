@@ -21,9 +21,13 @@ struct ChatView: View {
                         .labelStyle(.iconOnly).buttonStyle(.borderless).help(label)
                 }
                 if chat.terminalPlugins.count > 1 { terminalMenu }
-                Button("チャットを追加", systemImage: "plus") { chat.open(agent: model.agent) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("チャットを追加")
-                    .disabled(chat.unavailable != nil)
+                Menu("チャットを追加", systemImage: "plus") {
+                    ForEach(ChatAgent.allCases, id: \.self) { agent in
+                        Button(agent == model.agent ? "\(agent.name)(既定)" : agent.name) { chat.open(agent: agent) }
+                    }
+                }
+                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("AIを選んでチャットを追加")
+                .disabled(chat.unavailable != nil)
             }
             .padding(.horizontal, 10)
             .frame(height: 36)
@@ -117,7 +121,7 @@ private struct TabButton: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .help(help)
         .contextMenu {
-            Button("新しい会話") { model.chat.reset(tab.id, agent: model.agent) }
+            Button("新しい会話") { model.chat.reset(tab.id, agent: model.agentForNewConversation(in: tab)) }
             if let label = model.chat.openLabel, model.chat.agents[tab.id] != nil {
                 Button(label) { model.chat.openOutside(tab.id) }
             }
@@ -156,7 +160,7 @@ private struct TabButton: View {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task ?? "")"
         case .grill: "Grill: \(task ?? "")"
-        case .work: "作業: \(task ?? "")"
+        case .work: "作業: \(task ?? "")\(tab.repository.map { " (\(TaskWorkspace.label(of: $0)))" } ?? "")"
         }
     }
 
@@ -180,14 +184,14 @@ private struct StoppedView: View {
                 if tab.kind == .draft, let task = tab.task {
                     Button("作成をやり直す") { model.chat.startDraft(task, agent: model.agent) }
                 }
-                if tab.kind == .work, let item = tab.task.flatMap({ model.snapshot?[$0] }), model.chat.workspaces[item.id] == nil {
-                    Button("場所を選ぶ") { model.requestStart(item) }
+                if tab.kind == .work, let item = tab.task.flatMap({ model.snapshot?[$0] }), model.chat.workspaces[item.id]?.contains(where: { $0.repository == tab.repository }) != true {
+                    Button("場所を選ぶ") { model.requestStart(item, only: .some(tab.repository)) }
                 }
                 if tab.hasConversation {
                     Button("会話を再開") { model.chat.resume(tab.id) }
                 }
                 if tab.kind != .draft {
-                    Button("新しい会話") { model.chat.reset(tab.id, agent: model.agent) }
+                    Button("新しい会話") { model.chat.reset(tab.id, agent: model.agentForNewConversation(in: tab)) }
                 }
             }
         }

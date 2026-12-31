@@ -22,24 +22,32 @@ struct CommandLineTool: ~Copyable {
     }
 
     /// アプリの代わりに、タブの記録を作る。
-    func addTab(_ id: String, _ kind: String, task: String? = nil) throws {
+    func addTab(_ id: String, _ kind: String, task: String? = nil, repository: String? = nil) throws {
         _ = try run("chat", "list")
         let sqlite = Process()
         sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
         sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
-            "INSERT INTO chat_tabs (id, kind, agent, folder, task) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"));"]
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"));"]
         try sqlite.run()
         sqlite.waitUntilExit()
         try #require(sqlite.terminationStatus == 0)
     }
 
     func run(_ arguments: [String], input: String = "", tab: String? = nil) throws -> Result {
+        // オーナーのリポジトリに触れない `ghq` を置く。
+        let ghq = root.appending(path: "bin/ghq"), source = root.appending(path: "src").path
+        if !FileManager.default.fileExists(atPath: ghq.path) {
+            try FileManager.default.createDirectory(at: ghq.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "#!/bin/sh\nif [ \"$1\" = root ]; then echo '\(source)'; else find '\(source)' -maxdepth 4 -name .git 2>/dev/null | sed 's,/.git$,,'; fi\n"
+                .write(to: ghq, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ghq.path)
+        }
         let process = Process()
         process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appending(path: "todd")
         process.arguments = arguments
         process.environment = [
             "TODD_DATA_DIR": root.appending(path: "data").path, "TODD_LOCAL_DIR": root.appending(path: "local").path,
-            "PATH": "/usr/bin:/bin", "HOME": root.path,
+            "PATH": "\(root.path)/bin:/usr/bin:/bin", "HOME": root.path,
         ]
         process.environment?["TODD_TAB_ID"] = tab
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -159,6 +167,32 @@ struct CommandLineTool: ~Copyable {
         // 記録のないタブには、狭い方の制限をかける。
         #expect(try todd.run("task", "section", id, "状況", "--body-file", "-", input: "b", tab: "unknown").status == 2)
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
+    }
+
+    @Test func recordsWorkspaces() throws {
+        let todd = CommandLineTool()
+        try FileManager.default.createDirectory(at: todd.root.appending(path: "src/example.com/me/app/.git"), withIntermediateDirectories: true)
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--repository", "app", "--json").object()["id"] as? String)
+        let other = try #require(try todd.run("task", "add", "--title", "b", "--json").object()["id"] as? String)
+        let web = "example.com/me/web"
+        try todd.addTab("draft", "draft", task: id)
+        #expect(try todd.run("repository", "list", "--json", tab: "draft").array().map { $0["repository"] as? String } == ["example.com/me/app"])
+        #expect(try todd.run("workspace", "set", id, "--repository", web, "--branch", "login", tab: "draft").status == 0)
+        #expect(try todd.run("workspace", "set", other, "--repository", web, tab: "draft").status == 2)
+        #expect(try todd.run("workspace", "set", id, "--repository", "none").status == 3)
+        #expect(try todd.run("repository", "refresh", tab: "draft").status == 2)
+        let task = try #require(try todd.run("task", "show", id, "--json").object()["task"] as? [String: Any])
+        #expect((task["workspaces"] as? [[String: String]]) == [["repository": "example.com/me/app"], ["repository": web, "branch": "login"]])
+
+        // リポジトリが複数あれば、作業のAIは、自分の行とログの追記しか書けない。
+        try todd.addTab("work", "work", task: id, repository: web)
+        func write(_ arguments: String...) throws -> Int32 {
+            try todd.run(["task", "section", id] + arguments + ["--body-file", "-"], input: "x", tab: "work").status
+        }
+        #expect(try write("状況", "--repository", web) == 0 && write("ログ", "--append") == 0)
+        #expect(try write("状況") == 2 && write("ログ") == 2 && write("Next Action") == 2 && write("状況", "--repository", "example.com/me/app") == 2)
+        #expect(try todd.run("workspace", "unset", id, "--repository", "web").status == 0)
+        #expect(try write("Next Action") == 0)
     }
 
     @Test func workspacesNeedTheApp() throws {

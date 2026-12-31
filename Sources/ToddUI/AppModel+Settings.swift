@@ -40,7 +40,7 @@ extension AppModel {
     }
 
     func requiredCommands(in environment: [String: String]) -> [RequiredCommand] {
-        var commands = [("claude", "Claude Codeのチャットと作業"), ("codex", "Codexのチャットと作業"), ("git", "リポジトリでの作業")]
+        var commands = [("claude", "Claude Codeのチャットと作業"), ("codex", "Codexのチャットと作業"), ("git", "リポジトリでの作業"), ("ghq", "リポジトリの一覧と取得")]
         for plugin in timeline.catalog.timeline + chat.terminalPlugins {
             for name in plugin.manifest.requires ?? [] where !commands.contains(where: { $0.0 == name }) {
                 commands.append((name, "\(plugin.name)プラグイン"))

@@ -93,9 +93,9 @@ import Testing
         let cli = "/Applications/It's TODD.app/todd"
         var tab = try chats.startDraft("task", agent: .claude, request: "-- \"引用\"\n2行目")
         var arguments = AgentCommand(tab, cli: cli, paths: paths).arguments
-        #expect(arguments[0...3] == ["--model", "sonnet", "--effort", "low"])
-        arguments.removeFirst(4)
         #expect(arguments[0] == "--settings")
+        #expect(arguments[2...5] == ["--model", "sonnet", "--effort", "low"])
+        arguments.removeSubrange(2...5)
         #expect(arguments[2...5] == ["--setting-sources", "user", "--plugin-dir", paths.claudePlugin.path])
         #expect(arguments[6...7] == ["--append-system-prompt", AssistantGuide.instructions])
         #expect(arguments[8] == "--session-id" && arguments[9] == tab.session)

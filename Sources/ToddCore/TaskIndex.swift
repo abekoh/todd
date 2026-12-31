@@ -25,7 +25,7 @@ public struct FileProblem: Codable, Equatable, Sendable {
 /// Markdownから作る索引。失われても、ファイルから作り直せる。
 final class TaskIndex: Sendable {
     /// テーブルの構成か読み取り方を変えたら増やす。古い索引は作り直される。
-    private static let version = 1
+    private static let version = 2
 
     private let queue: DatabaseQueue
     private let folder: URL
@@ -78,7 +78,7 @@ final class TaskIndex: Sendable {
                 scheduledOn TEXT,
                 "order" TEXT NOT NULL,
                 waiting TEXT,
-                repository TEXT,
+                workspaces TEXT NOT NULL,
                 registeredAt DATETIME NOT NULL,
                 doneAt DATETIME
             );

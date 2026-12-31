@@ -1,113 +1,181 @@
-import AppKit
 import SwiftUI
 import ToddCore
 
 struct StartRequest: Identifiable {
+    struct Row: Identifiable, Equatable {
+        let repository: String
+        var branch = ""
+        var isChecked = true
+        /// すでにあるworktree。ブランチは変えられない。
+        var worktree: String?
+        /// ほかのMacなどで作った記録があり、同じブランチで作り直すか
+        var isBranchFixed = false
+        /// AIがすでに作業しているか
+        var isStarted = false
+        var id: String { repository }
+    }
+
     let item: TaskItem
-    /// 最初に入れておくリポジトリ。タスクか親タスクに書かれていて、オーナーがこのMacで使ったことのある場所
-    let repository: String?
-    /// タスクに書かれているが、このMacではまだ使っていない場所。AIや別の端末が書いた可能性があるので、欄には入れない。
-    var suggestion: String?
-    /// すでにある作業場。場所は選び直せない。
-    var workspace: Workspace?
+    var rows: [Row]
+    /// すでにある、タスク用のフォルダ
+    var folder: String?
+    var usesFolder: Bool
+    /// 初めに選んでおくAI
+    var agent: ChatAgent
     var id: String { item.id }
 }
 
-/// 作業場を作る前に、使うリポジトリをオーナーに確かめる。
+/// 作業場を作る前に、使うリポジトリとブランチをオーナーに確かめる。
 struct StartSheet: View {
     let model: AppModel
     let request: StartRequest
-    @State private var usesRepository = true
-    @State private var path = ""
-    @State private var modelName = AgentCommand.defaultModel
-    @State private var effort = AgentCommand.defaultEffort
+    @State private var usesFolder = false
+    @State private var rows: [StartRequest.Row] = []
+    @State private var agent = ChatAgent.claude
+    /// `nil` なら、Claude Codeの設定に従う。
+    @State private var modelName: String?
+    @State private var effort: String?
+    /// 取得してよいか確認しているリポジトリ
+    @State private var cloning: String?
     @Environment(\.dismiss) private var dismiss
+    private var repositories: RepositoryController { model.repositories }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("「\(request.item.title)」の作業を始める").font(.headline)
-            if let workspace = request.workspace {
-                Text("前の作業場を使います: \(RepositoryApprovals.abbreviate(workspace.path))")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                location
+            Picker("作業する場所", selection: $usesFolder) {
+                Text("Gitリポジトリのworktree").tag(false)
+                Text("タスク用のフォルダ").tag(true)
             }
-            if model.agent == .claude { modelPickers }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            if usesFolder {
+                note(request.folder.map { "前のフォルダを使います: \(LocalPath.abbreviate($0))" }
+                    ?? "~/workspaces にタスク用のフォルダを作り、\(agent.name)に作業を依頼します。")
+            } else {
+                repositoryRows
+            }
+            agentPickers
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Start") {
-                    let isClaude = model.agent == .claude
+                    let isClaude = agent == .claude
                     model.startWork(
-                        request.item, repository: usesRepository ? path : nil, model: isClaude ? modelName : nil, effort: isClaude ? effort : nil
+                        request.item, repositories: usesFolder ? nil : checked.map { ($0.repository, branch($0)) },
+                        agent: agent, model: isClaude ? modelName : nil, effort: isClaude ? effort : nil
                     )
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(request.workspace == nil && usesRepository && !isRepository)
+                .disabled(!canStart)
             }
         }
         .padding(20)
-        .frame(width: 520)
-        .onAppear { path = request.repository ?? "" }
+        .frame(width: 580)
+        .onAppear { (usesFolder, rows, agent) = (request.usesFolder, request.rows, request.agent) }
+        .task { await repositories.load() }
+        .alert(
+            "リポジトリを取得しますか?", isPresented: Binding { cloning != nil } set: { if !$0 { cloning = nil } },
+            presenting: cloning.map { ($0, repositories.url(of: $0)) }
+        ) { repository, url in
+            Button("取得") { Task { await repositories.clone(repository, from: url) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { _, url in
+            Text("次のURLから、ghqのフォルダに取得します。\n\n\(url)")
+        }
     }
 
-    @ViewBuilder private var location: some View {
-        Picker("作業する場所", selection: $usesRepository) {
-            Text("Gitリポジトリのworktree").tag(true)
-            Text("タスク用のフォルダ").tag(false)
-        }
-        .pickerStyle(.radioGroup)
-        .labelsHidden()
-        if usesRepository {
-            HStack {
-                TextField("リポジトリの場所", text: $path)
-                Button("選択…", action: choose)
-            }
-            if let suggestion = request.suggestion, path != suggestion {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("タスクに書かれている場所は、このMacではまだ使っていません", systemImage: "hand.raised.fill")
-                    HStack {
-                        Text(Plugin.visible(suggestion)).font(.callout.monospaced()).textSelection(.enabled).lineLimit(3)
-                        Button("この場所を使う") { path = suggestion }.controlSize(.small)
-                    }
+    private var checked: [StartRequest.Row] { rows.filter { $0.isChecked && !$0.isStarted } }
+    private func branch(_ row: StartRequest.Row) -> String? {
+        let branch = row.branch.trimmingCharacters(in: .whitespaces)
+        return row.isBranchFixed ? nil : branch.isEmpty ? TaskWorkspace.standardBranch(for: request.item.id) : branch
+    }
+    private func isValid(_ row: StartRequest.Row) -> Bool { branch(row).map(TaskWorkspace.isValid(branch:)) ?? true }
+    private var canStart: Bool {
+        usesFolder || (!checked.isEmpty && checked.allSatisfy { isValid($0) && repositories.isLocal($0.repository) })
+    }
+
+    @ViewBuilder private var repositoryRows: some View {
+        ForEach($rows) { $row in
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Toggle(isOn: $row.isChecked) { Text(row.repository).lineLimit(1).truncationMode(.middle) }
+                        .disabled(row.isStarted)
+                    Spacer()
+                    TextField("ブランチ", text: $row.branch, prompt: Text(TaskWorkspace.standardBranch(for: request.item.id)))
+                        .labelsHidden().frame(width: 200).disabled(row.isBranchFixed || row.isStarted)
+                        .help("新しく作るブランチの名前。同じ名前があれば、その続きから始める")
+                    Button("外す", systemImage: "minus.circle") { rows.removeAll { $0.id == row.id } }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("この一覧から外す")
+                        // 記録してあるものは、始めないならチェックを外すだけでよい。
+                        .disabled(request.rows.contains { $0.id == row.id && ($0.isBranchFixed || $0.isStarted) })
                 }
-                .font(.callout)
+                status(row).font(.callout).foregroundStyle(.secondary).padding(.leading, 20)
             }
-            if !path.isEmpty, !isRepository {
-                Label("Gitリポジトリが見つかりません", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+        }
+        Menu("リポジトリを追加", systemImage: "plus") {
+            ForEach(repositories.items.filter { item in !rows.contains { $0.id == item.id } }) { item in
+                Button(item.id) {
+                    // 1つの変更を複数のリポジトリで行うことが多いので、同じブランチ名を初めに入れる。
+                    rows.append(.init(repository: item.id, branch: rows.first?.branch ?? ""))
+                }
+                .help(item.entry.summary ?? "")
             }
-            Text("新しいブランチとworktreeを作り、\(model.agent.name)に作業を依頼します。リポジトリのhookと、リポジトリにあるAIの設定も使われます。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text("データのフォルダの中にタスク用のフォルダを作り、\(model.agent.name)に作業を依頼します。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .fixedSize()
+        if let error = repositories.error {
+            Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+        }
+        note("originの既定ブランチから新しいブランチとworktreeを作り、リポジトリごとに\(agent.name)を起動します。リポジトリのhookと、リポジトリにあるAIの設定も使われます。")
+    }
+
+    @ViewBuilder private func status(_ row: StartRequest.Row) -> some View {
+        if row.isStarted {
+            Text("作業のタブがあります")
+        } else if repositories.cloning.contains(row.repository) {
+            HStack { ProgressView().controlSize(.small); Text("取得しています") }
+        } else if repositories.isLoaded, repositories.error == nil, !repositories.isLocal(row.repository) {
+            HStack {
+                Label("このMacにありません", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Button("取得…") { cloning = row.repository }.controlSize(.small)
+            }
+        } else if !isValid(row) {
+            Label("ブランチの名前に使えない文字があります", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else if let worktree = row.worktree {
+            Text("前の作業場を使います: \(LocalPath.abbreviate(worktree))").lineLimit(1).truncationMode(.middle)
+        } else if row.isBranchFixed {
+            Text("このMacにworktreeがないため、同じブランチで作り直します")
+        } else if let summary = repositories.entry(row.repository)?.summary {
+            Text(summary).lineLimit(2)
         }
     }
 
-    private var modelPickers: some View {
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var agentPickers: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Picker("モデル", selection: $modelName) {
-                    ForEach(["haiku", "sonnet", "opus", "fable"], id: \.self) { Text($0.capitalized).tag($0) }
+                Picker("AI", selection: $agent) {
+                    ForEach(ChatAgent.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
-                Picker("effort", selection: $effort) {
-                    ForEach(AgentCommand.efforts, id: \.self) { Text($0).tag($0) }
+                if agent == .claude {
+                    Picker("モデル", selection: $modelName) {
+                        Text("既定").tag(String?.none)
+                        Divider()
+                        ForEach(["haiku", "sonnet", "opus", "fable"], id: \.self) { Text($0.capitalized).tag(Optional($0)) }
+                    }
+                    Picker("effort", selection: $effort) {
+                        Text("既定").tag(String?.none)
+                        Divider()
+                        ForEach(AgentCommand.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
                 }
             }
             .fixedSize()
-            Text("設計の判断が要る作業や、広い範囲を変える作業では、上げてください。").font(.callout).foregroundStyle(.secondary)
+            note(agent == .claude ? "「既定」では、Claude Codeの settings.json に従います。" : "モデルとeffortは、Codexの設定に従います。")
         }
-    }
-
-    private var isRepository: Bool { !path.isEmpty && RepositoryApprovals.isRepository(RepositoryApprovals.expand(path)) }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.prompt = "選択"
-        if isRepository { panel.directoryURL = URL(filePath: RepositoryApprovals.expand(path)) }
-        if panel.runModal() == .OK, let url = panel.url { path = RepositoryApprovals.abbreviate(url.path) }
     }
 }

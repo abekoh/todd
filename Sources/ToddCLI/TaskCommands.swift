@@ -101,7 +101,7 @@ struct TaskCommand: ParsableCommand {
         @Option(help: "グループの名前かID") var group: String?
         @Option(help: "サブタスクにする場合の親") var parent: String?
         @Option(help: "種類") var type: String = TypeDefinition.other
-        @Option(help: "作業対象のリポジトリ") var repository: String?
+        @Option(help: "作業対象のリポジトリ(github.com/example/app、または一意に決まる末尾)。複数回指定できる") var repository: [String] = []
         @Option(help: "本文の全体を読むファイル。- で標準入力") var bodyFile: String?
         @OptionGroup var output: OutputOptions
 
@@ -118,8 +118,9 @@ struct TaskCommand: ParsableCommand {
                 .group(try group.map { try context.group($0, snapshot) } ?? .builtIn(.draft))
             }
             context.warnIfUnknown(type: type, snapshot)
+            let repositories = try repository.map(context.repositories.resolve)
             let item = try context.store.add(
-                title: title, to: destination, type: type, repository: repository,
+                title: title, to: destination, type: type, workspaces: repositories.map { TaskWorkspace(repository: $0) },
                 body: try bodyFile.map { TaskBody(try readInput($0)) } ?? .template
             )
             try context.write(item, output)
@@ -135,12 +136,11 @@ struct TaskCommand: ParsableCommand {
         @Argument(help: "タスク") var task: String
         @Option(help: "タイトル") var title: String?
         @Option(help: "種類") var type: String?
-        @Option(help: "作業対象のリポジトリ。空文字列で消す") var repository: String?
         @Option(help: "本文の全体を読むファイル。- で標準入力") var bodyFile: String?
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            if title == nil, type == nil, repository == nil, bodyFile == nil {
+            if title == nil, type == nil, bodyFile == nil {
                 throw ValidationError("変更する項目を指定してください")
             }
         }
@@ -151,7 +151,7 @@ struct TaskCommand: ParsableCommand {
             context.warnIfUnknown(type: type, snapshot)
             let item = try context.store.edit(
                 try context.resolve(task, snapshot).id,
-                .init(title: title, type: type, repository: repository, body: try bodyFile.map(readInput))
+                .init(title: title, type: type, body: try bodyFile.map(readInput))
             )
             try context.write(item, output)
         }
@@ -163,12 +163,20 @@ struct TaskCommand: ParsableCommand {
         @Argument(help: "タスク") var task: String
         @Argument(help: "項目: 背景、ゴール、状況、Next Action、参考リンク、ログ") var section: FixedSection
         @Flag(help: "置き換えずに追記する") var append = false
+        @Option(help: "状況のうち、このリポジトリの1行だけを置き換える") var repository: String?
         @Option(help: "内容を読むファイル。- で標準入力") var bodyFile: String
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            if repository != nil, section != .situation || append { throw ValidationError("--repository は、状況の置き換えにだけ使えます") }
+        }
 
         func run() throws {
             let context = try Context()
             let id = try context.id(task)
+            if let repository {
+                return try context.write(try context.store.setStatus(id, of: repository, to: try readInput(bodyFile)), output)
+            }
             try context.write(
                 try context.store.setSection(id, section, to: try readInput(bodyFile), append: append), output
             )
@@ -322,7 +330,7 @@ enum TaskDetail {
         var lines = ["\(item.title)", "ID: \(item.id)", "種類: \(item.type)", "グループ: \(task.groupName)"]
         if let parent = snapshot.parent(of: item) { lines.append("親: \(parent.line)") }
         if let waiting = item.waiting { lines.append("待ち状態: \(waiting.label)") }
-        if let repository = item.repository { lines.append("リポジトリ: \(repository)") }
+        if !item.workspaces.isEmpty { lines += ["作業場:"] + item.workspaces.map { "  " + $0.line } }
         if let doneOn = task.doneOn { lines.append("完了日: \(doneOn)") }
         if !subtasks.isEmpty { lines += ["サブタスク:"] + subtasks.map { "  " + $0.line } }
         try output.write(

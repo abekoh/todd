@@ -25,9 +25,10 @@
 | `todd select <task>` | GUIの選択を変える |
 | `todd task list [--group G] [--waiting W] [--done-on DATE] [--all] [--deleted]` | 一覧。既定では、完了したタスクを含めない |
 | `todd task show <task>` | メタ情報と本文 |
-| `todd task add --title T [--group G] [--parent P] [--type Y] [--body-file F]` | 作成。グループの既定はDraft |
-| `todd task edit <task> [--title T] [--type Y] [--repository PATH] [--body-file F]` | 変更 |
+| `todd task add --title T [--group G] [--parent P] [--type Y] [--repository R]... [--body-file F]` | 作成。グループの既定はDraft |
+| `todd task edit <task> [--title T] [--type Y] [--body-file F]` | 変更 |
 | `todd task section <task> <項目> [--append] --body-file F` | 固定項目の1つを置き換えるか、追記する |
+| `todd task section <task> 状況 --repository R --body-file F` | 状況のうち、リポジトリRの1行だけを置き換える |
 | `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
 | `todd task move <task> --parent P` | サブタスクにする |
 | `todd task done <task> [--with-subtasks]` | 完了 |
@@ -44,8 +45,13 @@
 | `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
 | `todd workspace list` | このMacにある作業場の一覧 |
-| `todd workspace start <task> [--repository PATH \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 専用の作業場を作り、別のAIに作業させる。リポジトリが未設定なら、どちらかの指定が要る。既定のモデルはSonnet、effortは `low` |
-| `todd workspace open\|clean <task>` | 作業のタブの表示、作業場の片付け |
+| `todd workspace set <task> --repository R [--branch B]` | 作業するリポジトリとブランチの記録。作業は始めない |
+| `todd workspace unset <task> --repository R` | 記録を消す。このMacにworktreeが残っていれば中止する |
+| `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う |
+| `todd workspace open <task> [--repository R]` | 作業のタブの表示 |
+| `todd workspace clean <task>` | 作業場の片付け |
+| `todd repository list` | リポジトリの索引。索引にまだないものも含む |
+| `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |
 | `todd grill start\|finish <task>` | Grillの開始と終了宣言 |
 | `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
 | `todd draft finish <task>` | 内容作成の終了宣言 |
@@ -62,6 +68,8 @@
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 
 `--group` には `draft`、`today`、`tomorrow`、`later`、カスタムグループの名前かIDを指定する。`today` と `tomorrow` は予定日に変換して保存する。
+
+リポジトリは `github.com/example/app` の形で指定する。`app` や `example/app` のような末尾も、このMacのghqで一意に決まれば使える。`--repository` は、`task add` と `workspace start` では複数回指定できる。
 
 AIはアプリが起動するため、`grill start`、`draft start`、`workspace start`、`workspace open`、`chat new`、`chat focus`、`chat close` は、アプリが起動していなければエラーになる。
 

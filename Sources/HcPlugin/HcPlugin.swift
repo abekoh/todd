@@ -4,7 +4,10 @@ struct Failure: Error { let message: String }
 
 /// TODDからの要求。使う項目は `method` によって違う。
 struct Request: Decodable {
-    struct Group: Decodable { let id: String, name: String }
+    struct Group: Decodable {
+        struct Parent: Decodable { let name: String, folder: String }
+        let id: String, name: String, parent: Parent?
+    }
     struct Placement: Decodable { let tab: String, group: Group, title: String }
     struct Start: Decodable {
         let tab: String, group: Group, name: String, command: [String], folder: String
@@ -121,6 +124,8 @@ struct HcPlugin {
             guard labels[Self.shownLabel] != nil, labels[Self.spaceLabel] == placement.group.id else { continue }
             let name = "\(placement.group.name) / \(placement.title)"
             guard labels[Self.nameLabel] != name else { continue }
+            // 初めて並べるときだけ用意する。オーナーが閉じたリポジトリのスペースは、開き直さない。
+            if labels[Self.nameLabel] == nil, let parent = placement.group.parent, try !show(parent) { return false }
             guard try app("space.rename", ["id": placement.group.id, "name": placement.group.name]) == 0,
                   try app("tab.rename", ["id": "todd-\(placement.tab)", "name": placement.title]) == 0 else { return false }
             try core.label(terminal.address, [Self.nameLabel: name])
@@ -147,13 +152,34 @@ struct HcPlugin {
         }
         // 窓が開き、端末が並ぶまで待つ。
         for _ in 0..<20 {
-            if try app("pane.focus", ["terminal": terminal.address]) == 0 { return }
+            if try app("pane.focus", ["terminal": terminal.address]) == 0 {
+                // 並べ方の補助なので、できなくても失敗にしない。
+                if let parent = group?.parent { _ = try? show(parent) }
+                return
+            }
             Thread.sleep(forTimeInterval: 0.3)
         }
         throw Failure(message: "Herdr.appに端末を表示できませんでした")
     }
 
-    private func app(_ command: String, _ arguments: [String: String]) throws -> Int32 {
+    /// もとのリポジトリのスペースがなければ作る。Herdr.appは、それがあるときだけ、worktreeのスペースをその下に並べる。
+    private func show(_ parent: Request.Group.Parent) throws -> Bool {
+        struct Output: Decodable {
+            struct Space: Decodable { let folder: String?, machine: String? }
+            let spaces: [Space]
+        }
+        struct New: Encodable { let name: String, folder: String, focus = false }
+        guard let app = Command.locate("herdr-app", in: environment) else { return false }
+        let result = try Command.run(app, ["ls"], environment: environment, timeout: 3)
+        guard result.status == 0 else { return false }
+        func resolved(_ path: String) -> String { URL(filePath: path).resolvingSymlinksInPath().path }
+        let folder = resolved(parent.folder)
+        let spaces = try JSONDecoder().decode(Output.self, from: result.output).spaces
+        if spaces.contains(where: { $0.machine == nil && $0.folder.map(resolved) == folder }) { return true }
+        return try self.app("space.new", New(name: parent.name, folder: parent.folder)) == 0
+    }
+
+    private func app(_ command: String, _ arguments: some Encodable) throws -> Int32 {
         guard let app = Command.locate("herdr-app", in: environment) else { return -1 }
         // 名前が `-` で始まっても引数と解釈されないように、JSONで渡す。
         let json = String(decoding: try JSONEncoder().encode(arguments), as: UTF8.self)

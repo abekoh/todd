@@ -2,15 +2,18 @@ import Foundation
 
 /// チャットのAIを起動するコマンド。
 public struct AgentCommand: Equatable, Sendable {
-    /// TODDのAIは、多くが短いやり取りか、指示に沿う作業なので、軽い設定を既定にする。難しい作業だけ、作業ごとに上げる。
+    /// チャットと要約は短いやり取りが多いので、軽い設定で動かす。作業では使わず、指定がなければAI自身の設定に従う。
     public static let defaultModel = "sonnet", defaultEffort = "low"
     public static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
     public let arguments: [String]
 
+    /// 同じタスクの、ほかのリポジトリ。このMacになければ `path` は `nil`。
+    struct Peer { let repository: String, path: String? }
+
     /// hookを同期フォルダに置くと、そこへ書き込める別の端末から、実行するコマンドを差し替えられてしまう。
     /// そのため、起動するたびに引数で渡す。引数なら、AIがさらに起動したAIにも引き継がれない。
-    public init(_ tab: ChatTab, cli: String, paths: ToddPaths, workspace: Workspace? = nil) {
+    init(_ tab: ChatTab, cli: String, paths: ToddPaths, workspace: Workspace? = nil, others: [Peer] = []) {
         let hook = "\(Self.quoted(cli)) hook"
         let resumed = tab.hasConversation ? tab.session.flatMap { Self.isSession($0) ? $0 : nil } : nil
         // 記録はAIにも書き換えられるので、オプションとして解釈される値を渡さない。
@@ -20,10 +23,10 @@ public struct AgentCommand: Equatable, Sendable {
         let isRepository = workspace?.repository != nil
         switch tab.agent {
         case .claude:
-            var arguments = [
-                "--model", model ?? Self.defaultModel, "--effort", effort ?? Self.defaultEffort,
-                "--settings", Self.claudeSettings(hook: hook, tab),
-            ]
+            let isWork = tab.kind == .work
+            var arguments = ["--settings", Self.claudeSettings(hook: hook, tab)]
+            if let model = model ?? (isWork ? nil : Self.defaultModel) { arguments += ["--model", model] }
+            if let effort = effort ?? (isWork ? nil : Self.defaultEffort) { arguments += ["--effort", effort] }
             if !isRepository { arguments += ["--setting-sources", "user"] }
             if tab.kind != .work {
                 // 同期フォルダの設定と一緒に読まれなくなる指示とスキルは、このMacのフォルダから渡す。
@@ -33,7 +36,7 @@ public struct AgentCommand: Equatable, Sendable {
                 arguments += ["--resume", resumed]
             } else {
                 if let session = tab.session { arguments += ["--session-id", session] }
-                if let prompt = Self.prompt(tab) { arguments.append(prompt) }
+                if let prompt = Self.prompt(tab, others) { arguments.append(prompt) }
             }
             self.arguments = arguments
         case .codex:
@@ -51,7 +54,7 @@ public struct AgentCommand: Equatable, Sendable {
             if let resumed {
                 arguments = ["resume"] + options + [resumed]
             } else {
-                arguments = options + (Self.prompt(tab).map { [$0] } ?? [])
+                arguments = options + (Self.prompt(tab, others).map { [$0] } ?? [])
             }
         }
     }
@@ -71,7 +74,7 @@ public struct AgentCommand: Equatable, Sendable {
     }
 
     /// 起動直後にAIへ渡す依頼文。
-    static func prompt(_ tab: ChatTab) -> String? {
+    static func prompt(_ tab: ChatTab, _ others: [Peer] = []) -> String? {
         guard let task = tab.task else { return nil }
         let request = tab.request.map { "\n\nオーナーの依頼:\n\($0)" } ?? ""
         return switch tab.kind {
@@ -82,13 +85,7 @@ public struct AgentCommand: Equatable, Sendable {
 
             1. `todd task show \(task) --json` で、ゴールやNext Actionを読む。
             2. このフォルダで作業する。ほかの作業と混ざらないように、このタスクのために用意した場所である。
-            3. 区切りごとに、進み具合をタスクに書く。状況は3行以内、Next Actionは1行、ログは日付を付けて追記する。
-               todd task section \(task) 状況 --body-file - <<'EOF'
-               設計が終わり、実装を始めた
-               EOF
-               todd task section \(task) ログ --append --body-file - <<'EOF'
-               - 2026-12-12: 設計を終えた
-               EOF
+            \(progress(tab, task, others))
 
             - ゴールや進め方がはっきりしないときと、オーナーの判断が必要なときは、作業を止めて質問する。
             - タスクの完了や移動はオーナーが行う。終わったら、したことと確かめたことを伝えて応答を終える。
@@ -99,13 +96,40 @@ public struct AgentCommand: Equatable, Sendable {
         }
     }
 
+    /// 進み具合の書き方。リポジトリが複数あれば、同時に動くほかのAIの分を消さない書き方をさせる。
+    private static func progress(_ tab: ChatTab, _ task: String, _ others: [Peer]) -> String {
+        guard let repository = tab.repository, !others.isEmpty else {
+            return """
+                3. 区切りごとに、進み具合をタスクに書く。状況は3行以内、Next Actionは1行、ログは日付を付けて追記する。
+                   todd task section \(task) 状況 --body-file - <<'EOF'
+                   設計が終わり、実装を始めた
+                   EOF
+                   todd task section \(task) ログ --append --body-file - <<'EOF'
+                   - 2026-12-12: 設計を終えた
+                   EOF
+                """
+        }
+        let label = TaskWorkspace.label(of: repository, among: others.map(\.repository))
+        return """
+            3. このタスクには、リポジトリが複数ある。あなたの担当は \(repository) だけで、次のものは別のAIが担当する。読んでもよいが、書き換えない。
+            \(others.map { "   - \($0.repository)\($0.path.map { ": \($0)" } ?? "(作業場はまだない)")" }.joined(separator: "\n"))
+            4. 区切りごとに、進み具合をタスクに書く。状況は自分のリポジトリの1行だけを置き換え、ログはリポジトリの名前と日付を付けて追記する。ほかの項目は書き換えない。
+               todd task section \(task) 状況 --repository \(repository) --body-file - <<'EOF'
+               設計が終わり、実装を始めた
+               EOF
+               todd task section \(task) ログ --append --body-file - <<'EOF'
+               - 2026-12-12 \(label): 設計を終えた
+               EOF
+            """
+    }
+
     private static func claudeSettings(hook: String, _ tab: ChatTab) -> String {
         struct Settings: Encodable {
             // hookはTODDへの通知なので、AIがコマンドとして実行することは許さない。
             // 設定の変更と、外部のサービスからの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
                 let allow: [String]
-                let ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)"]
+                let ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)", "Bash(todd repository refresh:*)"]
                 let deny: [String]
             }
             struct Matcher: Encodable { let hooks: [Hook] }
@@ -118,7 +142,7 @@ public struct AgentCommand: Equatable, Sendable {
         // 作成はオーナーが見ていない裏のタブで進み、第三者の書いた項目も読むので、内容を書くためのコマンドに限る。
         // 作業のAIにも、対象のタスクを読み、進み具合を書くことだけを、確認なしで許す。
         let commands: [String]? = switch tab.kind {
-        case .draft: ["current", "task list", "task show", "task section", "task edit", "type list", "timeline show", "draft finish"]
+        case .draft: ["current", "task list", "task show", "task section", "task edit", "type list", "timeline show", "draft finish", "workspace set", "repository list"]
         case .work: tab.task.map { ["task show \($0)", "task section \($0)", "timeline show"] } ?? []
         case .resident, .grill, .manual: nil
         }
