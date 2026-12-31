@@ -267,10 +267,13 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "attach", id).status == 2)
         #expect(try todd.run("task", "attach", id, todd.root.path).status == 2)
         #expect(try todd.run("task", "attach", id, "/none").status == 3)
-        // 裏で進むAIには、手元のファイルを同期フォルダへ写させない。
-        try todd.addTab("work", "work", task: id)
-        #expect(try todd.run("task", "attach", id, files[0], tab: "work").status == 2)
-        #expect(try todd.run("daily", "attach", files[0], tab: "work").status == 2)
+        // AIには、手元のファイルを、AIが読める場所へ写させない。
+        for tab in ["resident", "manual", "grill", "draft", "work"] {
+            try todd.addTab(tab, tab, task: id)
+            #expect(try todd.run("task", "attach", id, files[0], tab: tab).status == 2)
+            #expect(try todd.run("daily", "attach", files[0], "--date", "2026-01-01", tab: tab).status == 2)
+        }
+        #expect(!FileManager.default.fileExists(atPath: todd.root.appending(path: "data/attachments/2026-01-01").path))
     }
 
     @Test func exitCodes() throws {

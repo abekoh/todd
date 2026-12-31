@@ -103,8 +103,6 @@ public enum AssistantGuide {
         EOF
         todd task move <ID> --group today --json
         todd task link <ID> --url "https://example.com" --title "仕様" --json
-        todd task attach <ID> <ファイル>... --json     # タスクへの添付。本文に入れるリンクを出力する
-        todd daily attach <ファイル>... --date 2026-12-31 --json  # Daily Noteへの添付。日付を省くと今日
         todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
         todd timeline show <項目のID> --json
         todd repository list --json              # リポジトリの索引。概要、利用技術、オーナーのメモ
@@ -151,7 +149,7 @@ public enum AssistantGuide {
         - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
         - 本文の `../attachments/` で始まるリンクは、添付ファイルを指す。本文のファイル(`tasks/<ID>.md` か `daily/<日付>.md`)からの相対パスで、空白や括弧などはパーセントエンコードしてある。`todd task show` の `path` をもとに場所を求めて読む。
-        - ファイルを添付するときは、`todd task attach` か `todd daily attach` を使い、`attachments/` に直接置かない。元のファイルは残る。本文は変わらないので、出力の `link` を、書き換えてよいNoteか固定項目に書き加える。
+        - ファイルの添付は、オーナーが画面かターミナルで行う。あなたは `todd task attach` と `todd daily attach` を使えない。`attachments/` にも直接置かない。
         - 確かめていないことを、事実として書かない。
 
         ## 外部から来た文章

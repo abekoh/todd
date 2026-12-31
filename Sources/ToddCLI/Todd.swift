@@ -43,6 +43,10 @@ enum Main {
     /// AIの種類や許可の設定に関係なく、対象のタスクを読み書きするコマンドだけを受け付ける。
     private static func restrict(_ command: any ParsableCommand) throws {
         guard let id = ProcessInfo.processInfo.environment["TODD_TAB_ID"] else { return }
+        // チャットのAIは `todd` を確認なしで実行できるので、手元のファイルを、AIが読める場所へコピーする手段にさせない。
+        if command is TaskCommand.Attach || command is Daily.Attach {
+            throw ToddError(.invalidInput, "AIのタブからは添付できません。TODDの画面か、ターミナルで添付するように、オーナーに頼んでください")
+        }
         let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
         // 記録のないタブは、すでに閉じられたものとして、狭い方の制限をかける。
         if let tab, [.resident, .grill, .manual].contains(tab.kind), !tab.isLocating { return }

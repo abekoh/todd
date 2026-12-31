@@ -558,12 +558,11 @@ public final class TaskStore: Sendable {
 
     /// 同期フォルダは別の端末からも書き換えられる。添付のフォルダが別の場所へのリンクに置き換えられていたら、書き込みも移動もしない。
     private func checkAttachmentFolders(of name: String) throws {
-        for folder in [paths.attachments, paths.trashedAttachments] {
-            for url in [folder, folder.appending(path: name)] {
-                // 属性は、リンクの先ではなくリンクそのものを調べる。
-                guard let type = try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType else { continue }
-                guard type == .typeDirectory else { throw ToddError(.failed, "添付のフォルダが、フォルダではないものに置き換えられています: \(url.path)") }
-            }
+        let folders = [paths.attachments, paths.trashedAttachments]
+        for url in [paths.trash] + folders + folders.map({ $0.appending(path: name) }) {
+            // 属性は、リンクの先ではなくリンクそのものを調べる。
+            guard let type = try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType else { continue }
+            guard type == .typeDirectory else { throw ToddError(.failed, "フォルダが、フォルダではないものに置き換えられています: \(url.path)") }
         }
     }
 

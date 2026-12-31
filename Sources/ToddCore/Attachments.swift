@@ -84,7 +84,7 @@ public struct Attachment: Equatable, Sendable {
         "command", "tool", "terminal", "sh", "bash", "zsh", "csh", "ksh", "fish", "py", "pyc", "pyw", "pyz", "rb", "pl", "php", "js", "jse", "vbs", "ps1", "bat", "cmd", "exe",
         "scpt", "scptd", "applescript", "workflow", "action", "shortcut", "jar", "jnlp", "class", "app", "pkg", "mpkg", "dmg", "iso", "xip",
         "mobileconfig", "configprofile", "prefpane", "saver", "kext", "webloc", "inetloc", "fileloc", "afploc", "ftploc", "vncloc", "url",
-        "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "webarchive", "mht", "mhtml",
+        "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "webarchive", "mht", "mhtml", "xml", "xsl", "xslt",
     ]
 }
 
