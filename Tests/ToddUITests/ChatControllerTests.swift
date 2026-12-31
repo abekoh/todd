@@ -224,8 +224,16 @@ extension Scratch {
         await model.start()
         defer { chat.stop() }
         let task = try scratch.store.add(title: "決める")
-        chat.startGrill(task.id, agent: .claude)
+        model.requestGrill(task)
+        #expect(model.grillRequest == task && tab(.grill) == nil)
+        model.grillRequest = nil
+        chat.startGrill(task.id, agent: .claude, model: "opus", effort: "high", request: "費用も詰める")
         #expect(await eventually { chat.selectedTab?.kind == .grill && chat.selectedTab?.session == "s" })
+        #expect(starts().contains { $0.contains("--model opus --effort high") && $0.contains("費用も詰める") })
+        // 途中のGrillがあれば、尋ねずに前面に出す。
+        chat.select(try #require(tab(.resident)?.id))
+        model.requestGrill(task)
+        #expect(await eventually { chat.selectedTab?.kind == .grill } && model.grillRequest == nil)
         try type("ask", .grill)
         #expect(await eventually { tab(.grill).map(chat.isBlocked) == true })
         try type("finish", .grill)

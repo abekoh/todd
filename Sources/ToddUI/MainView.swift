@@ -37,6 +37,7 @@ public struct MainView: View {
         .toolbar(removing: .title)
         .sheet(item: $model.newTask) { NewTaskSheet(model: model, request: $0) }
         .sheet(item: $model.startRequest) { StartSheet(model: model, request: $0) }
+        .sheet(item: $model.grillRequest) { GrillSheet(model: model, item: $0) }
         .sheet(item: $model.groupName) { GroupNameSheet(model: model, request: $0) }
         .alert(
             "未完了のサブタスクがあります",
@@ -235,7 +236,7 @@ private struct DraftStatus: View {
             case .failed:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: model.appearance.attention))
                 Text("AIによる作成に失敗しました")
-                Button("やり直す") { model.chat.startDraft(item.id, agent: model.agent) }
+                Button("やり直す") { model.retryDraft(item.id) }
             }
             if let tab = model.chat.draftTab(of: item.id) {
                 Button("チャットを表示") { model.chat.select(tab.id) }
@@ -343,7 +344,7 @@ private struct TaskActions: View {
                     }
                 }
                 if !item.isDone {
-                    Button("Grill", systemImage: "questionmark.bubble") { model.chat.startGrill(item.id, agent: model.agent) }
+                    Button("Grill", systemImage: "questionmark.bubble") { model.requestGrill(item) }
                         .help("AIの質問に答えて、方針と完了条件を詰める")
                         .disabled(model.chat.unavailable != nil)
                 }
@@ -395,6 +396,7 @@ private struct NewTaskSheet: View {
     let request: NewTaskRequest
     @State private var title = ""
     @State private var prompt = ""
+    @State private var options = AgentOptions()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -407,6 +409,7 @@ private struct NewTaskSheet: View {
             TextField(request.entry == nil ? "Prompt(任意)。書くと、AIがタスクの内容を作ります" : "Prompt(任意)。AIが項目をもとにタスクの内容を作ります", text: $prompt, axis: .vertical)
                 .lineLimit(4...10)
                 .disabled(isChatUnavailable)
+            AgentPickers(options: $options, isWork: false).disabled(isChatUnavailable)
             HStack {
                 Button("Grill", systemImage: "questionmark.bubble") { add(.grill) }
                     .help("タスクを作り、AIの質問に答えて内容を詰める")
@@ -417,8 +420,8 @@ private struct NewTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
-        .onAppear { title = request.entry?.title ?? "" }
+        .frame(width: 540)
+        .onAppear { (title, options.agent) = (request.entry?.title ?? "", model.agent) }
     }
 
     private var isChatUnavailable: Bool { model.chat.unavailable != nil }
@@ -433,7 +436,7 @@ private struct NewTaskSheet: View {
     private func create() { add(usesAI ? .draft : .none) }
 
     private func add(_ assist: AppModel.Assist) {
-        model.addTask(title: title, parent: request.parent?.id, from: request.entry, request: prompt, assist: assist)
+        model.addTask(title: title, parent: request.parent?.id, from: request.entry, request: prompt, assist: assist, options: options)
         dismiss()
     }
 }

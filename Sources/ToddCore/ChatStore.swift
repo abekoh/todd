@@ -133,31 +133,34 @@ public final class ChatStore: Sendable {
 
     /// Grillを始める。同じタスクのGrillが開いていれば、それを前面に出す。
     @discardableResult
-    public func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
-        try write { db in
+    public func startGrill(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
+        try AgentCommand.validate(model: model, effort: effort)
+        return try write { db in
             if var tab = try find(.grill, task, db), !tab.isFinished {
                 tab.wantsFocus = true
                 try tab.update(db)
                 return tab
             }
-            return try insert(.grill, agent: agent, task: task, request: request, focus: true, db)
+            return try insert(.grill, agent: agent, model: model, effort: effort, task: task, request: request, focus: true, db)
         }
     }
 
-    /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。
+    /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。モデルとeffortも、AIが同じなら引き継ぐ。
     @discardableResult
-    public func startDraft(_ task: String, agent: ChatAgent, request: String? = nil) throws -> ChatTab {
-        try write { db in
-            var request = request
+    public func startDraft(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
+        try AgentCommand.validate(model: model, effort: effort)
+        return try write { db in
+            var (request, model, effort) = (request, model, effort)
             if var old = try find(.draft, task, db) {
                 guard old.hasFailed || old.isFinished else {
                     throw ToddError(.failed, "このタスクは、すでにAIが作成しています")
                 }
                 request = request ?? old.request
+                if old.agent == agent { (model, effort) = (model ?? old.model, effort ?? old.effort) }
                 old.wantsClose = true
                 try old.update(db)
             }
-            return try insert(.draft, agent: agent, task: task, request: request, focus: false, db)
+            return try insert(.draft, agent: agent, model: model, effort: effort, task: task, request: request, focus: false, db)
         }
     }
 

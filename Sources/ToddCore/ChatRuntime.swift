@@ -73,6 +73,8 @@ public struct ChatRuntime: Sendable {
                 .filter { $0 != tab.repository && TaskWorkspace.isValid(repository: $0) }
                 .map { name in .init(repository: name, path: local.first { $0.repository == name }?.path) }
         }
+        // 調べる場所を足せなくても、Grillは始められるようにする。
+        let references = tab.kind == .grill ? tab.task.flatMap { try? workspaces.references($0) } ?? [] : []
         let folder = workspace?.path ?? tasks.paths.dataRoot.path
         // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。同期フォルダには別の端末からも書き込める。
         if tab.agent == .codex, workspace?.repository == nil,
@@ -84,7 +86,7 @@ public struct ChatRuntime: Sendable {
         let placement = Self.place(tab, try tasks.snapshot())
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))

@@ -182,7 +182,7 @@ private struct StoppedView: View {
         } actions: {
             HStack {
                 if tab.kind == .draft, let task = tab.task {
-                    Button("作成をやり直す") { model.chat.startDraft(task, agent: model.agent) }
+                    Button("作成をやり直す") { model.retryDraft(task) }
                 }
                 if tab.kind == .work, let item = tab.task.flatMap({ model.snapshot?[$0] }), model.chat.workspaces[item.id]?.contains(where: { $0.repository == tab.repository }) != true {
                     Button("場所を選ぶ") { model.requestStart(item, only: .some(tab.repository)) }

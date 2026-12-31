@@ -133,6 +133,39 @@ import Testing
         #expect(repositories.worktree(at: path + "\n指示", of: name) == nil)
     }
 
+    @Test func grillReadsTheRepositoriesOfTheTask() throws {
+        try addRepository()
+        let second = "example.com/me/web", main = try #require(LocalPath.canonical(repository))
+        let parent = try tasks.add(title: "親", workspaces: [TaskWorkspace(repository: name), TaskWorkspace(repository: "example.com/me/none")])
+        #expect(try workspaces.references(parent.id).map(\.path) == [main])
+        let worktree = try workspaces.prepare(parent.id, repository: name).workspace.path
+        let references = try workspaces.references(parent.id)
+        #expect(references.map(\.path) == [main, worktree])
+        // 登録がないサブタスクは親のものを、あればそのタスクのものだけを使う。
+        let child = try tasks.add(title: "子", to: .parent(parent.id))
+        #expect(try workspaces.references(child.id) == references)
+        try addRepository(second)
+        try tasks.setWorkspace(child.id, repository: second, branch: nil)
+        #expect(try workspaces.references(child.id).map(\.repository) == [second])
+        let plain = try tasks.add(title: "登録なし")
+        #expect(try workspaces.references(plain.id).isEmpty)
+        let folder = try workspaces.prepare(plain.id, repository: nil).workspace
+        #expect(try workspaces.references(plain.id) == [folder])
+
+        var tab = try chats.startGrill(parent.id, agent: .claude)
+        func arguments() -> [String] { AgentCommand(tab, cli: "todd", paths: tasks.paths, references: references).arguments }
+        let added = arguments().indices.filter { arguments()[$0] == "--add-dir" }
+        #expect(added.map { arguments()[$0 + 1] } == [main, worktree])
+        #expect(arguments()[added.last! + 2].hasPrefix("--") && arguments().last?.contains("- \(worktree) (\(name))") == true)
+        // 会話を再開しても読める。
+        tab.hasConversation = true
+        #expect(arguments().contains("--add-dir") && arguments().suffix(2) == ["--resume", tab.session!])
+        // Codexでは書き込みも許してしまうので、依頼文だけで伝える。
+        tab.agent = .codex
+        tab.hasConversation = false
+        #expect(!arguments().contains(worktree) && arguments().last?.contains(worktree) == true)
+    }
+
     @Test func cleansEverythingOrNothing() throws {
         let second = "example.com/me/web"
         try addRepository()
@@ -300,6 +333,13 @@ import Testing
         let codex = try chats.startWork("c", agent: .codex, model: "gpt-5", effort: "high")
         #expect(arguments(codex).starts(with: ["--no-daemon"]) && !arguments(codex).contains("--add-dir"))
         #expect(arguments(codex).contains(#"model_reasoning_effort="high""#))
+        // 作成をやり直すときは、同じAIならモデルも引き継ぐ。
+        var draft = try chats.startDraft("d", agent: .claude, model: "opus", request: "書く")
+        try chats.processEnded(draft.id)
+        draft = try chats.startDraft("d", agent: .claude)
+        #expect(draft.model == "opus" && draft.request == "書く")
+        try chats.processEnded(draft.id)
+        #expect(try chats.startDraft("d", agent: .codex).model == nil)
         // 複数のリポジトリがあれば、担当と、ほかのAIの分を消さない書き方を伝える。
         let shared = try chats.startWork("task", repository: name, agent: .claude)
         let prompt = try #require(AgentCommand.prompt(shared, [.init(repository: "example.com/me/web", path: "/w")]))

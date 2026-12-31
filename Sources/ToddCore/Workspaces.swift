@@ -98,6 +98,21 @@ public struct Workspaces: Sendable {
         return worktrees.filter { $0.repository.flatMap { known[$0] } == LinkedWorktree($0.path)?.repository }
     }
 
+    /// Grillで読ませる場所。もとのリポジトリと、このMacにあるworktreeとフォルダ。
+    ///
+    /// 登録がないサブタスクでは、親のものを使う。作業を始めるときに、親と同じリポジトリを初めに選ぶためである。
+    func references(_ task: String) throws -> [Workspace] {
+        let snapshot = try tasks.snapshot()
+        guard var item = snapshot[task] else { return [] }
+        if item.workspaces.isEmpty, let parent = item.parent.flatMap({ snapshot[$0] }) { item = parent }
+        let folders = local(item).filter { $0.repository == nil }
+        guard !item.workspaces.repositories.isEmpty else { return folders }
+        let known = try repositories.all(), worktrees = try verified(item.id)
+        return item.workspaces.repositories.flatMap { name in
+            (known[name].map { [Workspace(path: $0, repository: name)] } ?? []) + worktrees.filter { $0.repository == name }
+        } + folders
+    }
+
     private func addWorktree(of main: String, _ repository: String, _ branch: String) throws -> (path: String, notice: String?) {
         let git = Git(folder: main, environment: environment)
         // 手作業で消されたworktreeの登録が残っていると、同じブランチを使えない。

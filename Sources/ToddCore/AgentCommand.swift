@@ -13,7 +13,7 @@ public struct AgentCommand: Equatable, Sendable {
 
     /// hookを同期フォルダに置くと、そこへ書き込める別の端末から、実行するコマンドを差し替えられてしまう。
     /// そのため、起動するたびに引数で渡す。引数なら、AIがさらに起動したAIにも引き継がれない。
-    init(_ tab: ChatTab, cli: String, paths: ToddPaths, workspace: Workspace? = nil, others: [Peer] = []) {
+    init(_ tab: ChatTab, cli: String, paths: ToddPaths, workspace: Workspace? = nil, others: [Peer] = [], references: [Workspace] = []) {
         let hook = "\(Self.quoted(cli)) hook"
         let resumed = tab.hasConversation ? tab.session.flatMap { Self.isSession($0) ? $0 : nil } : nil
         // 記録はAIにも書き換えられるので、オプションとして解釈される値を渡さない。
@@ -28,6 +28,8 @@ public struct AgentCommand: Equatable, Sendable {
             if let model = model ?? (isWork ? nil : Self.defaultModel) { arguments += ["--model", model] }
             if let effort = effort ?? (isWork ? nil : Self.defaultEffort) { arguments += ["--effort", effort] }
             if !isRepository { arguments += ["--setting-sources", "user"] }
+            // 値をいくつでも取るオプションなので、依頼文を場所と解釈されないように、必ずほかのオプションを後に続ける。
+            for reference in references { arguments += ["--add-dir", reference.path] }
             if tab.kind != .work {
                 // 同期フォルダの設定と一緒に読まれなくなる指示とスキルは、このMacのフォルダから渡す。
                 arguments += ["--plugin-dir", paths.claudePlugin.path, "--append-system-prompt", AssistantGuide.instructions]
@@ -36,7 +38,7 @@ public struct AgentCommand: Equatable, Sendable {
                 arguments += ["--resume", resumed]
             } else {
                 if let session = tab.session { arguments += ["--session-id", session] }
-                if let prompt = Self.prompt(tab, others) { arguments.append(prompt) }
+                if let prompt = Self.prompt(tab, others, references) { arguments.append(prompt) }
             }
             self.arguments = arguments
         case .codex:
@@ -44,6 +46,7 @@ public struct AgentCommand: Equatable, Sendable {
             var options = ["--no-daemon"]
             // toddコマンドは索引とロックをこのMacのフォルダに書く。作業のAIには許さず、書くときにオーナーに確認させる。
             if tab.kind != .work { options += ["--add-dir", paths.localRoot.path] }
+            // Codexの --add-dir は書き込みも許すので、Grillで読む場所は依頼文だけで伝える。
             // 上位のフォルダにある .codex を読ませないように、作業フォルダをプロジェクトの最上位とみなさせる。
             if !isRepository { options += ["-c", "project_root_markers=[]"] }
             if let model { options += ["--model", model] }
@@ -54,7 +57,7 @@ public struct AgentCommand: Equatable, Sendable {
             if let resumed {
                 arguments = ["resume"] + options + [resumed]
             } else {
-                arguments = options + (Self.prompt(tab, others).map { [$0] } ?? [])
+                arguments = options + (Self.prompt(tab, others, references).map { [$0] } ?? [])
             }
         }
     }
@@ -74,12 +77,12 @@ public struct AgentCommand: Equatable, Sendable {
     }
 
     /// 起動直後にAIへ渡す依頼文。
-    static func prompt(_ tab: ChatTab, _ others: [Peer] = []) -> String? {
+    static func prompt(_ tab: ChatTab, _ others: [Peer] = [], _ references: [Workspace] = []) -> String? {
         guard let task = tab.task else { return nil }
         let request = tab.request.map { "\n\nオーナーの依頼:\n\($0)" } ?? ""
         return switch tab.kind {
         case .draft: "todd-draft スキルに従って、タスク \(task) の内容を書いてください。\(request)"
-        case .grill: "todd-grill スキルに従って、タスク \(task) のGrillを始めてください。\(tab.agent == .claude ? "質問には必ずAskUserQuestionツールを使ってください。" : "")\(request)"
+        case .grill: "todd-grill スキルに従って、タスク \(task) のGrillを始めてください。\(tab.agent == .claude ? "質問には必ずAskUserQuestionツールを使ってください。" : "")\(reading(references))\(request)"
         case .work: """
             TODD(タスク管理アプリ)のタスク \(task) の作業をしてください。依頼したのはオーナー(TODDを使う本人)です。
 
@@ -94,6 +97,17 @@ public struct AgentCommand: Equatable, Sendable {
             """
         case .resident, .manual: nil
         }
+    }
+
+    private static func reading(_ references: [Workspace]) -> String {
+        guard !references.isEmpty else { return "" }
+        let list = references.map { "- \($0.path)\($0.repository.map { " (\($0))" } ?? " (作業フォルダ)")" }.joined(separator: "\n")
+        return """
+
+
+            質問を始める前に、次の場所を調べてください。読むだけで、書き換えません。同じリポジトリのworktreeがあれば、そちらが作業中の内容です。
+            \(list)
+            """
     }
 
     /// 進み具合の書き方。リポジトリが複数あれば、同時に動くほかのAIの分を消さない書き方をさせる。

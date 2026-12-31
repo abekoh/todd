@@ -27,6 +27,8 @@ public final class AppModel {
 
     var newTask: NewTaskRequest?
     var startRequest: StartRequest?
+    /// Grillを始める前の画面を出しているタスク
+    var grillRequest: TaskItem?
     var groupName: GroupNameRequest?
     /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
     var pendingCompletion: TaskItem?
@@ -216,12 +218,29 @@ public final class AppModel {
 
     /// 既定のAI
     var agent: ChatAgent { snapshot?.configuration.agent ?? .claude }
-    /// 作業と手動のタブは、オーナーがAIを選んで始めたものなので、やり直すときも変えない。
-    func agentForNewConversation(in tab: ChatTab) -> ChatAgent { [.work, .manual].contains(tab.kind) ? tab.agent : agent }
+    /// 常駐のほかは、オーナーがAIを選んで始めたものなので、やり直すときも変えない。
+    func agentForNewConversation(in tab: ChatTab) -> ChatAgent { tab.kind == .resident ? agent : tab.agent }
+
+    /// AIと追加の依頼を尋ねてからGrillを始める。途中のGrillがあれば、尋ねずに前面に出す。
+    func requestGrill(_ item: TaskItem) {
+        if chat.tabs.contains(where: { $0.kind == .grill && $0.task == item.id && !$0.isFinished && !$0.wantsClose }) {
+            chat.startGrill(item.id, agent: agent)
+        } else {
+            grillRequest = item
+        }
+    }
+
+    func retryDraft(_ task: String) {
+        let last = chat.tabs.last { $0.kind == .draft && $0.task == task }
+        chat.startDraft(task, agent: last?.agent ?? agent)
+    }
 
     /// タイトルがなければ、依頼の1行目を仮のタイトルにする。
     /// タイムライン項目から作るときは、件名とリンクを入れ、AIには項目のIDを伝える。
-    func addTask(title: String, parent: String?, from entry: TimelineEntry? = nil, request: String = "", assist: Assist = .none) {
+    func addTask(
+        title: String, parent: String?, from entry: TimelineEntry? = nil, request: String = "", assist: Assist = .none, options: AgentOptions? = nil
+    ) {
+        let options = options ?? AgentOptions(agent: agent)
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         let provisional = entry?.title ?? request.split(whereSeparator: \.isNewline).first.map { String($0.prefix(40)) } ?? "新しいタスク"
@@ -239,8 +258,8 @@ public final class AppModel {
             let request = entry.map { Self.request(for: self.timeline.reference(to: $0), $0.id, request) } ?? request
             switch assist {
             case .none: break
-            case .draft: chat.startDraft(item.id, agent: agent, request: request)
-            case .grill: chat.startGrill(item.id, agent: agent, request: request)
+            case .draft: chat.startDraft(item.id, agent: options.agent, model: options.model, effort: options.effort, request: request)
+            case .grill: chat.startGrill(item.id, agent: options.agent, model: options.model, effort: options.effort, request: request)
             }
         }
     }

@@ -330,12 +330,12 @@ final class ChatController {
         update { try $0.requestClose(id) }
     }
 
-    func startGrill(_ task: String, agent: ChatAgent, request: String? = nil) {
-        update { try $0.startGrill(task, agent: agent, request: request) }
+    func startGrill(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) {
+        update { try $0.startGrill(task, agent: agent, model: model, effort: effort, request: request) }
     }
 
-    func startDraft(_ task: String, agent: ChatAgent, request: String? = nil) {
-        update { try $0.startDraft(task, agent: agent, request: request) }
+    func startDraft(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) {
+        update { try $0.startDraft(task, agent: agent, model: model, effort: effort, request: request) }
     }
 
     /// 専用の作業場でAIに作業させる。
