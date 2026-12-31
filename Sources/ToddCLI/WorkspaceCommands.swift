@@ -128,7 +128,7 @@ struct WorkspaceCommand: ParsableCommand {
 
 struct RepositoryCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "repository", abstract: "ghqで管理しているリポジトリの索引", subcommands: [List.self, Refresh.self]
+        commandName: "repository", abstract: "ghqで管理しているリポジトリの索引", subcommands: [List.self, Get.self, Refresh.self]
     )
 
     struct List: ParsableCommand {
@@ -155,6 +155,21 @@ struct RepositoryCommand: ParsableCommand {
             try output.write(items, text: items.map { item in
                 "\(item.repository)\(item.path == nil ? "(このMacにない)" : "")\(item.summary.map { "\n  \($0)" } ?? "")\(item.note.map { "\n  メモ: \($0)" } ?? "")"
             }.joined(separator: "\n"))
+        }
+    }
+
+    struct Get: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "URLのリポジトリを ghq get で取得し、場所を返す", discussion: "このMacにあれば、取得せずに場所だけを返します。"
+        )
+        @Argument(help: "リポジトリのURL(HTTPSかSSH)") var url: String
+        @OptionGroup var output: OutputOptions
+
+        private struct Item: Encodable { let repository: String, path: String }
+
+        func run() throws {
+            let found = try Context().repositories.get(url)
+            try output.write(Item(repository: found.repository, path: found.path), text: "\(found.repository)\n\(found.path)")
         }
     }
 

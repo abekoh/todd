@@ -47,6 +47,17 @@ public struct GhqRepositories: Sendable {
         return reference
     }
 
+    /// URLのリポジトリを返す。このMacになければ取得する。
+    public func get(_ url: String) throws -> (repository: String, path: String) {
+        guard let name = Self.name(ofURL: url) else {
+            throw ToddError(.invalidInput, "リポジトリのURLは、HTTPSかSSHで指定してください: \(url)")
+        }
+        if let path = try all()[name] { return (name, path) }
+        try clone(name, from: url)
+        guard let path = try all()[name] else { throw ToddError(.failed, "取得したリポジトリが、ghqの一覧にありません: \(name)") }
+        return (name, path)
+    }
+
     /// `ghq get` で取得する。
     public func clone(_ repository: String, from url: String) throws {
         // 索引は同期フォルダにあるので、名前と違うリポジトリを取得させられないようにする。

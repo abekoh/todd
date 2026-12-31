@@ -60,8 +60,10 @@
 | `todd workspace open <task> [--repository R]` | 作業のAIの端末を、外のアプリで開く |
 | `todd workspace clean <task>` | 作業場の片付け |
 | `todd repository list` | リポジトリの索引。索引にまだないものも含む |
+| `todd repository get <URL>` | URLのリポジトリを `ghq get` で取得し、場所を返す。このMacにあれば、取得せずに返す。AIが実行するときは、オーナーに確認する |
 | `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |
 | `todd grill start <task> [--prompt-file F] [--agent claude\|codex] [--model M] [--effort E]` | Grillの開始。`F` には追加の依頼を書く |
+| `todd grill read <task> --repository R...` | GrillのAIが、ghqで管理しているリポジトリを読めるようにする。質問中のGrillのタブからだけ使える |
 | `todd grill finish <task>` | Grillの終了宣言 |
 | `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
 | `todd draft finish <task>` | 内容作成の終了宣言 |

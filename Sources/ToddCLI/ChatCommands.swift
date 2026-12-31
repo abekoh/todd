@@ -28,7 +28,7 @@ private var currentTab: String? { ProcessInfo.processInfo.environment["TODD_TAB_
 
 struct GrillCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "grill", abstract: "Grillの開始と終了宣言", subcommands: [Start.self, Finish.self]
+        commandName: "grill", abstract: "Grillの開始と終了宣言", subcommands: [Start.self, Read.self, Finish.self]
     )
 
     struct Start: ParsableCommand {
@@ -48,6 +48,38 @@ struct GrillCommand: ParsableCommand {
                 id, agent: agent ?? context.store.configuration().agent, model: model, effort: effort, request: request
             ))
             try output.write(tab, text: tab.line)
+        }
+    }
+
+    struct Read: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "参考のリポジトリを読めるようにする。GrillをしているAIが使う")
+        @Argument(help: "タスク") var task: String
+        @Option(help: "ghqで管理しているリポジトリ。繰り返して指定できる") var repository: [String]
+        @OptionGroup var output: OutputOptions
+
+        private struct Item: Encodable {
+            let repository: String, path: String
+            /// 読めるようになるのが、再開のあとか
+            let restart: Bool
+        }
+
+        func run() throws {
+            guard !repository.isEmpty else { throw ValidationError("--repository を指定してください") }
+            let context = try Context()
+            let chats = try ChatStore(paths: context.store.paths), id = try context.id(task)
+            let repositories = context.repositories, known = try repositories.all()
+            let found = try repository.map { reference in
+                let name = try repositories.resolve(reference)
+                guard let path = known[name] else {
+                    throw ToddError(.notFound, "このMacのghqにありません。先に todd repository get で取得してください: \(name)")
+                }
+                return (name: name, path: path)
+            }
+            let needed = try chats.addReferences(found, tab: currentTab, task: id)
+            let items = found.map { Item(repository: $0.name, path: $0.path, restart: needed.contains($0.name)) }
+            var text = items.map { "\($0.repository)\n\($0.path)" }.joined(separator: "\n")
+            if !needed.isEmpty { text += "\n質問せずに応答を終えてください。TODDが、読めるようにして会話を再開します。" }
+            try output.write(items, text: text)
         }
     }
 

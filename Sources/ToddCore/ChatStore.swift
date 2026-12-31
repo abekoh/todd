@@ -66,8 +66,14 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var wantsFocus = false
     /// 閉じてよいか。アプリが端末を止めてから記録を消す。
     public var wantsClose = false
-    /// 場所の特定が終わり、Grillを始めてよいか。アプリが端末を止めてから、次の段階へ進める。
+    /// 端末を止めて、起動し直してよいか。場所の特定が終われば次の段階へ進め、読む場所が増えたら会話を続ける。
     public var wantsRestart = false
+    /// Grill中に足した参考リポジトリの名前
+    public var addedRepositories: [String]?
+    /// 足したうち、読めるようにする再開がまだのもの
+    public var unreadRepositories: [String]?
+    /// 起動したときに、AIが読めるように渡した場所
+    var readablePaths: [String]?
 
     public var isLocating: Bool { kind == .grill && stage == .locating }
     /// まだ続くGrillか。特定の終わりは、Grillの終わりではない。
@@ -81,6 +87,9 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
         // `/clear` などで、同じAIのまま会話が変わることはある。
         return event.name == "SessionStart" && ["clear", "resume", "fork"].contains(event.source)
     }
+
+    /// 足した参考リポジトリを読ませるために、起動し直す必要があるか
+    var needsReload: Bool { unreadRepositories?.isEmpty == false }
 
     /// 宣言どおりに終わったので、閉じるか、次の段階へ進める。
     mutating func complete() { if isLocating { wantsRestart = true } else { wantsClose = true } }
@@ -225,6 +234,40 @@ public final class ChatStore: Sendable {
         }
     }
 
+    /// 起動し直す前に呼ぶ。会話と段階は残す。
+    func reload(_ id: String) throws {
+        try change(id) { tab in
+            (tab.hasStarted, tab.isWorking, tab.needsPermission, tab.wantsRestart) = (false, false, false, false)
+        }
+    }
+
+    /// 起動するときに、AIが読めるように渡した場所を記録する。
+    func record(readable paths: [String], for id: String) throws { try change(id) { $0.readablePaths = paths } }
+
+    /// 質問中のGrillに、参考リポジトリを足す。読めるようにする再開が必要なものの名前を返す。
+    ///
+    /// Codexは、場所を伝えればそのまま読めるので、再開しない。
+    public func addReferences(_ repositories: [(name: String, path: String)], tab id: String?, task: String) throws -> Set<String> {
+        guard let id else { throw ToddError(.failed, "参考リポジトリを足せるのは、TODDのGrillのAIだけです") }
+        return try write { db in
+            guard var tab = try ChatTab.fetchOne(db, key: id), tab.kind == .grill, tab.task == task,
+                  tab.stage == .interviewing, !tab.isFinished, !tab.wantsClose else {
+                throw ToddError(.invalidInput, "このタブは、このタスクの質問中のGrillではありません: \(task)")
+            }
+            var added = tab.addedRepositories ?? [], unread = tab.unreadRepositories ?? [], needed: Set<String> = []
+            for (name, path) in repositories {
+                if !added.contains(name) { added.append(name) }
+                guard tab.agent == .claude, tab.readablePaths?.contains(path) != true else { continue }
+                if !unread.contains(name) { unread.append(name) }
+                needed.insert(name)
+            }
+            tab.addedRepositories = added
+            tab.unreadRepositories = unread.isEmpty ? nil : unread
+            try tab.update(db)
+            return needed
+        }
+    }
+
     /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。
     public func finish(_ kind: ChatTab.Kind, tab id: String?, task: String) throws {
         guard let id else {
@@ -252,6 +295,8 @@ public final class ChatStore: Sendable {
             case "SessionStart":
                 // `/clear` などで会話が変わったら、次の起動では新しい方を再開する。
                 if let session = event.session, AgentCommand.isSession(session) { tab.session = session }
+                // 再開できたので、足した場所は読める。信頼の確認で終了したら届かず、次の再開でもう一度伝える。
+                if event.source == "resume" { tab.unreadRepositories = nil }
             case "UserPromptSubmit":
                 tab.hasFailed = false
             case "Stop":
@@ -259,6 +304,8 @@ public final class ChatStore: Sendable {
                     tab.complete()
                 } else if tab.kind == .draft, !event.hasBackgroundWork {
                     tab.hasFailed = true
+                } else if tab.needsReload, !event.hasBackgroundWork {
+                    tab.wantsRestart = true
                 }
             case "StopFailure":
                 if tab.isFinished { tab.complete() } else if tab.kind == .draft { tab.hasFailed = true }
@@ -302,6 +349,8 @@ public final class ChatStore: Sendable {
         tab.session = initialSession(tab.agent)
         (tab.hasStarted, tab.hasConversation, tab.isFinished, tab.hasFailed) = (false, false, false, false)
         (tab.isWorking, tab.needsPermission, tab.wantsRestart, tab.outcome) = (false, false, false, nil)
+        // 足した参考リポジトリは残し、新しい会話には最初から読ませる。
+        (tab.unreadRepositories, tab.readablePaths) = (nil, nil)
     }
 
     public func permissionAnswered(_ id: String) throws { try change(id) { $0.needsPermission = false } }
@@ -563,6 +612,11 @@ enum StateDatabase {
             try db.create(table: "work_reports") { table in
                 table.primaryKey("workspace", .text)
                 table.column("fingerprint", .text).notNull()
+            }
+        }
+        migrator.registerMigration("grill_references") { db in
+            try db.alter(table: "chat_tabs") { table in
+                for name in ["addedRepositories", "unreadRepositories", "readablePaths"] { table.add(column: name, .text) }
             }
         }
         return migrator
