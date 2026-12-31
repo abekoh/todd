@@ -49,6 +49,19 @@ public struct MainView: View {
         } message: { item in
             Text("「\(item.title)」のサブタスクも、すべて完了にしますか？")
         }
+        .alert(
+            "完全に削除しますか？",
+            isPresented: Binding(get: { model.pendingPurge != nil }, set: { if !$0 { model.pendingPurge = nil } }),
+            presenting: model.pendingPurge
+        ) { request in
+            Button("完全に削除", role: .destructive) { model.purge(request) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { request in
+            switch request {
+            case .task(let task): Text("「\(task.item.title)」と、ゴミ箱にあるそのサブタスクを消します。worktreeも削除します。元に戻せません。")
+            case .all: Text("ゴミ箱のタスクをすべて消します。worktreeも削除します。元に戻せません。")
+            }
+        }
         .errorAlert(model, inSettings: false)
         .tint(model.appearance.accentColor.map(Color.init(nsColor:)))
         .onChange(of: model.appearance, initial: true) {
@@ -143,7 +156,7 @@ private struct SidebarView: View {
     @AppStorage(TimelineVisibility.key) private var showsTimeline = true
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, selection: model.selection, drafts: model.chat.draftStates, appearance: model.appearance)
+        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, drafts: model.chat.draftStates, appearance: model.appearance)
             .background { if let sidebar { sidebar.ignoresSafeArea() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -205,6 +218,8 @@ private struct DetailView: View {
                 Divider()
                 TaskActions(model: model, item: item)
             }
+        } else if let task = model.selectedDeletedTask {
+            TrashedTaskView(model: model, task: task)
         } else if case .daily(let date) = model.document(for: model.selection) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daily Note \(date.description)").font(.title2.bold()).padding([.horizontal, .top], 20)
@@ -213,6 +228,40 @@ private struct DetailView: View {
         } else {
             ContentUnavailableView("タスクを選択してください", systemImage: "checklist")
         }
+    }
+}
+
+/// ゴミ箱のタスク。読むことと、元に戻すか完全に消すことだけができる。
+private struct TrashedTaskView: View {
+    let model: AppModel
+    let task: DeletedTask
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.item.title).font(.title2.bold()).textSelection(.enabled)
+                if let date = task.deletedAt {
+                    Text("削除日時: \(date.formatted(date: .numeric, time: .shortened))").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .padding([.horizontal, .top], 16)
+            .padding(.bottom, 10)
+            ScrollView {
+                // 削除したタスクの本文は、リンクや装飾にせず、書かれたまま出す。
+                Text(verbatim: task.body.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+            }
+            Divider()
+            HStack {
+                Button("元に戻す", systemImage: "arrow.uturn.backward") { model.restore(task.id) }
+                Button("完全に削除", systemImage: "trash") { model.pendingPurge = .task(task) }
+            }
+            .padding(12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -492,13 +541,6 @@ public struct TaskMenu: Commands {
                 Task { await model?.repositories.update() }
             }
             .disabled(model?.repositories.isUpdating != false)
-            Divider()
-            Menu("削除したタスクを戻す") {
-                ForEach((model?.deletedTasks ?? []).reversed()) { item in
-                    Button(item.title) { model?.restore(item.id) }
-                }
-            }
-            .disabled(model?.deletedTasks.isEmpty != false)
         }
     }
 }

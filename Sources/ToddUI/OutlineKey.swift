@@ -7,6 +7,9 @@ enum OutlineKey: Hashable, Sendable {
     /// Doneの下の完了日
     case day(LocalDate)
     case task(String)
+    case trash
+    /// ゴミ箱の中のタスク
+    case trashed(String)
 
     /// 開閉の状態を保存するときの文字列
     var storageKey: String {
@@ -14,6 +17,9 @@ enum OutlineKey: Hashable, Sendable {
         case .group(let group): "group:\(group.identifier)"
         case .day(let date): "day:\(date)"
         case .task(let id): "task:\(id)"
+        // ゴミ箱は初めから閉じておくので、開いたことを覚える。
+        case .trash: "trash:open"
+        case .trashed(let id): "trashed:\(id)"
         }
     }
 }
@@ -32,10 +38,16 @@ struct DropPlan: Equatable {
 
     let destination: Destination
     let position: Position
+    /// ゴミ箱から元に戻してから移すか
+    let restores: Bool
 
     /// - Parameter index: 落とす行の子の中での位置。`nil` なら行そのものの上。
-    init?(dragging id: String, onto target: OutlineKey, at index: Int?, in snapshot: TaskSnapshot, tree: [GroupNode]) {
-        guard let item = snapshot[id], !item.isDone else { return nil }
+    init?(dragging id: String, onto target: OutlineKey, at index: Int?, in snapshot: TaskSnapshot, tree: [GroupNode], trash: [DeletedTask] = []) {
+        let live = snapshot[id]
+        guard let item = live ?? trash.first(where: { $0.id == id })?.item, !item.isDone else { return nil }
+        restores = live == nil
+        // 親がないか完了していると、元に戻せない。
+        if restores, let parent = item.parent, snapshot[parent]?.isDone != false { return nil }
         let siblings: [String]
         switch target {
         case .group(let group):
@@ -43,12 +55,12 @@ struct DropPlan: Equatable {
             destination = .group(group)
             siblings = node.tasks.map(\.item.id)
         case .task(let parent):
-            guard parent != id, let parentItem = snapshot[parent], !parentItem.isDone,
+            guard !restores, parent != id, let parentItem = snapshot[parent], !parentItem.isDone,
                   snapshot.parent(of: parentItem) == nil, parentItem.parent == nil, snapshot.subtasks(of: id).isEmpty
             else { return nil }
             destination = .parent(parent)
             siblings = snapshot.subtasks(of: parent).map(\.id)
-        case .day:
+        case .day, .trash, .trashed:
             return nil
         }
         let next = index.flatMap { siblings.dropFirst($0).first { $0 != id } }

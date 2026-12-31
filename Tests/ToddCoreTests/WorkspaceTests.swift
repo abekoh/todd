@@ -230,6 +230,32 @@ import Testing
         #expect(try workspaces.prepare(item.id, repository: second).workspace.path == paths[1] && FileManager.default.fileExists(atPath: file))
     }
 
+    @Test func purgingCleansTheWorkspacesOfTrashedTasks() throws {
+        try addRepository()
+        let parent = try tasks.add(title: "親")
+        let child = try tasks.add(title: "子", to: .parent(parent.id))
+        try tasks.setWorkspace(child.id, repository: name, branch: "child")
+        let path = try workspaces.prepare(child.id, repository: name).workspace.path
+        let plain = try tasks.add(title: "作業場なし")
+        try tasks.delete(parent.id)
+        try tasks.delete(plain.id)
+        let file = path + "/new.txt"
+        try "a".write(toFile: file, atomically: true, encoding: .utf8)
+
+        // サブタスクの作業場を片付けられなければ、親も残す。ほかのタスクは消す。
+        let report = runtime.purgeEach(try tasks.deletedTasks().map(\.item))
+        #expect(report.purged.map(\.id) == [plain.id] && report.kept.map(\.item.id) == [parent.id])
+        #expect(report.kept.first?.reason.contains("未コミットの変更") == true)
+        #expect(Set(try tasks.deletedTasks().map(\.id)) == [parent.id, child.id])
+        #expect(FileManager.default.fileExists(atPath: file))
+
+        try FileManager.default.removeItem(atPath: file)
+        #expect(try runtime.purge(parent.id).map(\.id) == [child.id, parent.id])
+        #expect(try tasks.deletedTasks().isEmpty && !FileManager.default.fileExists(atPath: path))
+        // ブランチは残す。
+        #expect(try !git("-C", repository, "branch", "--list", "child").isEmpty)
+    }
+
     @Test func makesAFolderForTasksWithoutARepository() throws {
         let today = try tasks.snapshot().today, files = FileManager.default
         let item = try tasks.add(title: "../A社 と/B社"), folder = tasks.paths.workspaces

@@ -169,6 +169,47 @@ final class Fixture {
         #expect(try store.restore(early.id).parent == parent.id)
     }
 
+    @Test func purgingRemovesTrashedSubtasksToo() throws {
+        let parent = try store.add(title: "親")
+        let early = try store.add(title: "先に削除", to: .parent(parent.id))
+        let child = try store.add(title: "子", to: .parent(parent.id))
+        let other = try store.add(title: "別")
+        try store.delete(early.id)
+        fixture.clock.set("2026-12-12T11:00:00+09:00")
+        try store.delete(parent.id)
+        fixture.clock.set("2026-12-12T12:00:00+09:00")
+        try store.delete(other.id)
+
+        // 単独で削除したサブタスクは直下に、同時に削除したものは親の下に置く。新しいものが上になる。
+        let tree = TrashNode.tree(of: try store.deletedTasks())
+        #expect(tree.map(\.task.id) == [other.id, parent.id, early.id])
+        #expect(tree[1].subtasks.map(\.id) == [child.id])
+
+        #expect(try store.purge(parent.id).count == 3)
+        #expect(try store.deletedTasks().map(\.id) == [other.id])
+        #expect(throws: ToddError.self) { try store.purge(parent.id) }
+        #expect(throws: ToddError.self) { try store.restore(early.id) }
+    }
+
+    @Test func tasksExpireSevenDaysAfterDeletion() throws {
+        let item = try store.add(title: "期限"), unknown = try store.add(title: "日時なし"), broken = try store.add(title: "読めない日時")
+        for id in [item.id, unknown.id, broken.id] { try store.delete(id) }
+        func rewrite(_ id: String, _ line: String) throws {
+            let url = fixture.paths.trashFile(id)
+            let text = try String(contentsOf: url, encoding: .utf8)
+            try text.replacing(/deletedAt: .*\n/, with: line).write(to: url, atomically: true, encoding: .utf8)
+        }
+        try rewrite(unknown.id, "")
+        try rewrite(broken.id, "deletedAt: いつか\n")
+        fixture.clock.set("2026-12-19T09:59:59+09:00")
+        #expect(try store.expiredTasks().isEmpty)
+        fixture.clock.set("2026-12-19T10:00:00+09:00")
+        #expect(try store.expiredTasks().map(\.id) == [item.id])
+        fixture.clock.set("2027-12-19T10:00:00+09:00")
+        #expect(try store.expiredTasks().map(\.id) == [item.id])
+        #expect(try store.deletedTasks().count == 3)
+    }
+
     @Test func sectionsLinksAndBacklinks() throws {
         let target = try store.add(title: "対象")
         let source = try store.add(title: "元")
