@@ -237,6 +237,12 @@ func eventually(_ condition: () -> Bool) async -> Bool {
             _ = model.sites.icon(for: URL(string: local)!)
         }
         #expect(!SiteInformation.isLocal(URL(string: "https://example.com/")!))
+        for (from, to, allowed) in [
+            ("https://example.com/", "https://cdn.example.net/", true), ("http://localhost/", "http://localhost/login", true),
+            ("https://example.com/", "http://192.168.1.1/", false), ("http://a_b.example.com/", "http://192.168.1.1/", false),
+        ] {
+            #expect(SiteInformation.canRedirect(from: URL(string: from)!, to: URL(string: to)!) == allowed)
+        }
         try await Task.sleep(for: .milliseconds(100))
         #expect(requests.withLock { $0.isEmpty })
         for refused in ["", "a b", "file:///etc/hosts", "word"] { #expect(AppModel.completedURL(refused) == nil) }

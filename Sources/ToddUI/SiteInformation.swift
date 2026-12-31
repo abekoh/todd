@@ -88,13 +88,17 @@ final class SiteInformation {
         return URLSession(configuration: configuration)
     }()
 
-    /// 公開されたサイトから、手元や社内の機器へ移されるのを断る。
+    /// 手元や社内の機器へは、もとのリンクと同じホストの中でだけ移れる。
+    nonisolated static func canRedirect(from: URL, to: URL) -> Bool {
+        !isLocal(to) || (to.host() != nil && to.host()?.lowercased() == from.host()?.lowercased())
+    }
+
     private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
         func urlSession(
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
         ) async -> URLRequest? {
             guard let from = task.originalRequest?.url, let to = request.url else { return nil }
-            return SiteInformation.isLocal(to) && !SiteInformation.isLocal(from) ? nil : request
+            return SiteInformation.canRedirect(from: from, to: to) ? request : nil
         }
     }
 
