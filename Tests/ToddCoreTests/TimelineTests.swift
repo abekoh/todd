@@ -436,6 +436,8 @@ import Testing
         let review = #"{"__typename":"PullRequestReview","id":"r","url":"\#(url)#pullrequestreview-1","state":"APPROVED","submittedAt":"\#(at)","author":{"login":"bob"}}"#
         try setPages([[
             pullRequest(1, milestones, reviews: review, created: now), pullRequest(2, created: old), pullRequest(3, head: "x/r", created: now),
+            // このブランチから、他人のforkに出されたPR
+            pullRequest(4, created: now).replacing("github.com/o/r/pull", with: "github.com/x/r/pull"),
         ]])
         try fetch()
         try record()

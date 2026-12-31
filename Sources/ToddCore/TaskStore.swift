@@ -228,7 +228,7 @@ public final class TaskStore: Sendable {
     /// 書いたかどうかはLogsにある出来事のURLで見分けるので、同期しているほかのMacが書いたものとも重ならない。
     func recordEvents(_ id: String, _ events: [ExternalEvent], from: String) throws {
         guard let subject = events.first?.subject else { return }
-        try update(id) { file, _ in
+        _ = try update(id) { file, _ in
             var details = file.body.logs.map(\.detail)
             if !file.item.github.contains(where: { GitHubLink.isSame($0, subject) }) {
                 // 前に書いた出来事があるのに登録がなければ、オーナーが外したものなので、登録し直さない。

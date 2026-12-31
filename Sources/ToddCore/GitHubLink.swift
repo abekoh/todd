@@ -39,8 +39,10 @@ struct ExternalEvent: Codable, Equatable, Sendable {
 
     var detail: String { "\(TaskBody.link(url: id, title: label)) \(text)" }
 
+    /// タスクのブランチから、同じリポジトリに出されたPRかどうか。
+    /// 公開されたブランチからは、だれでも自分のforkにPRを出せるので、出した先も確かめる。
     func isMade(in workspaces: [TaskWorkspace]) -> Bool {
-        guard let repository, let branch else { return false }
-        return workspaces.contains { $0.branch == branch && $0.repository?.lowercased() == repository.lowercased() }
+        guard let repository = repository?.lowercased(), let branch, subject.lowercased().hasPrefix("https://\(repository)/pull/") else { return false }
+        return workspaces.contains { $0.branch == branch && $0.repository?.lowercased() == repository }
     }
 }
