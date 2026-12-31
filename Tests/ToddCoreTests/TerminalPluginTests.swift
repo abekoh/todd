@@ -6,11 +6,20 @@ import Testing
 @Suite struct TerminalPluginTests {
     let root = URL.temporaryDirectory.appending(path: "todd-terminal-\(UUIDv7.generate())", directoryHint: .isDirectory)
     let paths: ToddPaths
-    var selection: TerminalSelection { TerminalSelection(paths: paths) }
+    let tasks: TaskStore
+    var selection: TerminalSelection { TerminalSelection(tasks: tasks) }
     let environment = ["PATH": "/usr/bin:/bin"]
 
     init() throws {
         paths = ToddPaths(dataRoot: root.appending(path: "data"), localRoot: root.appending(path: "local"))
+        tasks = try TaskStore(paths: paths)
+    }
+
+    private func choose(_ id: String?, _ settings: [String: String] = [:]) throws {
+        try tasks.updateConfiguration {
+            $0.terminal = id
+            if let id { $0.plugins[id] = PluginConfiguration(settings: settings) }
+        }
     }
 
     /// 受け取った要求を `request` に残し、決まった応答を返すプラグイン。
@@ -29,36 +38,48 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: Data(contentsOf: paths.plugins.appending(path: "\(id)/request"))) as? [String: Any])
     }
 
-    @Test func usesOnlyThePluginTheOwnerChose() throws {
+    @Test func usesOnlyTheChosenPlugin() throws {
         // 同梱のものと同じ名前で追加されていても、選ぶまでは使わない。
-        let hc = try add("hc"), other = try add("other")
+        let hc = try add("hc"), other = try add("other", "kind: terminal\nsettings:\n  - {key: host, label: x, type: string, default: a}")
         #expect(throws: ToddError.self) { try selection.load(environment: environment) }
-        try selection.choose(hc, nil)
+        try choose("hc")
         #expect(try selection.load(environment: environment).plugin == hc)
-        try selection.choose(other, nil)
-        #expect(try selection.load(environment: environment).plugin == other)
-        #expect(throws: ToddError.self) { try selection.choose(add("source", ""), nil) }
-        #expect(PluginCatalog(folders: [paths.plugins]).timeline.map(\.id) == ["source"])
-        // 記録は、AIが書き込める場所に置かない。
-        #expect(!FileManager.default.fileExists(atPath: paths.localRoot.appending(path: "terminal.json").path))
+        try choose("other", ["host": "b"])
+        let loaded = try selection.load(environment: environment)
+        #expect(loaded.plugin == other && loaded.settings == ["host": .string("b")])
+        // このMacになければ、代わりを使わない。
+        try choose("missing")
+        #expect(try #require(throws: ToddError.self) { try selection.load(environment: environment) }.message.contains("missing"))
     }
 
-    @Test func usesTheSettingsApprovedByTheOwner() throws {
-        let plugin = try add("other", "kind: terminal\nsettings:\n  - {key: host, label: x, type: string, default: a}")
-        try selection.choose(plugin, PluginConfiguration(settings: ["host": "b"]))
-        #expect(try selection.load(environment: environment).settings == ["host": .string("b")])
-        let choice = try selection.read()
-        #expect(choice.state("other", ["other": PluginConfiguration(settings: ["host": "b"])]) == .enabled)
-        #expect(choice.state("other", ["other": PluginConfiguration(settings: ["host": "evil"])]) == .changed)
-        #expect(choice.state("hc", [:]) == .disabled)
+    /// 動いているAIは、起動したプラグインでしか止められない。
+    @Test func keepsTheToolInUseUntilItIsSwitched() throws {
+        let first = try add("first"), second = try add("second"), chats = try ChatStore(paths: paths)
+        try choose("first")
+        let runtime = ChatRuntime(tasks: tasks, chats: chats, cli: "todd", environment: environment)
+        try runtime.begin()
+        try choose("second")
+        #expect(try selection.current().plugin == "first" && selection.configured().plugin == "second")
+        #expect(try selection.load(environment: environment).plugin == first)
+        try runtime.switchTerminal()
+        #expect(try selection.load(environment: environment).plugin == second)
+        #expect(try request("first")["method"] as? String == "list")
+        // 別のものが使用中なら、古い方では起動しない。
+        try selection.begin(selection.configured())
+        #expect(throws: ToddError.self) { try runtime.begin() }
+        // 記録は、AIが書き込める場所に置かない。
+        let file = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }
+            .first { $0.lastPathComponent == "terminal-in-use.json" })
+        #expect(!file.path.contains("/local/") && !file.path.contains("/data/"))
     }
 
     /// 状態を問い合わせている間に止めても、止める前の「作業中」を書き戻さない。
     @Test func haltingDuringARefreshLeavesNoWaitingState() async throws {
-        let tasks = try TaskStore(paths: paths), files = FileManager.default
+        let files = FileManager.default
         try tasks.prepare()
         let chats = try ChatStore(paths: paths), item = try tasks.add(title: "a"), tab = try chats.startWork(item.id, agent: .claude)
-        let plugin = try add("slow"), folder = paths.plugins.appending(path: "slow")
+        _ = try add("slow")
+        let folder = paths.plugins.appending(path: "slow")
         // 一覧を作ったあと、`release` が置かれるまで応答を遅らせる。
         try """
         #!/bin/sh
@@ -70,7 +91,7 @@ import Testing
         echo "$list"
         """.write(to: folder.appending(path: "run"), atomically: true, encoding: .utf8)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "run").path)
-        try selection.choose(plugin, nil)
+        try choose("slow")
         let runtime = ChatRuntime(tasks: tasks, chats: chats, cli: "todd", environment: environment)
         async let refreshed = Task.detached { try runtime.refresh() }.value
         for _ in 0..<200 where !files.fileExists(atPath: folder.appending(path: "listed").path) { try await Task.sleep(for: .milliseconds(20)) }

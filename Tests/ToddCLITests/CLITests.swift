@@ -22,12 +22,12 @@ struct CommandLineTool: ~Copyable {
     }
 
     /// アプリの代わりに、タブの記録を作る。
-    func addTab(_ id: String, _ kind: String, task: String? = nil, repository: String? = nil, stage: String? = nil) throws {
+    func addTab(_ id: String, _ kind: String, agent: String = "codex", task: String? = nil, repository: String? = nil, stage: String? = nil) throws {
         _ = try run("chat", "list")
         let sqlite = Process()
         sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
         sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
-            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', 'codex', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', '\(agent)', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
         try sqlite.run()
         sqlite.waitUntilExit()
         try #require(sqlite.terminationStatus == 0)
@@ -124,42 +124,51 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "resident").status != 0)
     }
 
-    @Test func chatsCannotApprovePlugins() throws {
+    /// Claude Codeでは、ツールの許可でオーナーが確認する。確認を挟めないCodexと、端末のない実行は断る。
+    @Test func pluginsAreEnabledOnlyWithTheOwnersConfirmation() throws {
         let todd = CommandLineTool()
-        let folder = todd.root.appending(path: "local-plugins/sample"), settings = todd.root.appending(path: "local-settings")
-        for url in [folder, settings] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let folder = todd.root.appending(path: "local-plugins/sample")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try """
             {id: sample, name: 見本, version: 0.1.0, protocolVersion: 1, icon: star, executable: ./run,
-             settings: [{key: query, label: 条件, type: string, default: a}, {key: other, label: 別, type: string, default: b}]}
+             settings: [{key: query, label: 条件, type: string, default: a}]}
             """.write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
         #expect(FileManager.default.createFile(atPath: folder.appending(path: "run").path, contents: Data(), attributes: [.posixPermissions: 0o755]))
-        func sample() throws -> [String: Any] {
-            try #require(try todd.run("plugin", "list", "--json").array().first { $0["id"] as? String == "sample" })
+        for id in ["other", "hc"] {
+            let terminal = todd.root.appending(path: "local-plugins/\(id)")
+            try FileManager.default.copyItem(at: folder, to: terminal)
+            try "id: \(id)\nname: x\nversion: '1'\nprotocolVersion: 1\nkind: terminal\nicon: x\nexecutable: ./run\n"
+                .write(to: terminal.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
         }
-        try todd.addTab("resident", "resident")
-        #expect(try todd.run("plugin", "enable", "sample", input: "y\n", tab: "resident").status != 0)
-        // 端末のプラグインも、オーナーが端末で直接操作したときだけ切り替えられる。
-        let terminal = todd.root.appending(path: "local-plugins/other")
-        try FileManager.default.copyItem(at: folder, to: terminal)
-        try "id: other\nname: x\nversion: '1'\nprotocolVersion: 1\nkind: terminal\nicon: x\nexecutable: ./run\n"
-            .write(to: terminal.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
-        #expect(try todd.run("plugin", "use", "other", input: "y\n", tab: "resident").status != 0)
-        #expect(try todd.run("plugin", "use", "other", input: "y\n").status != 0)
-        #expect(try todd.run("plugin", "enable", "other", input: "y\n").status != 0)
-        #expect(!FileManager.default.fileExists(atPath: settings.appending(path: "terminal.json").path))
-        #expect(try todd.run("plugin", "enable", "sample", input: "y\n").status != 0)
-        #expect(try sample()["enabled"] as? Bool == false)
+        func plugin(_ id: String) throws -> [String: Any] {
+            try #require(try todd.run("plugin", "list", "--json").array().first { $0["id"] as? String == id })
+        }
+        try todd.addTab("codex", "resident")
+        try todd.addTab("claude", "manual", agent: "claude")
+        try todd.addTab("draft", "draft", agent: "claude")
+        for tab in ["codex", "draft", "closed", nil] {
+            #expect(try todd.run("plugin", "enable", "sample", input: "y\n", tab: tab).status != 0)
+            #expect(try todd.run("plugin", "use", "other", input: "y\n", tab: tab).status != 0)
+        }
+        #expect(try plugin("sample")["enabled"] as? Bool == false && plugin("other")["enabled"] as? Bool == false)
 
-        // オーナーが有効にしたことにする。
-        try #"{"sample":{}}"#.write(to: settings.appending(path: "plugins.json"), atomically: true, encoding: .utf8)
-        #expect(try todd.run("plugin", "set", "sample", "query", "c").status == 0)
-        #expect(try sample()["enabled"] as? Bool == true)
+        #expect(try todd.run("plugin", "enable", "other", tab: "claude").status != 0)
+        #expect(try todd.run("plugin", "enable", "sample", tab: "claude").status == 0)
+        #expect(try todd.run("plugin", "set", "sample", "query", "c", tab: "claude").status == 0)
+        #expect(try plugin("sample")["enabled"] as? Bool == true && (plugin("sample")["settings"] as? [String: String]) == ["query": "c"])
         #expect(try todd.run("plugin", "set", "sample", "query", String(repeating: "x", count: 501)).status == 2)
-        #expect(try todd.run("plugin", "set", "sample", "query", "d", tab: "resident").status == 0)
-        #expect(try sample()["enabled"] as? Bool == false && sample()["needsApproval"] as? Bool == true)
-        // 確認を待っている間は、オーナーが別の設定を変えても、AIの変更は承認されない。
-        #expect(try todd.run("plugin", "set", "sample", "other", "e").status == 0)
-        #expect(try sample()["needsApproval"] as? Bool == true)
+        #expect(try todd.run("plugin", "disable", "sample").status == 0)
+        #expect(try plugin("sample")["enabled"] as? Bool == false)
+
+        // 使用中のツールは、TODDが切り替えるまで変わらない。
+        let settings = todd.root.appending(path: "local-settings")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try #"{"choice":{"plugin":"hc","settings":{}}}"#.write(to: settings.appending(path: "terminal-in-use.json"), atomically: true, encoding: .utf8)
+        #expect(try todd.run("plugin", "use", "sample", tab: "claude").status != 0)
+        #expect(try todd.run("plugin", "use", "other", tab: "claude").status == 0)
+        #expect(try plugin("hc")["enabled"] as? Bool == true && plugin("other")["isSwitchPending"] as? Bool == true)
+        #expect(try todd.run("plugin", "use", "hc", tab: "claude").status == 0)
+        #expect(try plugin("other")["isSwitchPending"] as? Bool == false)
     }
 
     /// 許可の設定がないCodexでも、裏で進むタブからは、対象のタスクに書くことしかできない。

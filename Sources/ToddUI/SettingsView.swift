@@ -486,7 +486,6 @@ private struct RepositorySettings: View {
 
 private struct PluginSettings: View {
     let model: AppModel
-    @State private var enabling: Plugin?
     private var timeline: TimelineController { model.timeline }
 
     var body: some View {
@@ -500,67 +499,33 @@ private struct PluginSettings: View {
             }
             ForEach(timeline.catalog.timeline) { plugin in
                 Section {
-                    let isChanged = timeline.changedPlugins.contains(plugin)
-                    Toggle(isOn: Binding { isChanged || timeline.enabledPlugins.contains(plugin) } set: { isOn in
-                        if isOn { enabling = plugin } else { timeline.disable(plugin) }
-                    }) {
+                    Toggle(isOn: Binding { timeline.enabledPlugins.contains(plugin) } set: { model.enable(plugin, $0) }) {
                         Label { Text(plugin.name) } icon: { PluginIcon(plugin: plugin) }
-                        Text("タイムラインに取り込みます。有効にするかどうかは、Macごとに決めます。")
-                    }
-                    if isChanged {
-                        confirmation("設定がほかから変わったため、取得を止めています", plugin, "この設定で再開") {
-                            timeline.approve(plugin, $0)
-                        }
+                        Text("タイムラインに取り込み、内容を保存します。すべてのMacで有効になります。")
                     }
                     fields(plugin)
                 }
             }
             Section("AIの端末") {
-                let choice = model.chat.terminalChoice, configurations = model.configuration.plugins
-                if model.chat.terminalPlugins.count > 1 {
-                    Picker("使うツール", selection: Binding { choice?.plugin ?? "" } set: { id in
-                        guard id != choice?.plugin, let plugin = model.chat.terminalPlugins.first(where: { $0.id == id }) else { return }
-                        model.chat.requestSwitch(to: plugin, configurations[id], fromSettings: true)
-                    }) {
-                        ForEach(model.chat.terminalPlugins) { Text($0.name).tag($0.id) }
+                let chat = model.chat, selected = model.configuration.terminal ?? chat.pendingTerminal?.plugin ?? chat.terminalPlugin ?? ""
+                if chat.terminalPlugins.count > 1 {
+                    Picker("使うツール", selection: Binding { selected } set: { if $0 != selected { chat.requestSwitch(to: $0, fromSettings: true) } }) {
+                        ForEach(chat.terminalPlugins) { Text($0.name).tag($0.id) }
+                        if !chat.terminalPlugins.contains(where: { $0.id == selected }) { Text("\(Plugin.visible(selected))（このMacにない）").tag(selected) }
+                    }
+                } else {
+                    LabeledContent("使うツール", value: chat.terminalPlugins.first { $0.id == selected }?.name ?? "\(Plugin.visible(selected))（このMacにない）")
+                }
+                if let pending = chat.pendingTerminal {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("変わった設定は、動いているAIを止めるまで使いません", systemImage: "clock.arrow.circlepath")
+                        Button("切り替える…") { chat.requestSwitch(to: pending.plugin, fromSettings: true) }
                     }
                 }
-                ForEach(model.chat.terminalPlugins.filter { $0.id == choice?.plugin }) { plugin in
-                    if model.chat.terminalPlugins.count == 1 {
-                        LabeledContent { Text(plugin.name) } label: { Text("使うツール") }
-                    }
-                    if choice?.state(plugin.id, configurations) == .changed {
-                        confirmation("変わった設定は、まだ使っていません", plugin, "この設定に切り替える…") {
-                            model.chat.requestSwitch(to: plugin, $0, fromSettings: true)
-                        }
-                    }
-                    fields(plugin)
-                }
+                ForEach(chat.terminalPlugins.filter { $0.id == selected }) { fields($0) }
             }
         }
         .formStyle(.grouped)
-        .alert(
-            "\(enabling?.name ?? "")を有効にしますか?",
-            isPresented: Binding { enabling != nil } set: { if !$0 { enabling = nil } },
-            // 見せた設定だけを認めるように、開いた時点の設定を渡す。
-            presenting: enabling.map { ($0, timeline.configuration(of: $0)) }
-        ) { plugin, configuration in
-            Button("有効にする") { timeline.approve(plugin, configuration) }
-            Button("キャンセル", role: .cancel) {}
-        } message: { plugin, configuration in
-            Text("取得した内容をこのMacに保存し、同期フォルダを通してほかのMacと共有します。\n\n\(plugin.describe(configuration))")
-        }
-    }
-
-    private func confirmation(
-        _ message: String, _ plugin: Plugin, _ action: String, perform: @escaping (PluginConfiguration) -> Void
-    ) -> some View {
-        let configuration = model.configuration.plugins[plugin.id] ?? PluginConfiguration()
-        return VStack(alignment: .leading, spacing: 6) {
-            Label(message, systemImage: "hand.raised.fill")
-            Text(plugin.describe(configuration)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-            Button(action) { perform(configuration) }
-        }
     }
 
     private func fields(_ plugin: Plugin) -> some View {

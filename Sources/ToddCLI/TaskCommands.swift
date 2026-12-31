@@ -198,7 +198,7 @@ struct TaskCommand: ParsableCommand {
         func run() throws {
             let context = try Context()
             let item = try context.resolve(task, try context.store.snapshot())
-            let source = try LogSource(context.store.paths, item)
+            let source = try LogSource(context.store, item)
             let detail = try readInput(bodyFile).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !detail.isEmpty else { throw ToddError(.invalidInput, "ログの内容がありません") }
             let written = try context.store.addLog(item.id, from: source.from, source.prefix + detail)
@@ -496,9 +496,10 @@ struct AttachmentOutput: Encodable {
 struct LogSource {
     var from = "TODD", prefix = ""
 
-    init(_ paths: ToddPaths, _ item: TaskItem) throws {
+    init(_ store: TaskStore, _ item: TaskItem) throws {
+        let paths = store.paths
         guard let id = ProcessInfo.processInfo.environment["TODD_TAB_ID"], let tab = try ChatStore(paths: paths).tab(id), tab.kind == .work else { return }
-        let plugin = try TerminalSelection(paths: paths).read().plugin
+        let plugin = try TerminalSelection(tasks: store).current().plugin
         from = PluginCatalog(paths: paths)[plugin]?.name ?? plugin
         let repositories = item.workspaces.repositories
         if let repository = tab.repository, repositories.count > 1 { prefix = TaskWorkspace.label(of: repository, among: repositories) + ": " }

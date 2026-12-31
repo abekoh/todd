@@ -44,7 +44,7 @@ struct ChatView: View {
             let current = chat.terminalPlugin
             ForEach(chat.terminalPlugins) { plugin in
                 Toggle(plugin.name, isOn: Binding { plugin.id == current } set: { _ in
-                    if plugin.id != current { chat.requestSwitch(to: plugin, model.snapshot?.configuration.plugins[plugin.id]) }
+                    if plugin.id != current { chat.requestSwitch(to: plugin.id) }
                 })
             }
         }
@@ -78,8 +78,8 @@ extension View {
     /// AIの端末のツールを切り替える前の確認。操作したウィンドウに出す。
     func terminalSwitchAlert(_ chat: ChatController, inSettings: Bool) -> some View {
         alert(
-            "\(chat.switchRequest?.plugin.name ?? "")に切り替えますか?",
-            isPresented: Binding { chat.switchRequest?.isFromSettings == inSettings } set: { if !$0 { chat.switchRequest = nil } },
+            "\(chat.switchRequest?.name ?? "")に切り替えますか?",
+            isPresented: Binding { chat.switchRequest?.isFromSettings == inSettings } set: { if !$0 { chat.dismissSwitch() } },
             presenting: chat.switchRequest
         ) { request in
             Button("切り替える", role: request.running == [] ? nil : .destructive) { chat.confirmSwitch(request) }
@@ -90,8 +90,9 @@ extension View {
             case []?: "動いているAIはありません。"
             case let names?: "次のAIを止めます。会話は、切り替えたあとで再開できます。\n\(names.joined(separator: "\n"))"
             }
-            let settings = request.plugin.describe(request.configuration)
-            Text("AIの起動コマンドと環境変数を、このツールに渡します。\n\(effect)\(settings.isEmpty ? "" : "\n\n設定:\n\(settings)")")
+            let reason = request.following == nil ? "" : "AIの端末に使うツールの設定が変わりました。\n"
+            let missing = request.isMissing ? "\nこのツールはこのMacにないので、切り替えるとAIを起動できません。" : ""
+            Text(reason + effect + missing)
         }
     }
 }

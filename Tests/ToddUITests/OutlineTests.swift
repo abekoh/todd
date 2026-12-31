@@ -120,9 +120,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let item = try scratch.store.add(title: "消す")
         let child = try scratch.store.add(title: "子", to: .parent(item.id))
         await model.start()
-        let coordinator = OutlineCoordinator(model: model, defaults: scratch.defaults)
-        // 前の版で保存した開閉の状態があっても、ゴミ箱は閉じておく。
-        scratch.defaults.set(["group:done"], forKey: "collapsedRows")
+        let coordinator = OutlineCoordinator(model: model)
         let outline = coordinator.outline
         func titles() -> [String] {
             (0..<outline.numberOfRows).compactMap { row in
@@ -141,7 +139,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
 
         // 開いたことは覚えておく。
         outline.expandItem(outline.item(atRow: outline.numberOfRows - 1))
-        #expect(scratch.defaults.stringArray(forKey: "collapsedRows")?.contains("trash:open") == true)
+        #expect(model.collapsedRows.contains("trash:open"))
         #expect(titles() == ["ゴミ箱", "消す", "子"])
 
         model.select(.trashed(item.id))
@@ -192,7 +190,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
     @Test func commandDeleteInTheTreeMovesTheTaskToTheTrash() async throws {
         let item = try scratch.store.add(title: "消す")
         await model.start()
-        let coordinator = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let coordinator = OutlineCoordinator(model: model)
         coordinator.update(tree: model.tree, selection: .task(item.id))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -256,7 +254,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let parent = try scratch.store.add(title: "親")
         let child = try scratch.store.add(title: "子", to: .parent(parent.id))
         await model.start()
-        let outline = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let outline = OutlineCoordinator(model: model)
         outline.update(tree: model.tree, selection: .task(child.id))
         func titles() -> [String] {
             (0..<outline.outline.numberOfRows).map {
@@ -281,7 +279,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         try scratch.store.setWaiting(ai.id, .ai)
         try scratch.store.setWaiting(owner.id, .owner)
         await model.start()
-        let outline = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let outline = OutlineCoordinator(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let scroll = NSScrollView()
@@ -384,7 +382,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let parent = try scratch.store.add(title: "親")
         try scratch.store.add(title: "子", to: .parent(parent.id))
         await model.start()
-        let coordinator = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let coordinator = OutlineCoordinator(model: model)
         let outline = coordinator.outline
         coordinator.update(tree: model.tree, selection: nil)
         let draft = 1, task = 2
@@ -409,7 +407,7 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(model.selection == .group(.builtIn(.draft)))
         click(draft)
         #expect(!isOpen(draft))
-        #expect(scratch.defaults.stringArray(forKey: "collapsedRows")?.contains("group:draft") == true)
+        #expect(model.collapsedRows.contains("group:draft"))
         click(draft)
         #expect(isOpen(draft))
 
@@ -419,5 +417,11 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         click(draft)
         #expect(isOpen(draft))
         coordinator.toggleGroup(atRow: -1)
+
+        // ほかのMacでの開閉も反映する。
+        coordinator.update(tree: model.tree, selection: nil, collapsed: ["group:draft"])
+        #expect(!isOpen(draft))
+        coordinator.update(tree: model.tree, selection: nil, collapsed: [])
+        #expect(isOpen(draft) && model.collapsedRows == ["group:done"])
     }
 }

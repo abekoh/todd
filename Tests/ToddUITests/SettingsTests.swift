@@ -58,18 +58,69 @@ import Testing
         #expect(model.errorMessage == nil)
     }
 
-    @Test func settingsChangedHereDoNotNeedAnotherConfirmation() async throws {
+    @Test func pluginsAreEnabledOnEveryMac() async throws {
         await model.start()
         defer { model.timeline.stop() }
         let plugin = try #require(model.timeline.catalog["sample"]), setting = try #require(plugin.manifest.settings?.first)
-        #expect(setting.text(in: model.timeline.configuration(of: plugin)) == "in:inbox")
-        model.timeline.approve(plugin, model.timeline.configuration(of: plugin))
-        model.setPlugin(plugin, "query", to: "is:unread")
-        #expect(await eventually { model.configuration.plugins["sample"]?.settings == ["query": "is:unread"] })
+        #expect(setting.text(in: model.timeline.configuration(of: plugin)) == "in:inbox" && model.timeline.enabledPlugins.isEmpty)
+        let other = try otherMac()
+        try other.enablePlugin("sample", true)
         #expect(await eventually { model.timeline.enabledPlugins.contains(plugin) })
-        // ほかから変わった設定は、確認するまで使わない。
-        try store.updateConfiguration { $0.plugins["sample"]?.settings["query"] = "in:all" }
-        #expect(await eventually { model.timeline.changedPlugins.contains(plugin) })
+        model.setPlugin(plugin, "query", to: "is:unread")
+        #expect(await eventually { (try? other.configuration().plugins["sample"]) == PluginConfiguration(enabled: true, settings: ["query": "is:unread"]) })
+        #expect(model.timeline.enabledPlugins.contains(plugin))
+        model.enable(plugin, false)
+        #expect(await eventually { (try? other.configuration().plugins["sample"]?.enabled) == false && model.timeline.enabledPlugins.isEmpty })
+    }
+
+    private func otherMac() throws -> TaskStore {
+        try TaskStore(paths: ToddPaths(dataRoot: store.paths.dataRoot, localRoot: scratch.root.appending(path: "other")))
+    }
+
+    @Test func headingsFoldTogether() {
+        let all = Set(FixedSection.allCases.map(\.rawValue))
+        model.toggleAllSections()
+        #expect(model.collapsedSections == all.union(["Frontmatter"]))
+        model.toggleAllSections()
+        #expect(model.collapsedSections == ["Frontmatter"])
+        model.collapseSections(["Frontmatter"], false)
+        #expect(model.collapsedSections.isEmpty)
+    }
+
+    @Test func foldingIsSharedBetweenMacs() async throws {
+        await model.start()
+        let other = try otherMac()
+        #expect(model.showsTimeline && model.collapsedSections == ["Frontmatter"] && model.collapsedRows == ["group:done"])
+        model.showTimeline(false)
+        model.toggleAllSections()
+        model.collapseSections(["Goal"], false)
+        // 画面はすぐに変わり、ファイルにはまとめて書く。
+        #expect(!model.showsTimeline && !model.collapsedSections.contains("Goal") && model.collapsedSections.contains("Context"))
+        #expect(try other.configuration().layout == LayoutConfiguration())
+        // 書き込むのを待っている間にほかのMacが変えた分も残る。
+        try other.updateConfiguration { $0.layout.collapsedRows = ["group:later"] }
+        model.setRow("group:draft", isStored: true)
+        #expect(await eventually { (try? other.configuration().layout.collapsedRows) == ["group:later", "group:draft"] })
+        #expect(await eventually { model.collapsedRows == ["group:later", "group:draft"] })
+        #expect(try other.configuration().layout.showTimeline == false && !model.showsTimeline)
+
+        try other.updateConfiguration { $0.layout.showTimeline = true }
+        #expect(await eventually { model.showsTimeline })
+        // 終了する直前の操作も書き込む。
+        model.showTimeline(false)
+        await model.prepareToQuit()
+        #expect(try other.configuration().layout.showTimeline == false && model.errorMessage == nil)
+    }
+
+    @Test func theFirstLaunchMovesTheSettingsOfThisMac() throws {
+        scratch.defaults.set("", forKey: "collapsedSections")
+        scratch.defaults.set(false, forKey: "showsTimeline")
+        let model = try AppModel(
+            store: store, defaults: scratch.defaults, chat: ChatController(tasks: store, loadEnvironment: { [:] }),
+            timeline: TimelineController(paths: store.paths, loadEnvironment: { [:] })
+        )
+        #expect(!model.showsTimeline && model.collapsedSections.isEmpty && model.errorMessage == nil)
+        #expect(scratch.defaults.object(forKey: "showsTimeline") == nil)
     }
 
     @Test func theAccentIsDrawnBehindTheTextOfTheSelectedRow() throws {

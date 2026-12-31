@@ -120,7 +120,8 @@ extension Scratch {
         self.scratch = scratch
         let bin = try scratch.addAgent(), cli = products.appending(path: "todd").path
         let manifest = try String(contentsOf: URL(filePath: #filePath).appending(path: "../../../Plugins/hc/plugin.yaml").standardizedFileURL, encoding: .utf8)
-        try TerminalSelection(paths: scratch.store.paths).choose(scratch.addTerminal("hc", executable: "hc-plugin", manifest: manifest), nil)
+        try scratch.addTerminal("hc", executable: "hc-plugin", manifest: manifest)
+        try scratch.store.updateConfiguration { $0.terminal = "hc" }
         // 本物のAIより先に、このスクリプトが見つかるようにする。
         let path = "\(bin.path):/usr/bin:/bin:\((TestCore.hc! as NSString).deletingLastPathComponent)"
         let environment = TestCore.environment.merging(["PATH": path]) { $1 }
@@ -542,8 +543,12 @@ extension Scratch {
 
     @Test func runsWithoutHcAndSwitchesToAnotherTool() async throws {
         #expect(await { await model.start(); return chat.unavailable }()?.contains("hc") == true)
-        let first = try scratch.addSampleTerminal("first"), second = try scratch.addSampleTerminal("second")
-        try TerminalSelection(paths: scratch.store.paths).choose(first, nil)
+        try scratch.addSampleTerminal("first")
+        try scratch.addSampleTerminal("second")
+        // 選んだツールがなければ、AIを起動しない。
+        try scratch.store.updateConfiguration { $0.terminal = "missing" }
+        #expect(await eventually { chat.unavailable?.contains("missing") == true } && chat.agents.isEmpty)
+        try scratch.store.updateConfiguration { $0.terminal = "first" }
         #expect(await eventually { chat.selectedTab?.session == "s" && chat.unavailable == nil })
         let resident = try #require(chat.selectedTab)
         #expect(chat.openLabel == nil)
@@ -561,7 +566,7 @@ extension Scratch {
         try say("say", resident, "first")
         #expect(await eventually { chat.tabs.allSatisfy(\.hasConversation) })
 
-        chat.requestSwitch(to: second, nil)
+        chat.requestSwitch(to: "second")
         #expect(await eventually { chat.switchRequest?.running == ["Claude Code", "作業: 調べる"] })
         let old = chat.agents.values.compactMap { pid_t($0.id) }
         chat.confirmSwitch(try #require(chat.switchRequest))
@@ -576,10 +581,44 @@ extension Scratch {
         chat.stop()
         for id in chat.tabs.map(\.id) { try scratch.runtimeStop(id) }
     }
+
+    /// ほかのMacでの選択は、動いているAIがあれば確認してから使い、なければすぐに使う。
+    @Test func followsTheToolChosenOnAnotherMac() async throws {
+        for id in ["first", "second", "third"] { try scratch.addSampleTerminal(id) }
+        let other = try TaskStore(paths: ToddPaths(dataRoot: scratch.store.paths.dataRoot, localRoot: scratch.root.appending(path: "other")))
+        try other.updateConfiguration { $0.terminal = "first" }
+        await model.start()
+        #expect(await eventually { chat.agents.count == 1 && chat.terminalPlugin == "first" })
+        let resident = try #require(chat.tabs.first), agent = try #require(chat.agents[resident.id]?.id)
+
+        try other.updateConfiguration { $0.terminal = "second" }
+        #expect(await eventually { chat.switchRequest?.plugin == "second" && chat.switchRequest?.running == ["Claude Code"] })
+        // 見送ったら、同じ内容では尋ねず、いまのツールを使い続ける。
+        chat.dismissSwitch()
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(chat.switchRequest == nil && chat.pendingTerminal?.plugin == "second")
+        #expect(chat.terminalPlugin == "first" && chat.agents[resident.id]?.id == agent)
+
+        try other.updateConfiguration { $0.terminal = "third" }
+        #expect(await eventually { chat.switchRequest?.plugin == "third" })
+        chat.confirmSwitch(try #require(chat.switchRequest))
+        #expect(await eventually { chat.terminalPlugin == "third" && chat.agents[resident.id]?.isLive == true })
+        #expect(kill(try #require(pid_t(agent)), 0) != 0 && chat.pendingTerminal == nil && chat.switchRequest == nil)
+
+        // アプリを閉じている間にAIが終わっていれば、次の起動では尋ねずに切り替える。
+        chat.stop()
+        try scratch.runtimeStop(resident.id)
+        try other.updateConfiguration { $0.terminal = "second" }
+        await chat.start(agent: .claude)
+        #expect(await eventually { chat.terminalPlugin == "second" && chat.agents[resident.id]?.isLive == true })
+        #expect(chat.switchRequest == nil && model.errorMessage == nil)
+        chat.stop()
+        try scratch.runtimeStop(resident.id)
+    }
 }
 
 extension Scratch {
     func runtimeStop(_ tab: String) throws {
-        try TerminalSelection(paths: store.paths).load(environment: ["PATH": "/usr/bin:/bin"]).stop(tab)
+        try TerminalSelection(tasks: store).load(environment: ["PATH": "/usr/bin:/bin"]).stop(tab)
     }
 }

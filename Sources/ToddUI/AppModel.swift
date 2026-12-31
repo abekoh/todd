@@ -31,6 +31,8 @@ public final class AppModel {
     private(set) var deletedTasks: [DeletedTask] = []
     private(set) var trash: [TrashNode] = []
     private(set) var selection: OutlineKey?
+    /// 開閉と表示。まだ書き込んでいない操作も含む。
+    private(set) var layout = LayoutConfiguration()
 
     var newTask: NewTaskRequest?
     var startRequest: StartRequest?
@@ -67,6 +69,11 @@ public final class AppModel {
     /// `todd select` による変更と、自分が書いた値とを見分けるための記録
     @ObservationIgnored private var recordedSelection: String?
     @ObservationIgnored private var pendingRecords = 0
+    /// まだ書き込んでいない開閉の操作。ほかのMacの変更を消さないように、結果ではなく操作を覚えておく。
+    @ObservationIgnored private var layoutChanges: [(id: UUID, apply: LayoutChange)] = []
+    @ObservationIgnored private var savingLayout: Task<Void, Never>?
+
+    typealias LayoutChange = @Sendable (inout LayoutConfiguration) -> Void
 
     public convenience init() throws {
         let paths = try ToddPaths.resolveForApp()
@@ -88,6 +95,9 @@ public final class AppModel {
         editor = EditorController(service: service)
         try store.prepare()
         recordedSelection = try store.selectedTask()
+        let migrated = Result { try SettingsMigration(tasks: store, defaults: defaults).run() }
+        // 隠しているタイムラインが、起動の直後に一瞬見えないようにする。
+        layout = (try? store.configuration().layout) ?? layout
 
         editor.openTask = { [weak self] id in self?.select(.task(id)) }
         editor.openLink = { [weak self] url in self?.openLink(url) }
@@ -128,6 +138,8 @@ public final class AppModel {
         purgeTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { _ = Task { await self?.purgeExpired() } }
         }
+        chat.isSettingsActive = { [weak self] in self?.isSettingsActive == true }
+        if case .failure(let error) = migrated { report(error) }
     }
 
     public func start() async {
@@ -143,6 +155,7 @@ public final class AppModel {
 
     public func prepareToQuit() async {
         await editor.prepareToQuit()
+        await saveLayout()
         chat.stop()
         timeline.stop()
         await sync.stop()
@@ -175,6 +188,9 @@ public final class AppModel {
             if deleted != deletedTasks { (deletedTasks, trash) = (deleted, TrashNode.tree(of: deleted)) }
             let tree = snapshot.tree()
             self.snapshot = snapshot
+            var layout = snapshot.configuration.layout
+            for change in layoutChanges { change.apply(&layout) }
+            if layout != self.layout { self.layout = layout }
             if tree != self.tree { self.tree = tree }
             if problems != self.problems { self.problems = problems }
         } catch {
@@ -186,6 +202,34 @@ public final class AppModel {
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
         if let snapshot { await timeline.updateTasks(snapshot, service: service) }
+    }
+
+    // MARK: 開閉と表示
+
+    /// すぐ画面に反映し、続けて操作した分をまとめて書き込む。
+    func changeLayout(_ change: @escaping LayoutChange) {
+        change(&layout)
+        layoutChanges.append((UUID(), change))
+        savingLayout?.cancel()
+        savingLayout = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { await saveLayout() }
+        }
+    }
+
+    private func saveLayout() async {
+        let changes = layoutChanges
+        guard !changes.isEmpty else { return }
+        let applied = changes.map(\.apply)
+        await attempt { store in
+            try store.updateConfiguration { configuration in
+                for change in applied { change(&configuration.layout) }
+            }
+        }
+        // 読み直すまで残し、書き込む前に読んだ内容で画面が戻らないようにする。
+        await refresh()
+        let saved = Set(changes.map(\.id))
+        layoutChanges.removeAll { saved.contains($0.id) }
     }
 
     /// ファイルを読み直し、作業のAIの状態も問い合わせる。

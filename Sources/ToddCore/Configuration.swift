@@ -61,11 +61,44 @@ public struct TypeDefinition: Codable, Equatable, Sendable {
 }
 
 /// プラグインの設定。値は文字列で持ち、型はマニフェストに従って解釈する。
-/// 有効かどうかは、AIや別の端末が書き換えられるここではなく、`PluginApprovals` に記録する。
 public struct PluginConfiguration: Equatable, Sendable {
+    /// タイムラインのプラグインを使うか。書かれていなければ `nil` で、使わない。
+    public var enabled: Bool?
     public var settings: [String: String]
 
-    public init(settings: [String: String] = [:]) { self.settings = settings }
+    public init(enabled: Bool? = nil, settings: [String: String] = [:]) { (self.enabled, self.settings) = (enabled, settings) }
+}
+
+/// 画面の開閉と表示。書かれていない項目は `nil` とし、既定に従う。
+public struct LayoutConfiguration: Equatable, Sendable {
+    public var showTimeline: Bool?
+    /// 閉じている、タスク詳細の見出し
+    public var collapsedSections: Set<String>?
+    /// 閉じている、ツリーの行
+    public var collapsedRows: Set<String>?
+
+    public init() {}
+
+    init(_ yaml: YAMLMapping) {
+        showTimeline = yaml["showTimeline"].flatMap(Bool.init)
+        collapsedSections = Self.names(yaml[node: "collapsedSections"])
+        collapsedRows = Self.names(yaml[node: "collapsedRows"])
+    }
+
+    private static func names(_ node: Node?) -> Set<String>? {
+        guard case .sequence(let sequence)? = node else { return nil }
+        return Set(sequence.compactMap(\.string))
+    }
+
+    /// 変わった項目だけを書き、ほかの値は残す。
+    func write(to yaml: inout YAMLMapping, from old: LayoutConfiguration) {
+        func list(_ names: Set<String>?) -> Node? {
+            names.map { .sequence(Node.Sequence($0.sorted().map(YAMLMapping.scalar), Tag(.seq), $0.isEmpty ? .flow : .block)) }
+        }
+        if showTimeline != old.showTimeline { yaml[node: "showTimeline"] = showTimeline.map { YAMLMapping.plain(String($0)) } }
+        if collapsedSections != old.collapsedSections { yaml[node: "collapsedSections"] = list(collapsedSections) }
+        if collapsedRows != old.collapsedRows { yaml[node: "collapsedRows"] = list(collapsedRows) }
+    }
 }
 
 /// 画面の見た目。知らない値は既定とみなし、新しい版が書いた設定でも読めるようにする。
@@ -110,7 +143,10 @@ public struct Configuration: Equatable, Sendable {
     public var dayStartHour = 4
     /// チャットで使うAI
     public var agent = ChatAgent.claude
+    /// AIの端末に使うプラグインのID。書かれていなければ、同梱のhc版を使う。
+    public var terminal: String?
     public var appearance = AppearanceConfiguration()
+    public var layout = LayoutConfiguration()
     /// ツリーに表示する順のグループ
     public var groups = BuiltInGroup.allCases.map { GroupDefinition(id: .builtIn($0), name: $0.displayName) }
     /// 追加した種類。組み込みの種類は含まない。
@@ -146,11 +182,17 @@ public struct Configuration: Equatable, Sendable {
             }
             self.agent = value
         }
+        terminal = yaml["terminal"]
         if case .mapping(let appearance)? = yaml[node: "appearance"] { self.appearance = AppearanceConfiguration(YAMLMapping(appearance)) }
+        if case .mapping(let layout)? = yaml[node: "layout"] { self.layout = LayoutConfiguration(YAMLMapping(layout)) }
         if let plugins = yaml[node: "plugins"] {
             for entry in try Self.entries(plugins, key: "plugins") {
                 guard let id = entry["id"] else { throw ToddError(.failed, "config.yamlの plugins に id がありません") }
                 var plugin = PluginConfiguration()
+                if let enabled = entry["enabled"] {
+                    guard let value = Bool(enabled) else { throw ToddError(.failed, "config.yamlのプラグイン \(id) の enabled は true か false で指定してください") }
+                    plugin.enabled = value
+                }
                 if case .mapping(let settings)? = entry[node: "settings"] {
                     for (key, value) in settings {
                         if let key = key.string, case .scalar(let value) = value { plugin.settings[key] = value.string }
@@ -183,12 +225,15 @@ public struct Configuration: Equatable, Sendable {
         if agent != old.agent {
             yaml[node: "agent"] = YAMLMapping.plain(agent.rawValue)
         }
-        if appearance != old.appearance {
+        if terminal != old.terminal { yaml["terminal"] = terminal }
+        func update(_ key: String, _ write: (inout YAMLMapping) -> Void) {
             var content = YAMLMapping()
-            if case .mapping(let current)? = yaml[node: "appearance"] { content = YAMLMapping(current) }
-            appearance.write(to: &content, from: old.appearance)
-            yaml[node: "appearance"] = .mapping(content.node)
+            if case .mapping(let current)? = yaml[node: key] { content = YAMLMapping(current) }
+            write(&content)
+            yaml[node: key] = .mapping(content.node)
         }
+        if appearance != old.appearance { update("appearance") { appearance.write(to: &$0, from: old.appearance) } }
+        if layout != old.layout { update("layout") { layout.write(to: &$0, from: old.layout) } }
         if groups != old.groups {
             yaml[node: "groups"] = Self.sequence(groups.map { group in
                 switch group.id {
@@ -200,6 +245,7 @@ public struct Configuration: Equatable, Sendable {
         if plugins != old.plugins {
             yaml[node: "plugins"] = .sequence(Node.Sequence(plugins.sorted { $0.key < $1.key }.map { id, plugin in
                 var entry = [(Node("id"), YAMLMapping.scalar(id))]
+                if let enabled = plugin.enabled { entry.append((Node("enabled"), YAMLMapping.plain(String(enabled)))) }
                 if !plugin.settings.isEmpty {
                     let settings = plugin.settings.sorted { $0.key < $1.key }.map { (Node($0.key), YAMLMapping.scalar($0.value)) }
                     entry.append((Node("settings"), .mapping(Node.Mapping(settings, Tag(.map), .block))))

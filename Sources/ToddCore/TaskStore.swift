@@ -759,6 +759,20 @@ public final class TaskStore: Sendable {
         try Files.write(Data(try yaml.serialized().utf8), to: paths.config, temporary: paths.temporary)
     }
 
+    public func enablePlugin(_ id: String, _ isEnabled: Bool) throws {
+        try updateConfiguration { $0.plugins[id, default: PluginConfiguration()].enabled = isEnabled }
+    }
+
+    /// プラグインの設定を変える。`text` が `nil` なら既定に戻す。
+    public func setPlugin(_ plugin: Plugin, _ key: String, to text: String?) throws {
+        guard let setting = plugin.manifest.settings?.first(where: { $0.key == key }) else {
+            let known = (plugin.manifest.settings ?? []).map(\.key).joined(separator: "、")
+            throw ToddError(.notFound, "設定が見つかりません: \(key)(\(known))")
+        }
+        let text = try text.map { try setting.parse($0).text }
+        try updateConfiguration { $0.plugins[plugin.id, default: PluginConfiguration()].settings[key] = text }
+    }
+
     @discardableResult
     public func addGroup(name: String) throws -> GroupDefinition {
         let group = GroupDefinition(id: .custom(UUIDv7.generate(at: now())), name: name.trimmingCharacters(in: .whitespaces))

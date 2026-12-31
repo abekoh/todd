@@ -18,14 +18,12 @@ final class TimelineController {
     /// オーナーが閉じたエラー。同じ失敗が自動の取得で繰り返されても、また出さない。
     private var dismissed: [String: String] = [:]
     private var configurations: [String: PluginConfiguration] = [:]
-    private var approved: [String: [String: String]] = [:]
     @ObservationIgnored private var snapshot: TaskSnapshot?
     private(set) var showToddEvents = true
     var filter = TimelineFilter.all
 
     let catalog: PluginCatalog
     let store: TimelineStore
-    private let approvals: PluginApprovals
     /// 取得を終えたあとに、出来事をタスクに書くために呼ぶ。
     @ObservationIgnored var didFetch: () async -> Void = {}
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
@@ -40,7 +38,6 @@ final class TimelineController {
         loadEnvironment: @escaping @Sendable () async -> [String: String] = { await AgentEnvironment.shared.value }
     ) throws {
         store = try TimelineStore(paths: paths)
-        approvals = PluginApprovals(paths: paths)
         self.catalog = catalog ?? PluginCatalog(paths: paths)
         self.loadEnvironment = loadEnvironment
     }
@@ -53,14 +50,8 @@ final class TimelineController {
         }
     }
 
-    var enabledPlugins: [Plugin] { catalog.timeline.filter { state($0) == .enabled } }
-    var disabledPlugins: [Plugin] { catalog.timeline.filter { state($0) == .disabled } }
-    /// 有効にしたあとで設定が変わり、確認を待っているプラグイン
-    var changedPlugins: [Plugin] { catalog.timeline.filter { state($0) == .changed } }
-
-    private func state(_ plugin: Plugin) -> PluginApprovals.State {
-        PluginApprovals.state(plugin.id, approved, configurations)
-    }
+    var enabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled == true } }
+    var disabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled != true } }
 
     func configuration(of plugin: Plugin) -> PluginConfiguration {
         configurations[plugin.id] ?? PluginConfiguration()
@@ -101,39 +92,10 @@ final class TimelineController {
         await reload()
     }
 
-    /// 共有の設定の変更を反映する。
+    /// 共有の設定の変更を反映する。新しく有効になったプラグインは、すぐに取得する。
     func configure(_ plugins: [String: PluginConfiguration]) {
         guard plugins != configurations else { return }
         configurations = plugins
-        pluginsChanged()
-    }
-
-    /// 有効にするか、変わった設定を認める。
-    /// 見せたあとで設定が変わっても、見せていない設定を認めないように、見せた設定を受け取る。
-    func approve(_ plugin: Plugin, _ configuration: PluginConfiguration) {
-        change { try $0.approve(plugin.id, configuration) }
-    }
-
-    func disable(_ plugin: Plugin) { change { try $0.revoke(plugin.id) } }
-
-    private func change(_ work: (PluginApprovals) throws -> Void) {
-        do {
-            try work(approvals)
-            try readApprovals()
-        } catch {
-            reportError(error)
-        }
-    }
-
-    private func readApprovals() throws {
-        let next = try approvals.read()
-        guard next != approved else { return }
-        approved = next
-        pluginsChanged()
-    }
-
-    /// 新しく有効になったプラグインは、すぐに取得する。
-    private func pluginsChanged() {
         if case .plugin(let id) = filter, id != "todd", !enabledPlugins.contains(where: { $0.id == id }) { filter = .all }
         fetchDue()
     }
@@ -181,7 +143,6 @@ final class TimelineController {
             while needsReload {
                 needsReload = false
                 do {
-                    try readApprovals()
                     let snapshot = self.snapshot
                     let (entries, statuses) = try await perform { store in
                         (try store.entries(snapshot: snapshot), try Dictionary(uniqueKeysWithValues: ids.map { ($0, try store.status($0)) }))

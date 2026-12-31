@@ -86,7 +86,7 @@ AIの種類、モデル、effortは「Start」の画面で選べる。モデル�
 | Gmail | [gws](https://github.com/googleworkspace/cli) | `gws auth login` |
 | GitHub | [gh](https://cli.github.com) | `gh auth login` |
 
-どちらも初めは無効になっている。設定画面の「プラグイン」か、次のコマンドで有効にすると、直近30日分の件名、送信者、抜粋などをこのMacに保存する。
+どちらも初めは無効になっている。設定画面の「プラグイン」か、次のコマンドで有効にすると、すべてのMacで取得を始め、直近30日分の件名、送信者、抜粋などを保存する。
 
 ### Gmail
 

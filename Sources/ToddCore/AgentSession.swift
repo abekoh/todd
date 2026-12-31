@@ -130,7 +130,7 @@ public struct WorkHooks {
             guard let found, event.name != "SessionEnd" else { return nil }
             let tasks = try TaskStore(paths: paths), workspaces = Workspaces(tasks: tasks, environment: environment)
             guard let workspace = try workspaces.confirmed(found.marker, at: found.folder) else { return nil }
-            let variable = try? TerminalSelection(paths: paths).load(environment: environment).plugin.manifest.terminal?.idVariable
+            let variable = try? TerminalSelection(tasks: tasks).load(environment: environment).plugin.manifest.terminal?.idVariable
             session = AgentSession(
                 id: id, folder: paths.dataRoot.path, task: found.marker.task, repository: workspace.repository, agent: agent, workspace: workspace.path,
                 terminal: variable.flatMap { environment[$0] }

@@ -61,7 +61,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         /// 設定に書かれた文字列を、型に合わせて解釈する。
         public func parse(_ text: String) throws -> PluginValue {
             let value: PluginValue? = switch type {
-            // 長すぎる値は、承認の画面で読みきれないので受け付けない。
+            // 長すぎる値は、確認のときに読みきれないので受け付けない。
             case .string: text.count <= 500 ? .string(text) : nil
             case .number: Double(text).flatMap { $0.isFinite ? .number($0) : nil }
             case .boolean: Bool(text).map(PluginValue.boolean)
@@ -140,7 +140,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     /// 取得の間隔(秒)。短すぎる指定は、相手のサービスに負担をかけるので1分に直す。
     var interval: TimeInterval { max(60, manifest.fetchInterval ?? 300) }
 
-    /// 承認の前にオーナーへ見せる設定。読み取れない値があれば、書かれているまま見せる。
+    /// 有効にする前にオーナーへ見せる設定。読み取れない値があれば、書かれているまま見せる。
     ///
     /// `config.yaml` はAIや別の端末からも書き換えられる。改行や見えない文字で別の設定に見せかけられないように、
     /// 値を引用符で囲み、紛らわしい文字は `\u{202E}` のような形で見せる。

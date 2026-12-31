@@ -28,14 +28,39 @@ extension AppModel {
     func saveType(_ type: TypeDefinition, isNew: Bool) { run { try isNew ? $0.addType(type) : $0.updateType(type) } }
     func deleteType(_ id: String) { run { try $0.deleteType(id) } }
 
+    /// タイムラインのプラグインを、すべてのMacで有効か無効にする。
+    func enable(_ plugin: Plugin, _ isEnabled: Bool) { run { try $0.enablePlugin(plugin.id, isEnabled) } }
+
     /// プラグインの設定を変える。`text` が `nil` なら既定に戻す。
-    func setPlugin(_ plugin: Plugin, _ key: String, to text: String?) {
-        let approvals = PluginApprovals(paths: paths)
-        Task {
-            await attempt { try approvals.change(plugin, key, to: text, in: $0, isOwner: true) }
-            // 承認の記録を先に読み、変更の確認を求める表示が一瞬出ないようにする。
-            await timeline.reload()
-            await refresh()
+    func setPlugin(_ plugin: Plugin, _ key: String, to text: String?) { run { try $0.setPlugin(plugin, key, to: text) } }
+
+    // MARK: 開閉と表示
+
+    var showsTimeline: Bool { layout.showTimeline ?? true }
+    var collapsedSections: Set<String> { layout.collapsedSections ?? SectionFolding.standard }
+    /// 閉じている行。Doneは、オーナーが開くまで閉じておく。
+    var collapsedRows: Set<String> { layout.collapsedRows ?? ["group:done"] }
+
+    func showTimeline(_ isShown: Bool) { changeLayout { $0.showTimeline = isShown } }
+
+    func collapseSections(_ names: Set<String>, _ isCollapsed: Bool) {
+        changeLayout { layout in
+            let current = layout.collapsedSections ?? SectionFolding.standard
+            layout.collapsedSections = isCollapsed ? current.union(names) : current.subtracting(names)
+        }
+    }
+
+    /// 1つでも開いていればすべて閉じ、そうでなければ開く。Frontmatterは、ふだん使わないので変えない。
+    func toggleAllSections() {
+        let all = Set(FixedSection.allCases.map(\.rawValue))
+        collapseSections(all, !all.isSubset(of: collapsedSections))
+    }
+
+    func setRow(_ key: String, isStored: Bool) {
+        changeLayout { layout in
+            var rows = layout.collapsedRows ?? ["group:done"]
+            if isStored { rows.insert(key) } else { rows.remove(key) }
+            layout.collapsedRows = rows
         }
     }
 

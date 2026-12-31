@@ -116,62 +116,80 @@ struct TerminalPlugin: Sendable {
     }
 }
 
-/// このMacでAIの端末に使うプラグイン。
+/// AIの端末に使うプラグイン。
 ///
-/// このプラグインは、AIを起動するコマンドと環境変数を受け取る。差し替えられると影響が大きいので、
-/// オーナーが選んだものと、そのときの設定だけを使う。選ばなければ、同梱のhc版を使う。
+/// 使うものは `config.yaml` で選び、Mac間で共有する。一方、動いているAIは、起動したプラグインでしか止められない。
+/// そこで、このMacで使用中のものを別に記録し、切り替えるまではそちらを使う。
 public struct TerminalSelection: Sendable {
     public struct Choice: Codable, Equatable, Sendable {
         public let plugin: String
         let settings: [String: String]
-
-        /// 使うのは選んだときの設定なので、`config.yaml` だけを変えても反映されない。
-        public func state(_ id: String, _ configuration: [String: PluginConfiguration]) -> PluginApprovals.State {
-            guard id == plugin else { return .disabled }
-            return settings == configuration[id]?.settings ?? [:] ? .enabled : .changed
-        }
     }
 
-    static let standard = Choice(plugin: "hc", settings: [:])
+    /// 使用中のものの記録。一度使ったあとで何も使っていなければ、`choice` を `nil` にする。
+    private struct Record: Codable { var choice: Choice? }
 
-    private let paths: ToddPaths
+    static let standard = "hc"
+
+    private let tasks: TaskStore
     private let folder: URL
-    private var url: URL { folder.appending(path: "terminal.json") }
+    private var url: URL { folder.appending(path: "terminal-in-use.json") }
 
-    public init(paths: ToddPaths) {
-        self.paths = paths
-        folder = ToddPaths.protectedSettings(paths.localRoot)
+    public init(tasks: TaskStore) {
+        self.tasks = tasks
+        // Codexのチャットが書き換えられるlocalRootには置かない。
+        folder = ToddPaths.protectedSettings(tasks.paths.localRoot)
     }
 
-    public func read() throws -> Choice { try recorded() ?? Self.standard }
+    /// `config.yaml` で選ばれているもの
+    public func configured() throws -> Choice {
+        let configuration = try tasks.configuration(), id = configuration.terminal ?? Self.standard
+        return Choice(plugin: id, settings: configuration.plugins[id]?.settings ?? [:])
+    }
 
-    private func recorded() throws -> Choice? {
+    /// いま使うもの。使用中のものがなければ、`config.yaml` に従う。
+    public func current() throws -> Choice { try record()?.choice ?? configured() }
+
+    /// 一度でも使用中のものを記録したか。以前の版から移したばかりかを見分ける。
+    func hasRecord() throws -> Bool { try record() != nil }
+
+    private func record() throws -> Record? {
         guard let data = try Files.readIfExists(url) else { return nil }
         do {
-            return try JSONDecoder().decode(Choice.self, from: data)
+            return try JSONDecoder().decode(Record.self, from: data)
         } catch {
             throw ToddError(.failed, "\(url.path) を読み取れません: \(error)")
         }
     }
 
-    public func choose(_ plugin: Plugin, _ configuration: PluginConfiguration?) throws {
-        guard plugin.manifest.type == .terminal else { throw ToddError(.invalidInput, "\(plugin.name)は、端末のプラグインではありません") }
-        _ = try plugin.settings(configuration)
-        try FileLock.withLock(at: folder.appending(path: "terminal.lock")) {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let choice = Choice(plugin: plugin.id, settings: configuration?.settings ?? [:])
-            try Files.write(encoder.encode(choice), to: url, temporary: folder)
+    /// 使い始めたことを記録する。AIを起動する前に呼ぶ。
+    func begin(_ choice: Choice) throws {
+        try locked {
+            if let current = try record()?.choice {
+                guard current == choice else { throw ToddError(.failed, "AIの端末に使うツールが切り替わりました。もう一度試してください") }
+                return
+            }
+            try write(choice)
         }
-        ChangeNotification.post()
+    }
+
+    /// 使い終えたことを記録する。動いているAIを止めてから呼ぶ。
+    func release() throws { try locked { try write(nil) } }
+
+    private func locked(_ body: () throws -> Void) throws { try FileLock.withLock(at: folder.appending(path: "terminal.lock"), body) }
+
+    private func write(_ choice: Choice?) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try Files.write(encoder.encode(Record(choice: choice)), to: url, temporary: folder)
     }
 
     func load(environment: [String: String]) throws -> TerminalPlugin {
-        let recorded = try recorded(), choice = recorded ?? Self.standard
-        let plugin = PluginCatalog(paths: paths).terminals.first { $0.id == choice.plugin }
+        let used = try record()?.choice, choice = try used ?? configured()
+        let plugin = PluginCatalog(paths: tasks.paths).terminals.first { $0.id == choice.plugin }
         // 同じ名前で追加されたものを、選んでいないのに使わないようにする。
-        guard let plugin, recorded != nil || plugin.isBundled else {
-            throw ToddError(.notFound, "端末のプラグインが見つかりません: \(choice.plugin)")
+        guard let plugin, try used != nil || plugin.isBundled || tasks.configuration().terminal != nil else {
+            throw ToddError(.notFound, "AIの端末に使うツール「\(Plugin.visible(choice.plugin))」が、このMacにありません。プラグインを追加するか、設定で別のツールを選んでください")
         }
         return TerminalPlugin(plugin: plugin, settings: try plugin.settings(PluginConfiguration(settings: choice.settings)), environment: environment)
     }

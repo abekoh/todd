@@ -44,7 +44,7 @@ import Testing
         await model.start()
         #expect(timeline.enabledPlugins.isEmpty && timeline.entries.isEmpty)
         let plugin = try #require(timeline.catalog["sample"])
-        timeline.approve(plugin, timeline.configuration(of: plugin))
+        model.enable(plugin, true)
         #expect(await eventually { timeline.entries.count == 2 && timeline.fetching.isEmpty })
         return try #require(entry("a"))
     }
@@ -86,7 +86,7 @@ import Testing
         _ = table.table.sendAction(table.table.doubleAction, to: table)
         #expect(model.selectedTask?.id == source.id)
 
-        let outline = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let outline = OutlineCoordinator(model: model)
         let view = outline.outline
         let drag = FakeDrag(files: [], at: .zero, in: view)
         drag.draggingPasteboard.writeObjects([item])
@@ -142,20 +142,15 @@ import Testing
         timeline.filter = .favorites
         #expect(timeline.visible.map(\.externalId) == ["a"])
 
-        // 選んでいたプラグインの設定がほかから変わると取得を止め、すべての表示に戻る。
+        // 設定がほかから変わっても、確認を挟まずに使う。
         timeline.filter = .plugin("sample")
-        try scratch.store.updateConfiguration { $0.plugins["sample"] = PluginConfiguration(settings: ["query": "x"]) }
+        try scratch.store.updateConfiguration { $0.plugins["sample"]?.settings = ["query": "x"] }
         await model.refresh()
-        #expect(timeline.filter == .all && timeline.enabledPlugins.isEmpty && timeline.changedPlugins.count == 1)
-        // 見せたあとで設定が変わったら、承認しても再開しない。
-        let plugin = try #require(timeline.catalog["sample"])
-        let shown = timeline.configuration(of: plugin)
-        try scratch.store.updateConfiguration { $0.plugins["sample"] = PluginConfiguration(settings: ["query": "y"]) }
+        #expect(timeline.filter == .plugin("sample") && timeline.enabledPlugins.count == 1)
+        // ほかのMacで無効にすると、取得を止め、すべての表示に戻る。
+        try scratch.store.enablePlugin("sample", false)
         await model.refresh()
-        timeline.approve(plugin, shown)
-        #expect(timeline.changedPlugins.count == 1 && timeline.enabledPlugins.isEmpty)
-        timeline.disable(plugin)
-        #expect(timeline.disabledPlugins.count == 1)
+        #expect(timeline.filter == .all && timeline.disabledPlugins.count == 1)
         #expect(timeline.visible.count == 2)
     }
 
@@ -189,7 +184,7 @@ import Testing
     @Test func dropsCreateTasksOrAddLinks() async throws {
         let first = try await startWithEntries()
         defer { timeline.stop() }
-        let outline = OutlineCoordinator(model: model, defaults: scratch.defaults)
+        let outline = OutlineCoordinator(model: model)
         outline.drop(first, on: nil)
         #expect(model.newTask?.entry == first)
 
