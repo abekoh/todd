@@ -355,6 +355,46 @@ public final class TaskStore: Sendable {
         }
     }
 
+    // MARK: 種類
+
+    public func addType(_ type: TypeDefinition) throws {
+        guard TypeDefinition.isValid(id: type.id) else {
+            throw ToddError(.invalidInput, "識別子には英小文字、数字、- だけを使ってください")
+        }
+        let type = try Self.validType(type)
+        try updateConfiguration { configuration in
+            guard !configuration.types.contains(where: { $0.id == type.id }) else {
+                throw ToddError(.invalidInput, "同じ識別子の種類があります: \(type.id)")
+            }
+            configuration.customTypes.append(type)
+        }
+    }
+
+    /// 名前とアイコンを変える。
+    public func updateType(_ type: TypeDefinition) throws {
+        let type = try Self.validType(type)
+        try updateConfiguration { $0.customTypes[try Self.customTypePosition(type.id, in: $0)] = type }
+    }
+
+    public func deleteType(_ id: String) throws {
+        try updateConfiguration { $0.customTypes.remove(at: try Self.customTypePosition(id, in: $0)) }
+    }
+
+    private static func validType(_ type: TypeDefinition) throws -> TypeDefinition {
+        let name = type.name.trimmingCharacters(in: .whitespaces), icon = type.icon.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !name.contains(where: \.isNewline) else {
+            throw ToddError(.invalidInput, "種類の名前は空でない1行で指定してください")
+        }
+        return TypeDefinition(id: type.id, name: name, icon: icon.isEmpty ? "circle" : icon)
+    }
+
+    private static func customTypePosition(_ id: String, in configuration: Configuration) throws -> Int {
+        guard let position = configuration.customTypes.firstIndex(where: { $0.id == id }) else {
+            throw ToddError(.notFound, "追加した種類の中に見つかりません: \(id)")
+        }
+        return position
+    }
+
     private static func customGroupPosition(_ id: GroupID, in configuration: Configuration) throws -> Int {
         guard case .custom = id else { throw ToddError(.invalidInput, "組み込みのグループは変更できません") }
         guard let position = configuration.groups.firstIndex(where: { $0.id == id }) else {

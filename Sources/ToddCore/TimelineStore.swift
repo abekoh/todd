@@ -43,6 +43,10 @@ public struct PluginStatus: Codable, Equatable, Sendable, FetchableRecord, Persi
 public final class TimelineStore: Sendable {
     /// 項目を残す期間。お気に入りは消さない。
     static let retention: TimeInterval = 30 * 24 * 3600
+    /// お気に入りを外した記録などを残す期間。先に消すと、ほかのMacの古い記録で元に戻ってしまう。
+    private static let markRetention: TimeInterval = 365 * 24 * 3600
+    /// 間違えて外したお気に入りを戻せるように、期限の過ぎた項目も見せておく期間
+    private static let undoPeriod: TimeInterval = 24 * 3600
 
     private let queue: DatabaseQueue
     private let locks: URL
@@ -61,8 +65,11 @@ public final class TimelineStore: Sendable {
         try queue.read { db in
             try TimelineEntry.fetchAll(db, sql: Self.select + """
                  WHERE (? IS NULL OR items.plugin = ?) AND (? = 0 OR isFavorite)
+                    AND (occurredAt >= ? OR isFavorite OR favoriteAt >= ?)
                 ORDER BY occurredAt DESC, items.id DESC LIMIT ?
-                """, arguments: [plugin, plugin, favoritesOnly, limit ?? -1])
+                """, arguments: [
+                    plugin, plugin, favoritesOnly, now().addingTimeInterval(-Self.retention), now().addingTimeInterval(-Self.undoPeriod), limit ?? -1,
+                ])
         }
     }
 
@@ -94,13 +101,17 @@ public final class TimelineStore: Sendable {
     public func setTask(_ id: String, _ task: String) throws { try mark(id, "task", task) }
 
     private func mark(_ id: String, _ column: String, _ value: any DatabaseValueConvertible) throws {
-        try queue.write { db in
-            try db.execute(sql: """
-                INSERT INTO timeline_marks (item, \(column), updatedAt) VALUES (?, ?, ?)
-                ON CONFLICT (item) DO UPDATE SET \(column) = excluded.\(column), updatedAt = excluded.updatedAt
-                """, arguments: [id, value, now()])
-        }
+        try queue.write { try Self.mark(id, column, value, at: now(), $0) }
         ChangeNotification.post()
+    }
+
+    static func mark(_ id: String, _ column: String, _ value: any DatabaseValueConvertible, at date: Date, _ db: Database) throws {
+        let changedAt = column == "task" ? "taskAt" : "favoriteAt"
+        try db.execute(sql: """
+            INSERT INTO timeline_marks (item, \(column), \(changedAt), updatedAt) VALUES (?, ?, ?, ?)
+            ON CONFLICT (item) DO UPDATE SET \(column) = excluded.\(column), \(changedAt) = excluded.\(changedAt),
+                updatedAt = MAX(updatedAt, excluded.updatedAt)
+            """, arguments: [id, value, date, date])
     }
 
     /// 件名とリンクの入ったタスクをDraftに作り、項目に印を付ける。
@@ -157,36 +168,41 @@ public final class TimelineStore: Sendable {
         let now = now(), cutoff = now.addingTimeInterval(-Self.retention)
         try queue.write { db in
             for item in result.items where !item.externalId.isEmpty && item.occurredAt >= cutoff {
-                let title = Self.singleLine(item.title, limit: 300)
-                let url = item.url.flatMap(URL.init(string:)).flatMap { ExternalLink.isAllowed($0) ? $0.absoluteString : nil }
+                let text = Self.clean(title: item.title, summary: item.summary ?? "", author: item.author, url: item.url)
                 try db.execute(sql: """
                     INSERT INTO timeline_items (id, plugin, externalId, occurredAt, title, summary, author, url, updatedAt)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (plugin, externalId) DO UPDATE SET occurredAt = excluded.occurredAt, title = excluded.title,
                         summary = excluded.summary, author = excluded.author, url = excluded.url, updatedAt = excluded.updatedAt
                     """, arguments: [
-                        UUIDv7.generate(), plugin, item.externalId, item.occurredAt, title.isEmpty ? "(件名なし)" : title,
-                        Self.plain(item.summary ?? "", limit: 2000), item.author.map { Self.singleLine($0, limit: 200) }, url, now,
+                        UUIDv7.generate(), plugin, item.externalId, item.occurredAt, text.title, text.summary, text.author, text.url, now,
                     ])
             }
             var status = try PluginStatus.fetchOne(db, key: plugin) ?? PluginStatus(plugin: plugin)
             (status.cursor, status.attemptedAt, status.fetchedAt, status.failures, status.error) = (result.cursor, now, now, 0, nil)
             try status.save(db)
-            try Self.removeExpired(db, before: cutoff)
+            try Self.removeExpired(db, now)
         }
     }
 
     /// 期限の過ぎた項目を消す。
     public func removeExpired() throws {
-        try queue.write { try Self.removeExpired($0, before: now().addingTimeInterval(-Self.retention)) }
+        try queue.write { try Self.removeExpired($0, now()) }
     }
 
-    private static func removeExpired(_ db: Database, before cutoff: Date) throws {
+    private static func removeExpired(_ db: Database, _ now: Date) throws {
         try db.execute(sql: """
             DELETE FROM timeline_items WHERE occurredAt < ?
-                AND id NOT IN (SELECT item FROM timeline_marks WHERE isFavorite)
-            """, arguments: [cutoff])
+                AND id NOT IN (SELECT item FROM timeline_marks WHERE isFavorite OR updatedAt >= ?)
+            """, arguments: [now.addingTimeInterval(-retention), now.addingTimeInterval(-markRetention)])
         try db.execute(sql: "DELETE FROM timeline_marks WHERE item NOT IN (SELECT id FROM timeline_items)")
+    }
+
+    /// 外部から来た項目を、保存してよい形にする。
+    static func clean(title: String, summary: String, author: String?, url: String?) -> (title: String, summary: String, author: String?, url: String?) {
+        let title = singleLine(title, limit: 300)
+        let url = url.flatMap(URL.init(string:)).flatMap { ExternalLink.isAllowed($0) ? $0.absoluteString : nil }
+        return (title.isEmpty ? "(件名なし)" : title, plain(summary, limit: 2000), author.map { singleLine($0, limit: 200) }, url)
     }
 
     /// 外部から来た文字列なので、表示を乱す制御文字や見えない文字を取り除く。

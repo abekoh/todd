@@ -117,7 +117,11 @@ import Testing
         try store.removeExpired()
         #expect(try store.entries().map(\.id) == [id])
         #expect(try store.entries(favoritesOnly: true).count == 1 && store.entries(plugin: "other").isEmpty)
+        // 間違えて外しても戻せるように、期限を過ぎた項目も1日は残す。
         try store.setFavorite(id, false)
+        try store.removeExpired()
+        #expect(try store.entries().map(\.id) == [id])
+        clock.now += 2 * day
         try store.removeExpired()
         #expect(try store.entries().isEmpty)
         #expect(throws: ToddError.self) { try store.resolve("%%%%") }

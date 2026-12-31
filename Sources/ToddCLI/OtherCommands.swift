@@ -136,19 +136,14 @@ struct TypeCommand: ParsableCommand {
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            if id.wholeMatch(of: /[a-z0-9][a-z0-9-]*/) == nil {
+            if !TypeDefinition.isValid(id: id) {
                 throw ValidationError("識別子には英小文字、数字、- だけを使ってください")
             }
         }
 
         func run() throws {
             let store = try Context().store
-            try store.updateConfiguration { configuration in
-                guard !configuration.types.contains(where: { $0.id == id }) else {
-                    throw ToddError(.invalidInput, "同じ識別子の種類があります: \(id)")
-                }
-                configuration.customTypes.append(TypeDefinition(id: id, name: name, icon: icon))
-            }
+            try store.addType(TypeDefinition(id: id, name: name, icon: icon))
             try TypeCommand.writeAll(store, output)
         }
     }
@@ -160,12 +155,7 @@ struct TypeCommand: ParsableCommand {
 
         func run() throws {
             let store = try Context().store
-            try store.updateConfiguration { configuration in
-                guard configuration.customTypes.contains(where: { $0.id == id }) else {
-                    throw ToddError(.notFound, "追加した種類の中に見つかりません: \(id)")
-                }
-                configuration.customTypes.removeAll { $0.id == id }
-            }
+            try store.deleteType(id)
             try TypeCommand.writeAll(store, output)
         }
     }
@@ -209,7 +199,7 @@ struct Daily: ParsableCommand {
 }
 
 struct Refresh: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "ファイルを読み直し、作業のAIの状態をhcに問い合わせて、タスクの状態を調べ直す")
+    static let configuration = CommandConfiguration(abstract: "ファイルを読み直し、作業のAIの状態を問い合わせて、タスクの状態を調べ直す")
 
     @OptionGroup var output: OutputOptions
 
@@ -226,6 +216,26 @@ struct Refresh: ParsableCommand {
     }
 }
 
+struct Sync: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "タイムラインの記録を、ほかのMacとすぐに合わせる",
+        discussion: "アプリの起動中は自動で行う。タスクと設定はファイルなので、保存先のクラウドストレージが同期する。"
+    )
+
+    @OptionGroup var output: OutputOptions
+
+    func run() throws {
+        let sync = try StateSync(paths: try Context().store.paths)
+        try sync.run()
+        let replicas = try sync.replicas()
+        try output.write(replicas, text: replicas.map { replica in
+            let name = "\(replica.name ?? replica.machine)\(replica.isThisMac ? "(このMac)" : "")"
+            let exportedAt = replica.exportedAt.map { "\($0.formatted(date: .numeric, time: .shortened))に書き出し" }
+            return "\(name): \(replica.error.map { "エラー: \($0)" } ?? exportedAt ?? "")"
+        }.joined(separator: "\n"))
+    }
+}
+
 struct Config: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "設定", subcommands: [Get.self, Set.self])
 
@@ -234,6 +244,10 @@ struct Config: ParsableCommand {
         case dayStartHour
         /// チャットで使うAI
         case agent
+        /// 明るさ、配色、アクセントの色
+        case mode, theme, accent
+        /// 自分で指定した配色。SlackかTODDの配色の文字列
+        case colors
         /// データの保存先。Macごとに持つ。
         case dataRoot
 
@@ -241,6 +255,10 @@ struct Config: ParsableCommand {
             switch self {
             case .dayStartHour: String(try store.configuration().dayStartHour)
             case .agent: try store.configuration().agent.rawValue
+            case .mode: try store.configuration().appearance.mode.rawValue
+            case .theme: try store.configuration().appearance.theme.rawValue
+            case .accent: try store.configuration().appearance.accent.rawValue
+            case .colors: try store.configuration().appearance.colors?.text ?? ""
             case .dataRoot: store.paths.dataRoot.path
             }
         }
@@ -267,11 +285,22 @@ struct Config: ParsableCommand {
     struct Set: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "設定の変更",
-            discussion: "dataRoot を変えても、いまのファイルは移動しません。"
+            discussion: "colors には、Slackの配色の文字列か、TODDの6色(背景、ツリーの背景、文字、アクセント、選択中の文字、注意)を渡します。\ndataRoot を変えても、いまのファイルは移動しません。"
         )
         @Argument(help: "項目") var key: Key
         @Argument(help: "値") var value: String
         @OptionGroup var output: OutputOptions
+
+        private func change<Value: RawRepresentable & CaseIterable>(
+            _ path: WritableKeyPath<Configuration, Value> & Sendable
+        ) throws where Value.RawValue == String {
+            guard let value = Value(rawValue: value) else {
+                throw ToddError(.invalidInput, "\(Value.allCases.map(\.rawValue).joined(separator: "、")) のどれかを指定してください: \(value)")
+            }
+            let store = try Context().store
+            try store.updateConfiguration { $0[keyPath: path] = value }
+            try Config.write([key], store, output)
+        }
 
         func run() throws {
             switch key {
@@ -280,13 +309,14 @@ struct Config: ParsableCommand {
                 let store = try Context().store
                 try store.updateConfiguration { $0.dayStartHour = hour }
                 try Config.write([key], store, output)
-            case .agent:
-                guard let agent = ChatAgent(rawValue: value) else {
-                    throw ToddError(.invalidInput, "claude か codex を指定してください: \(value)")
-                }
-                let store = try Context().store
-                try store.updateConfiguration { $0.agent = agent }
-                try Config.write([key], store, output)
+            case .agent: try change(\.agent)
+            case .mode: try change(\.appearance.mode)
+            case .theme: try change(\.appearance.theme)
+            case .accent: try change(\.appearance.accent)
+            case .colors:
+                let palette = try ThemePalette(parsing: value), store = try Context().store
+                try store.updateConfiguration { $0.appearance.use(palette) }
+                try Config.write([.theme, .colors], store, output)
             case .dataRoot:
                 guard ProcessInfo.processInfo.environment["TODD_TAB_ID"] == nil else {
                     throw ToddError(.invalidInput, "データの保存先は、チャットからは変えられません")

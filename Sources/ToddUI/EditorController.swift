@@ -29,6 +29,17 @@ final class EditorController: NSObject {
         }
     }
 
+    /// 文字の配色
+    @ObservationIgnored var appearance = AppearanceConfiguration() {
+        didSet {
+            guard appearance != oldValue else { return }
+            textView.insertionPointColor = appearance.palette == nil ? .textInsertionPointColor : appearance.accentColor ?? appearance.text
+            let link = appearance.palette == nil ? NSColor.linkColor : appearance.accentColor ?? .linkColor
+            textView.linkTextAttributes?[.foregroundColor] = link
+            restyle()
+        }
+    }
+
     @ObservationIgnored var openTask: (String) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
     @ObservationIgnored var titleOfTask: (String) -> String? = { _ in nil }
@@ -74,7 +85,7 @@ final class EditorController: NSObject {
         textView.isAutomaticLinkDetectionEnabled = false
         textView.textContainerInset = NSSize(width: 16, height: 12)
         textView.drawsBackground = false
-        textView.typingAttributes = MarkdownStyler.baseAttributes
+        textView.typingAttributes = MarkdownStyler.baseAttributes(appearance)
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -247,8 +258,8 @@ final class EditorController: NSObject {
 
     private func restyle() {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
-        concealed = MarkdownStyler.apply(to: storage)
-        textView.typingAttributes = MarkdownStyler.baseAttributes
+        concealed = MarkdownStyler.apply(to: storage, appearance)
+        textView.typingAttributes = MarkdownStyler.baseAttributes(appearance)
         referenceLinks = isTask ? TaskBody(textView.string).referenceLinks : []
         updateFolding()
     }

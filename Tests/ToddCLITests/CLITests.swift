@@ -191,6 +191,15 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("type", "list", "--json").array().count == 7)
         #expect(try todd.run("config", "set", "dayStartHour", "6").status == 0)
         #expect(try todd.run("config", "get", "dayStartHour", "--json").object()["dayStartHour"] as? String == "6")
+        #expect(try todd.run("config", "set", "theme", "sepia").status == 0)
+        #expect(try todd.run("config", "get", "theme", "--json").object()["theme"] as? String == "sepia")
+        #expect(try todd.run("config", "set", "theme", "missing").status != 0)
+        let mocha = "#1E1E2E,#F8F8FA,#CBA6F7,#1E1E2E,#11111B,#CDD6F4,#CBA6F7,#EBA0AC,#1E1E2E,#CDD6F4"
+        #expect(try todd.run("config", "set", "colors", mocha).status == 0)
+        #expect(try todd.run("config", "get", "theme", "--json").object()["theme"] as? String == "custom")
+        #expect(try todd.run("config", "set", "colors", "#1E1E2E").status != 0)
+        let replicas = try todd.run("sync", "--json").array()
+        #expect(replicas.count == 1 && replicas.first?["isThisMac"] as? Bool == true)
         #expect(try todd.run("task", "add", "--title", "y", "--type", "unknown").error.contains("警告"))
     }
 }

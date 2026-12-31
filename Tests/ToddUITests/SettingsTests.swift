@@ -1,0 +1,156 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import ToddCore
+@testable import ToddUI
+
+@MainActor
+@Suite struct SettingsTests {
+    let scratch: Scratch
+    let model: AppModel
+    var store: TaskStore { scratch.store }
+
+    init() throws {
+        scratch = try Scratch()
+        let folder = scratch.store.paths.plugins.appending(path: "sample", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try """
+            id: sample
+            name: 見本
+            version: 0.1.0
+            protocolVersion: 1
+            icon: envelope
+            executable: ./run
+            settings:
+              - key: query
+                label: 検索条件
+                type: string
+                default: in:inbox
+            """.write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        let run = folder.appending(path: "run")
+        try "#!/bin/sh\necho '{\"items\":[]}'\n".write(to: run, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
+        model = try AppModel(
+            store: scratch.store, defaults: scratch.defaults, chat: ChatController(tasks: scratch.store, loadEnvironment: { [:] }),
+            timeline: TimelineController(paths: scratch.store.paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] }),
+            syncDelay: .milliseconds(100)
+        )
+    }
+
+    @Test func changesAreWrittenToTheSharedFile() async throws {
+        await model.start()
+        model.configure { $0.appearance.theme = .ocean }
+        #expect(await eventually { model.appearance.theme == .ocean })
+        #expect(try store.configuration().appearance.theme == .ocean)
+
+        model.moveGroups(from: [4], to: 0)
+        #expect(await eventually { model.configuration.groups.first?.id == .builtIn(.later) })
+        model.moveGroups(from: [0], to: 5)
+        #expect(await eventually { model.configuration.groups.last?.id == .builtIn(.later) })
+        #expect(model.configuration.groups.map(\.id) == BuiltInGroup.allCases.map(GroupID.builtIn))
+
+        model.saveType(TypeDefinition(id: "trip", name: "旅行", icon: "airplane"), isNew: true)
+        #expect(await eventually { model.typeDefinition("trip").name == "旅行" })
+        model.saveType(TypeDefinition(id: "trip", name: "出張", icon: "airplane"), isNew: false)
+        #expect(await eventually { model.typeDefinition("trip").name == "出張" })
+        model.deleteType("trip")
+        #expect(await eventually { model.configuration.customTypes.isEmpty })
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func settingsChangedHereDoNotNeedAnotherConfirmation() async throws {
+        await model.start()
+        defer { model.timeline.stop() }
+        let plugin = try #require(model.timeline.catalog["sample"]), setting = try #require(plugin.manifest.settings?.first)
+        #expect(setting.text(in: model.timeline.configuration(of: plugin)) == "in:inbox")
+        model.timeline.approve(plugin, model.timeline.configuration(of: plugin))
+        model.setPlugin(plugin, "query", to: "is:unread")
+        #expect(await eventually { model.configuration.plugins["sample"]?.settings == ["query": "is:unread"] })
+        #expect(await eventually { model.timeline.enabledPlugins.contains(plugin) })
+        // ほかから変わった設定は、確認するまで使わない。
+        try store.updateConfiguration { $0.plugins["sample"]?.settings["query"] = "in:all" }
+        #expect(await eventually { model.timeline.changedPlugins.contains(plugin) })
+    }
+
+    @Test func theAccentIsDrawnBehindTheTextOfTheSelectedRow() throws {
+        let row = AccentRowView(accent: .systemGreen), cell = NSView()
+        row.frame = NSRect(x: 0, y: 0, width: 200, height: 30)
+        row.subviews = [NSVisualEffectView(), cell]
+        (row.isSelected, row.isEmphasized) = (true, true)
+        row.layoutSubtreeIfNeeded()
+        #expect(!row.highlight.isHidden)
+        #expect(try #require(row.subviews.firstIndex(of: row.highlight)) < #require(row.subviews.firstIndex(of: cell)))
+        row.accent = nil
+        #expect(row.highlight.isHidden)
+    }
+
+    @Test func fixedPalettesColorEveryPart() async throws {
+        await model.start()
+        model.configure { $0.appearance.theme = .latte }
+        #expect(await eventually { model.appearance.theme == .latte })
+        let latte = model.appearance
+        #expect(latte.systemAppearance?.name == .aqua && latte.selection == HexColor("#8839EF")?.color)
+        var overridden = latte
+        overridden.accent = .green
+        #expect(overridden.accentColor == .systemGreen && overridden.selectionText == .alternateSelectedControlTextColor)
+        // 自分で指定するときは、いま見えている色から始まる。
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        #expect(latte.visiblePalette(in: dark) == latte.palette)
+        var sepia = AppearanceConfiguration()
+        sepia.theme = .sepia
+        #expect(sepia.visiblePalette(in: dark)[.background].text == "#262019")
+
+        let cell = OutlineCell()
+        cell.appearanceConfiguration = latte
+        cell.show(.day(LocalDate(year: 2026, month: 1, day: 1)), model: model, drafts: [:])
+        func color() -> NSColor? { cell.label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
+        #expect(color() == latte.secondaryText)
+        cell.backgroundStyle = .emphasized
+        #expect(color() == latte.selectionText.withAlphaComponent(0.8))
+    }
+
+    @Test func errorsAppearInTheWindowInUse() {
+        model.isSettingsActive = true
+        model.deleteType("missing")
+        model.errorMessage = "失敗"
+        #expect(model.showsErrorInSettings)
+        model.errorMessage = nil
+        model.isSettingsActive = false
+        model.errorMessage = "失敗"
+        #expect(!model.showsErrorInSettings)
+    }
+
+    @Test func fillsInOnlyTheRepositoryTheOwnerHasUsed() async throws {
+        let repository = scratch.root.appending(path: "used", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
+        let item = try store.add(title: "作業", repository: repository.path)
+        await model.start()
+        model.requestStart(item)
+        #expect(model.startRequest?.repository == nil && model.startRequest?.suggestion == repository.path)
+        try RepositoryApprovals(paths: store.paths).approve(repository.path, at: repository.path)
+        model.requestStart(item)
+        #expect(model.startRequest?.repository == RepositoryApprovals.canonical(repository.path).map(RepositoryApprovals.abbreviate) && model.startRequest?.suggestion == nil)
+    }
+
+    @Test func sharesChangesWithTheOtherMac() async throws {
+        await model.start()
+        let paths = store.paths
+        let other = ToddPaths(dataRoot: paths.dataRoot, localRoot: scratch.root.appending(path: "other"))
+        let timeline = try TimelineStore(paths: other), sync = try StateSync(paths: other, host: "other", name: "別のMac")
+        let item = FetchedItem(externalId: "a", occurredAt: Date(), title: "件名", summary: "", author: nil, url: nil)
+        try timeline.save(FetchResult(items: [item], cursor: nil, hasMore: false), "sample")
+        try sync.run()
+        // フォルダの変化に気付いて取り込み、画面にも出す。
+        #expect(await eventually { model.timeline.entries.count == 1 && model.sync.replicas.contains { $0.name == "別のMac" } })
+
+        // ここでの操作は、落ち着いてから書き出す。
+        model.timeline.toggleFavorite(try #require(model.timeline.entries.first))
+        #expect(await eventually { (try? sync.importReplicas()) != nil && (try? timeline.entries().first?.isFavorite) == true })
+        // 終了する直前の操作も、書き出してから終える。
+        try model.timeline.store.setFavorite(try #require(model.timeline.entries.first).id, false)
+        await model.prepareToQuit()
+        try sync.importReplicas()
+        #expect(try timeline.entries().first?.isFavorite == false)
+        #expect(model.sync.error == nil)
+    }
+}

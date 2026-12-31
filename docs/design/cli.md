@@ -57,7 +57,8 @@
 | `todd plugin enable\|disable <id>` | 有効にする、無効にする。有効にするときは設定を見せて確認する。チャットからは有効にできない |
 | `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。チャットからは切り替えられない |
 | `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |
-| `todd config get\|set` | 設定 |
+| `todd config get\|set` | 設定。項目は `dayStartHour`、`agent`、`mode`、`theme`、`accent`、`colors`、`dataRoot`。`colors` には[配色の文字列](data.md#設定)を渡す |
+| `todd sync` | タイムラインの記録を、ほかのMacとすぐに合わせる。アプリの起動中は自動で行う |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 
 `--group` には `draft`、`today`、`tomorrow`、`later`、カスタムグループの名前かIDを指定する。`today` と `tomorrow` は予定日に変換して保存する。

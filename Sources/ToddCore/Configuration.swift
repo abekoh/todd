@@ -48,6 +48,8 @@ public struct TypeDefinition: Codable, Equatable, Sendable {
 
     public static let other = "other"
 
+    public static func isValid(id: String) -> Bool { id.wholeMatch(of: /[a-z0-9][a-z0-9-]*/) != nil }
+
     public static let builtIn = [
         TypeDefinition(id: "coding", name: "コーディング", icon: "chevron.left.forwardslash.chevron.right"),
         TypeDefinition(id: "design", name: "設計", icon: "pencil.and.ruler"),
@@ -66,11 +68,48 @@ public struct PluginConfiguration: Equatable, Sendable {
     public init(settings: [String: String] = [:]) { self.settings = settings }
 }
 
+/// 画面の見た目。知らない値は既定とみなし、新しい版が書いた設定でも読めるようにする。
+public struct AppearanceConfiguration: Equatable, Sendable {
+    public enum Mode: String, CaseIterable, Sendable { case system, light, dark }
+    /// 配色。`standard` はmacOSの標準色、`custom` は `colors` に書いた色。
+    public enum Theme: String, CaseIterable, Sendable {
+        case standard, sepia, ocean, forest
+        case latte = "catppuccin-latte", frappe = "catppuccin-frappe", macchiato = "catppuccin-macchiato", mocha = "catppuccin-mocha"
+        case custom
+    }
+    /// ボタンと、ツリーで選択中の行の色。`system` は配色かmacOSの設定に従う。`custom` の配色では使わない。
+    public enum Accent: String, CaseIterable, Sendable { case system, blue, purple, pink, red, orange, yellow, green, gray }
+
+    public var mode = Mode.system
+    public var theme = Theme.standard
+    public var accent = Accent.system
+    /// 自分で指定した色。ほかの配色を選んでいる間も残す。
+    public var colors: ThemePalette?
+
+    public init() {}
+
+    init(_ yaml: YAMLMapping) {
+        mode = yaml["mode"].flatMap(Mode.init) ?? .system
+        theme = yaml["theme"].flatMap(Theme.init) ?? .standard
+        accent = yaml["accent"].flatMap(Accent.init) ?? .system
+        if case .mapping(let colors)? = yaml[node: "colors"] { self.colors = ThemePalette(YAMLMapping(colors)) }
+    }
+
+    /// 変わった項目だけを書き、ほかの値は残す。
+    func write(to yaml: inout YAMLMapping, from old: AppearanceConfiguration) {
+        if mode != old.mode { yaml[node: "mode"] = YAMLMapping.plain(mode.rawValue) }
+        if theme != old.theme { yaml[node: "theme"] = YAMLMapping.plain(theme.rawValue) }
+        if accent != old.accent { yaml[node: "accent"] = YAMLMapping.plain(accent.rawValue) }
+        if colors != old.colors { yaml[node: "colors"] = colors.map { .mapping($0.yaml.node) } }
+    }
+}
+
 /// Mac間で共有する設定(`config.yaml`)。
 public struct Configuration: Equatable, Sendable {
     public var dayStartHour = 4
     /// チャットで使うAI
     public var agent = ChatAgent.claude
+    public var appearance = AppearanceConfiguration()
     /// ツリーに表示する順のグループ
     public var groups = BuiltInGroup.allCases.map { GroupDefinition(id: .builtIn($0), name: $0.displayName) }
     /// 追加した種類。組み込みの種類は含まない。
@@ -102,6 +141,7 @@ public struct Configuration: Equatable, Sendable {
             }
             self.agent = value
         }
+        if case .mapping(let appearance)? = yaml[node: "appearance"] { self.appearance = AppearanceConfiguration(YAMLMapping(appearance)) }
         if let plugins = yaml[node: "plugins"] {
             for entry in try Self.entries(plugins, key: "plugins") {
                 guard let id = entry["id"] else { throw ToddError(.failed, "config.yamlの plugins に id がありません") }
@@ -134,6 +174,12 @@ public struct Configuration: Equatable, Sendable {
         }
         if agent != old.agent {
             yaml[node: "agent"] = YAMLMapping.plain(agent.rawValue)
+        }
+        if appearance != old.appearance {
+            var content = YAMLMapping()
+            if case .mapping(let current)? = yaml[node: "appearance"] { content = YAMLMapping(current) }
+            appearance.write(to: &content, from: old.appearance)
+            yaml[node: "appearance"] = .mapping(content.node)
         }
         if groups != old.groups {
             yaml[node: "groups"] = Self.sequence(groups.map { group in

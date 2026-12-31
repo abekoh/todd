@@ -30,13 +30,20 @@ public final class AppModel {
     var groupName: GroupNameRequest?
     /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
     var pendingCompletion: TaskItem?
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { if oldValue == nil { showsErrorInSettings = isSettingsActive } }
+    }
+    /// 最後に操作したのが設定のウィンドウか。確認や警告を、操作したウィンドウに出すために使う。
+    @ObservationIgnored var isSettingsActive = false
+    private(set) var showsErrorInSettings = false
 
     let editor: EditorController
     let chat: ChatController
     let timeline: TimelineController
+    let sync: SyncController
+    let paths: ToddPaths
 
-    @ObservationIgnored private let service: TaskService
+    @ObservationIgnored let service: TaskService
     @ObservationIgnored private let approvals: RepositoryApprovals
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var observer: StateChangeObserver?
@@ -53,7 +60,11 @@ public final class AppModel {
         try self.init(store: store, defaults: .standard, chat: ChatController(tasks: store), timeline: TimelineController(paths: paths))
     }
 
-    init(store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController) throws {
+    init(
+        store: TaskStore, defaults: UserDefaults, chat: ChatController, timeline: TimelineController, syncDelay: Duration = .seconds(30)
+    ) throws {
+        paths = store.paths
+        sync = SyncController(paths: store.paths, delay: syncDelay)
         self.chat = chat
         self.timeline = timeline
         approvals = RepositoryApprovals(paths: store.paths)
@@ -70,11 +81,15 @@ public final class AppModel {
         timeline.reportError = { [weak self] error in self?.report(error) }
         chat.openLink = { [weak self] url in self?.openLink(url) }
         chat.timelineReference = { [weak timeline] id in timeline.flatMap { timeline in timeline.entry(id).map(timeline.reference) } }
-        watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in self?.setNeedsRefresh() }
+        watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in
+            self?.setNeedsRefresh()
+            self?.sync.folderChanged()
+        }
         observer = StateChangeObserver { [weak self] in
             self?.readSelection()
             Task { await self?.chat.sync() }
             Task { await self?.timeline.reload() }
+            self?.sync.recordsChanged()
         }
         // 日付の切り替えと、スリープからの復帰に気付くために、定期的に読み直す。
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -87,14 +102,16 @@ public final class AppModel {
         if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
         await loadDeletedTasks()
         async let timeline: Void = timeline.start()
+        async let sync: Void = sync.start()
         await chat.start(agent: agent)
-        await timeline
+        _ = await (timeline, sync)
     }
 
     public func prepareToQuit() async {
         await editor.prepareToQuit()
         chat.stop()
         timeline.stop()
+        await sync.stop()
     }
 
     // MARK: 読み込み
@@ -265,8 +282,12 @@ public final class AppModel {
     // MARK: 作業場
 
     func requestStart(_ item: TaskItem) {
-        let parent = item.parent.flatMap { snapshot?[$0] }
-        startRequest = StartRequest(item: item, repository: item.repository ?? parent?.repository, workspace: chat.workspaces[item.id])
+        let recorded = item.repository ?? item.parent.flatMap { snapshot?[$0]?.repository }
+        let approved = recorded.flatMap { try? approvals.path(of: $0) }
+        startRequest = StartRequest(
+            item: item, repository: approved.map(RepositoryApprovals.abbreviate), suggestion: approved == nil ? recorded : nil,
+            workspace: chat.workspaces[item.id]
+        )
     }
 
     /// オーナーが選んだ場所を記録してから始める。`repository` が `nil` なら、タスク用のフォルダを使う。
@@ -342,7 +363,7 @@ public final class AppModel {
         return types.first { $0.id == id } ?? types.first { $0.id == TypeDefinition.other }!
     }
 
-    private func run(_ work: @escaping @Sendable (TaskStore) throws -> Void) {
+    func run(_ work: @escaping @Sendable (TaskStore) throws -> Void) {
         Task {
             await attempt(work)
             await refresh()
@@ -350,7 +371,7 @@ public final class AppModel {
     }
 
     @discardableResult
-    private func attempt<Value: Sendable>(_ work: @escaping @Sendable (TaskStore) throws -> Value) async -> Value? {
+    func attempt<Value: Sendable>(_ work: @escaping @Sendable (TaskStore) throws -> Value) async -> Value? {
         do {
             return try await service.perform(work)
         } catch {
@@ -359,7 +380,7 @@ public final class AppModel {
         }
     }
 
-    private func report(_ error: any Error) {
+    func report(_ error: any Error) {
         errorMessage = (error as? ToddError)?.message ?? error.localizedDescription
     }
 
