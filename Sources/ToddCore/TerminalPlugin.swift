@@ -13,6 +13,8 @@ struct TerminalPlugin: Sendable {
         let tab: String
         let isLive: Bool
         let exitCode: Int?
+        /// 外から止められたか。自分で終わったか分からないプラグインでは `nil` になる。
+        var wasKilled: Bool? = nil
         /// AIの状態。分からないプラグインやAIでは `nil` になる。
         let state: RunningAgent.State?
         /// 端末を画面に表示するコマンド
@@ -50,6 +52,7 @@ struct TerminalPlugin: Sendable {
         let method: String
         let settings: [String: PluginValue]
         var tab: String?
+        var terminal: String?
         var group: Group?
         var start: Start?
         var tabs: [Placement]?
@@ -87,6 +90,13 @@ struct TerminalPlugin: Sendable {
     func open(_ tab: String, in group: Group) throws {
         var request = request("open")
         (request.tab, request.group) = (tab, group)
+        _ = try call(request)
+    }
+
+    /// タブのない端末を、IDを指定して開く。
+    func open(terminal: String) throws {
+        var request = request("open")
+        request.terminal = terminal
         _ = try call(request)
     }
 

@@ -161,7 +161,10 @@ setup: herdr core(https://herdr.dev)をインストールしてください
 terminal:
   arrange: true
   openLabel: Herdrで開く
+  idVariable: HC_TERMINAL_ID
 ```
+
+`idVariable` は、端末の中で動くプログラムが自分の端末のIDを知る環境変数の名前である。オーナーが自分で開いたAIの端末を、通知から開くために使う。
 
 ### 選択と承認
 
@@ -179,7 +182,7 @@ terminal:
 | `start` | はい | `start` | `terminal`: 作った端末 |
 | `stop` | はい | `tab` | `{}`。そのタブの端末をすべて止め、一覧から消す。なければ何もしない |
 | `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title` | `isComplete`: まだ反映できない分が残っていれば `false` |
-| `open` | `openLabel` があるとき | `tab`、`group` | `{}`。外のアプリで、その端末を前面に出す |
+| `open` | `openLabel` があるとき | `tab` と `group`。TODDのタブでない端末なら `terminal` だけ | `{}`。外のアプリで、その端末を前面に出す |
 
 `start` の内容:
 
@@ -204,6 +207,7 @@ terminal:
   "tab": "タブのID",
   "isLive": true,
   "exitCode": null,
+  "wasKilled": false,
   "state": "working",
   "attach": ["/usr/local/bin/hc", "attach", "t1"]
 }
@@ -211,8 +215,9 @@ terminal:
 
 - 端末は、TODDやプラグインが終了しても動き続けなければならない。
 - `isLive` は、起動したコマンドが動いているかを表す。
+- `wasKilled` は、終わった端末が外から止められたものかを表す。`true` なら異常終了の通知を出さない。省いてもよい。
 - `state` は `idle`(まだ応答していない)、`working`、`blocked`(許可や回答を待っている)、`done`(応答を終えた)のどれかとする。分からなければ省く。省かれたら、TODDがAIのhookの記録から判断する。
-- `attach` は、端末の表示と入力をつなぐコマンドで、必ず返す。TODDは内蔵の端末でこれを実行する。このコマンドが終わっても、AIは止めない。
+- `attach` は、端末の表示と入力をつなぐコマンドで、必ず返す。TODDはチャットの表示に、内蔵の端末でこれを実行する。このコマンドが終わっても、AIは止めない。
 - `unsetEnvironment` は、ツールが起動元から引き継いでいても、AIには渡さない環境変数である。
 - `group` は、外のアプリで端末をまとめる単位を表す。worktreeなら、もとのリポジトリの `name` と `folder` を持つ `parent` が付く。
 
@@ -225,7 +230,7 @@ terminal:
 - `herdr.space` と `herdr.tab` のラベルも付けるので、端末はHerdr.appにも現れる。名前は、Herdr.appが端末を表示したあとに `herdr-app do` で付ける。タスクのタイトルが変わったときだけ付け直すので、オーナーがHerdrで付けた名前は、それまで残る。
 - Herdr.appは、もとのリポジトリを開いたスペースがあるときだけ、worktreeのスペースをその下に並べる。そのため、worktreeの端末を初めて並べるときと「Herdrで開く」のときに、リポジトリのスペースがなければ作る。オーナーが閉じたスペースは、それまで開き直さない。
 - 「Herdrで開く」は、Herdr.appが動いていなければ起動する。オーナーが画面から外した端末は、元の場所に戻してから前面に出す。
-- Herdr.appでタブやスペースを閉じると、AIも終了する。TODDのタブは残り、会話を再開できる。
+- Herdr.appでタブやスペースを閉じると、AIも終了する。TODDの記録は残り、会話を再開できる。
 - Herdr.appが表示した端末は、AIが異常終了すると、同じ端末のままシェルに置き換わる。起動したコマンドで見分け、AIが終了したものとして返す。
 
 ## Obsidianプラグイン(v0.2)

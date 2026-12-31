@@ -11,7 +11,7 @@ struct ChatView: View {
             HStack(spacing: 4) {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(chat.tabs) { TabButton(model: model, tab: $0) }
+                        ForEach(chat.chats) { TabButton(model: model, tab: $0) }
                     }
                     .frame(maxHeight: .infinity)
                 }
@@ -66,7 +66,7 @@ struct ChatView: View {
             } else if let terminal = chat.terminal(tab.id) {
                 TerminalContainer(terminal: terminal, appearance: model.appearance).padding(.leading, 8).padding(.top, 4)
             } else {
-                ProgressView(tab.kind == .work ? "作業場を準備しています" : "AIを起動しています").controlSize(.small)
+                ProgressView("AIを起動しています").controlSize(.small)
             }
         } else {
             ProgressView().controlSize(.small)
@@ -99,7 +99,6 @@ extension View {
 private struct TabButton: View {
     let model: AppModel
     let tab: ChatTab
-    @State private var isConfirming = false
 
     var body: some View {
         let isSelected = model.chat.selection == tab.id
@@ -107,7 +106,7 @@ private struct TabButton: View {
             Image(systemName: symbol).foregroundStyle(needsAttention ? AnyShapeStyle(Color(nsColor: model.appearance.attention)) : AnyShapeStyle(.secondary))
             Text(title).lineLimit(1).frame(maxWidth: 180)
             if tab.kind != .resident {
-                Button("閉じる", systemImage: "xmark", action: close)
+                Button("閉じる", systemImage: "xmark") { model.chat.close(tab.id) }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.small).help("タブを閉じる")
             }
         }
@@ -125,19 +124,8 @@ private struct TabButton: View {
             if let label = model.chat.openLabel, model.chat.agents[tab.id] != nil {
                 Button(label) { model.chat.openOutside(tab.id) }
             }
-            if tab.kind != .resident { Button("閉じる", action: close) }
+            if tab.kind != .resident { Button("閉じる") { model.chat.close(tab.id) } }
         }
-        .alert("作業中のAIを止めて閉じますか?", isPresented: $isConfirming) {
-            Button("止めて閉じる", role: .destructive) { model.chat.close(tab.id) }
-            Button("キャンセル", role: .cancel) {}
-        } message: {
-            Text("作業場のファイルは残ります。会話は再開できません。")
-        }
-    }
-
-    /// 進んでいる作業だけは、誤って止めないように確かめる。
-    private func close() {
-        if tab.kind == .work, model.chat.agents[tab.id]?.state == .working { isConfirming = true } else { model.chat.close(tab.id) }
     }
 
     private var isWaiting: Bool { model.chat.isBlocked(tab) || model.chat.isWaitingToStart(tab) }
@@ -147,20 +135,18 @@ private struct TabButton: View {
         if isWaiting { return "hand.raised.fill" }
         if tab.hasFailed { return "exclamationmark.triangle.fill" }
         return switch tab.kind {
-        case .resident, .manual: "bubble.left"
+        case .resident, .manual, .work: "bubble.left"
         case .draft: "pencil.line"
         case .grill: tab.isLocating ? "magnifyingglass" : "questionmark.bubble"
-        case .work: "hammer"
         }
     }
 
     private var title: String {
         let task = tab.task.flatMap { model.snapshot?[$0]?.title }
         return switch tab.kind {
-        case .resident, .manual: tab.agent.name
+        case .resident, .manual, .work: tab.agent.name
         case .draft: "作成: \(task ?? "")"
         case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task ?? "")"
-        case .work: "作業: \(task ?? "")\(tab.repository.map { " (\(TaskWorkspace.label(of: $0)))" } ?? "")"
         }
     }
 
@@ -183,9 +169,6 @@ private struct StoppedView: View {
             HStack {
                 if tab.kind == .draft, let task = tab.task {
                     Button("作成をやり直す") { model.retryDraft(task) }
-                }
-                if tab.kind == .work, let item = tab.task.flatMap({ model.snapshot?[$0] }), model.chat.workspaces[item.id]?.contains(where: { $0.repository == tab.repository }) != true {
-                    Button("場所を選ぶ") { model.requestStart(item, only: .some(tab.repository)) }
                 }
                 if tab.hasConversation {
                     Button("会話を再開") { model.chat.resume(tab.id) }

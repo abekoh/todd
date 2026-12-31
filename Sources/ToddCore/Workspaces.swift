@@ -54,6 +54,21 @@ public struct Workspaces: Sendable {
 
     /// 作業場がなければ作り、タスクに記録する。`notice` は、作れたがオーナーに知らせたいこと。
     func prepare(_ task: String, repository: String?) throws -> (workspace: Workspace, notice: String?) {
+        let (workspace, notice) = try make(task, repository: repository)
+        // 続きから使う作業場にも、以前の版が作ったものにも置く。
+        let isMarked = try WorkMarker(task: task, repository: repository).write(to: workspace.path)
+        let warning = isMarked ? nil : "\(LocalPath.abbreviate(workspace.path)) に、TODDのものではない \(WorkMarker.name) があります。この作業場で自分で開いたAIの状況は届きません。"
+        return (workspace, [notice, warning].compactMap(\.self).joined(separator: "\n").nonEmpty)
+    }
+
+    /// `.todd` が指すタスクに、その場所が作業場として記録されていれば返す。
+    func confirmed(_ marker: WorkMarker, at folder: String) throws -> Workspace? {
+        try tasks.snapshot()[marker.task].flatMap { item in
+            local(item).first { $0.repository == marker.repository && LocalPath.canonical($0.path) == folder }
+        }
+    }
+
+    private func make(_ task: String, repository: String?) throws -> (workspace: Workspace, notice: String?) {
         let snapshot = try tasks.snapshot()
         guard let item = snapshot[task] else { throw ToddError(.notFound, "タスクが見つかりません") }
         guard let repository else { return (Workspace(path: try prepareFolder(item, today: snapshot.today), repository: nil), nil) }
@@ -264,7 +279,11 @@ public struct Workspaces: Sendable {
 
     /// 端末を止める前に、すべて片付けられるかを調べる。
     func requireClean(_ task: String) throws {
-        let changed = try worktrees(of: task).filter { try !Git(folder: $0.path, environment: environment).run("status", "--porcelain").isEmpty }
+        let changed = try worktrees(of: task).filter { worktree in
+            // `.todd` は、Gitの除外の設定がなければ、未追跡のファイルとして現れる。
+            try Git(folder: worktree.path, environment: environment).run("status", "--porcelain").components(separatedBy: "\n")
+                .contains { !$0.isEmpty && !($0 == "?? \(WorkMarker.name)" && WorkMarker.read(worktree.path) != nil) }
+        }
         guard changed.isEmpty else {
             throw ToddError(.failed, "未コミットの変更があるため、片付けを中止しました。コミットするか、変更を取り消してからやり直してください\n"
                 + changed.map { LocalPath.abbreviate($0.path) }.joined(separator: "\n"))
@@ -275,11 +294,23 @@ public struct Workspaces: Sendable {
     func remove(_ task: String) throws {
         for (path, main) in try worktrees(of: task) {
             // `--force` を付けないので、未コミットの変更があればGitが断る。
-            try Git(folder: main, environment: environment).run("worktree", "remove", path)
+            // 未追跡の `.todd` があっても断られるので先に消し、片付けられなければ戻す。
+            // 除外の設定がないままコミットされていたら、消すと逆に変更とみなされる。
+            let isTracked = Git(folder: path, environment: environment).ask("ls-files", "--", WorkMarker.name) != nil
+            let marker = isTracked ? nil : WorkMarker.read(path)
+            if marker != nil { WorkMarker.remove(from: path) }
+            do {
+                try Git(folder: main, environment: environment).run("worktree", "remove", path)
+            } catch {
+                _ = try? marker?.write(to: path)
+                throw error
+            }
         }
         ChangeNotification.post()
     }
 }
+
+private extension String { var nonEmpty: String? { isEmpty ? nil : self } }
 
 /// `git worktree add` で作られ、もとのリポジトリにも登録されているフォルダ。
 ///

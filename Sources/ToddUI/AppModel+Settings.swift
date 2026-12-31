@@ -49,6 +49,8 @@ extension AppModel {
         return commands.map { RequiredCommand(name: $0.0, purpose: $0.1, path: AgentEnvironment.locate($0.0, in: environment)) }
     }
 
+    func integrations(in environment: [String: String]) -> Integrations { Integrations(environment: environment, cli: ChatController.bundledCLI) }
+
     /// 環境変数で保存先を決めているときは、記録を変えても使われない。
     var canChangeDataRoot: Bool { ProcessInfo.processInfo.environment["TODD_DATA_DIR"] == nil }
 

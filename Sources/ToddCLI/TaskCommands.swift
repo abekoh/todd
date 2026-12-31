@@ -176,11 +176,13 @@ struct TaskCommand: ParsableCommand {
             let context = try Context()
             let id = try context.id(task)
             if let repository {
-                return try context.write(try context.store.setStatus(id, of: repository, to: try readInput(bodyFile)), output)
+                let item = try context.store.setStatus(id, of: repository, to: try readInput(bodyFile))
+                context.reported(id)
+                return try context.write(item, output)
             }
-            try context.write(
-                try context.store.setSection(id, section, to: try readInput(bodyFile), append: append), output
-            )
+            let item = try context.store.setSection(id, section, to: try readInput(bodyFile), append: append)
+            if section == .status { context.reported(id) }
+            try context.write(item, output)
         }
     }
 
@@ -199,7 +201,9 @@ struct TaskCommand: ParsableCommand {
             let source = try LogSource(context.store.paths, item)
             let detail = try readInput(bodyFile).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !detail.isEmpty else { throw ToddError(.invalidInput, "ログの内容がありません") }
-            try context.write(try context.store.addLog(item.id, from: source.from, source.prefix + detail), output)
+            let written = try context.store.addLog(item.id, from: source.from, source.prefix + detail)
+            context.reported(item.id)
+            try context.write(written, output)
         }
     }
 

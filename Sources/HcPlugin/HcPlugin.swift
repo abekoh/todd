@@ -16,6 +16,8 @@ struct Request: Decodable {
 
     let method: String
     let tab: String?
+    /// タブのない端末を開くときのID
+    let terminal: String?
     let group: Group?
     let start: Start?
     let tabs: [Placement]?
@@ -23,7 +25,7 @@ struct Request: Decodable {
 
 struct Response: Encodable {
     struct Terminal: Encodable, Equatable {
-        let id: String, tab: String, isLive: Bool, exitCode: Int?, state: String?, attach: [String]
+        let id: String, tab: String, isLive: Bool, exitCode: Int?, wasKilled: Bool, state: String?, attach: [String]
     }
 
     var terminals: [Terminal]?
@@ -56,6 +58,11 @@ struct HcPlugin {
         case ("stop", let tab?): try stop(tab)
         case ("arrange", _): response.isComplete = try arrange(request.tabs ?? [])
         case ("open", let tab?): try open(tab, request.group)
+        case ("open", nil):
+            guard let terminal = request.terminal, try core.terminals().contains(where: { $0.address == terminal && $0.state == "live" }) else {
+                throw Failure(message: "AIの端末が見つかりません")
+            }
+            try focus(terminal)
         default: throw Failure(message: "対応していない要求です: \(request.method)")
         }
         return try JSONEncoder().encode(response)
@@ -79,7 +86,7 @@ struct HcPlugin {
             id: terminal.address, tab: terminal.labels?[tabLabel] ?? "",
             // Herdr.appに表示した端末は、AIが異常終了すると、同じ端末のままシェルに置き換わる。それはAIとみなさない。
             isLive: terminal.state == "live" && terminal.argv?.first == launcher,
-            exitCode: terminal.exitCode, state: state, attach: [hc, "attach", terminal.address]
+            exitCode: terminal.exitCode, wasKilled: terminal.reason == "killed", state: state, attach: [hc, "attach", terminal.address]
         )
     }
 
@@ -138,10 +145,14 @@ struct HcPlugin {
         guard let terminal = try terminals().first(where: { try $0.labels?[Self.tabLabel] == tab && describe($0).isLive }) else {
             throw Failure(message: "AIの端末が見つかりません")
         }
+        if terminal.labels?[Self.spaceLabel] == nil, let group { try core.label(terminal.address, Self.place(tab, group.id)) }
+        try focus(terminal.address, parent: group?.parent)
+    }
+
+    private func focus(_ address: String, parent: Request.Group.Parent? = nil) throws {
         guard let command = Command.locate("herdr-app", in: environment) else {
             throw Failure(message: "herdr-app コマンドが見つかりません。Herdr.app(https://herdr.dev)をインストールしてください")
         }
-        if terminal.labels?[Self.spaceLabel] == nil, let group { try core.label(terminal.address, Self.place(tab, group.id)) }
         // 別の設定フォルダを使う窓は、アプリの起動では開けない。
         if environment["HERDR_APP_HOME"] == nil {
             let bundle = URL(filePath: command).resolvingSymlinksInPath()
@@ -152,9 +163,9 @@ struct HcPlugin {
         }
         // 窓が開き、端末が並ぶまで待つ。
         for _ in 0..<20 {
-            if try app("pane.focus", ["terminal": terminal.address]) == 0 {
+            if try app("pane.focus", ["terminal": address]) == 0 {
                 // 並べ方の補助なので、できなくても失敗にしない。
-                if let parent = group?.parent { _ = try? show(parent) }
+                if let parent { _ = try? show(parent) }
                 return
             }
             Thread.sleep(forTimeInterval: 0.3)

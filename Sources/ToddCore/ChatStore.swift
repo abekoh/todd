@@ -13,7 +13,7 @@ public enum ChatAgent: String, Codable, CaseIterable, Sendable, DatabaseValueCon
 }
 
 /// チャットのタブ。端末そのものではなく、再開と終わりの判定に必要な記録を表す。
-public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableRecord, PersistableRecord {
+public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableRecord, PersistableRecord, AgentProgress {
     public enum Kind: String, Codable, Sendable, DatabaseValueConvertible {
         case resident, draft, grill, manual, work
     }
@@ -56,6 +56,10 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var needsPermission = false
     /// 応答の途中か
     var isWorking = false
+    /// 最後の応答がどう終わったか。応答の途中なら `nil`。
+    var outcome: AgentOutcome?
+    /// AIが動き出した回数
+    var resumes = 0
     /// 作業のタブで、最後に判定した待ち状態。これと違う結果が出たときだけ、タスクを書き換える。
     var verdict: WaitingState?
     /// CLIからの依頼。アプリが処理したら消す。
@@ -69,6 +73,15 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     /// まだ続くGrillか。特定の終わりは、Grillの終わりではない。
     public var isOngoingGrill: Bool { kind == .grill && !wantsClose && (!isFinished || isLocating) }
 
+    /// このタブで動くAI自身から届いた出来事か。
+    ///
+    /// 登録したhookは、AIがさらに起動したAIからも届き、環境変数もそのまま引き継がれる。
+    func isOwn(_ event: ChatEvent) -> Bool {
+        guard hasStarted, let session, let other = event.session, other != session else { return true }
+        // `/clear` などで、同じAIのまま会話が変わることはある。
+        return event.name == "SessionStart" && ["clear", "resume", "fork"].contains(event.source)
+    }
+
     /// 宣言どおりに終わったので、閉じるか、次の段階へ進める。
     mutating func complete() { if isLocating { wantsRestart = true } else { wantsClose = true } }
 }
@@ -79,11 +92,14 @@ public struct ChatEvent: Decodable, Sendable {
     let session: String?
     let source: String?
     let notification: String?
+    let cwd: String?
     let hasBackgroundWork: Bool
+    /// Stop hookの差し戻しで続いた応答か
+    let isContinued: Bool
 
     private enum Key: String, CodingKey {
         case name = "hook_event_name", session = "session_id", source, notification = "notification_type"
-        case background = "background_tasks"
+        case background = "background_tasks", cwd, continued = "stop_hook_active"
     }
 
     private struct Ignored: Decodable {}
@@ -94,6 +110,8 @@ public struct ChatEvent: Decodable, Sendable {
         session = try container.decodeIfPresent(String.self, forKey: .session)
         source = try container.decodeIfPresent(String.self, forKey: .source)
         notification = try container.decodeIfPresent(String.self, forKey: .notification)
+        cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        isContinued = try container.decodeIfPresent(Bool.self, forKey: .continued) ?? false
         hasBackgroundWork = try container.decodeIfPresent([Ignored].self, forKey: .background)?.isEmpty == false
     }
 }
@@ -229,30 +247,20 @@ public final class ChatStore: Sendable {
         try change(id) { tab in
             // hookが届くのは、起動時の確認が済んだあとである。
             tab.hasStarted = true
-            if ["SessionStart", "Stop", "StopFailure"].contains(event.name) { tab.isWorking = false }
+            tab.follow(event)
             switch event.name {
             case "SessionStart":
                 // `/clear` などで会話が変わったら、次の起動では新しい方を再開する。
                 if let session = event.session, AgentCommand.isSession(session) { tab.session = session }
-                tab.hasConversation = !["startup", "clear"].contains(event.source)
             case "UserPromptSubmit":
-                tab.isWorking = true
-                tab.hasConversation = true
                 tab.hasFailed = false
-                tab.needsPermission = false
-            case "PermissionRequest":
-                tab.needsPermission = true
-            case "Notification":
-                if event.notification == "permission_prompt" { tab.needsPermission = true }
             case "Stop":
-                tab.needsPermission = false
                 if tab.isFinished {
                     tab.complete()
                 } else if tab.kind == .draft, !event.hasBackgroundWork {
                     tab.hasFailed = true
                 }
             case "StopFailure":
-                tab.needsPermission = false
                 if tab.isFinished { tab.complete() } else if tab.kind == .draft { tab.hasFailed = true }
             default:
                 break
@@ -293,7 +301,7 @@ public final class ChatStore: Sendable {
     private static func clearConversation(_ tab: inout ChatTab) {
         tab.session = initialSession(tab.agent)
         (tab.hasStarted, tab.hasConversation, tab.isFinished, tab.hasFailed) = (false, false, false, false)
-        (tab.isWorking, tab.needsPermission, tab.wantsRestart) = (false, false, false)
+        (tab.isWorking, tab.needsPermission, tab.wantsRestart, tab.outcome) = (false, false, false, nil)
     }
 
     public func permissionAnswered(_ id: String) throws { try change(id) { $0.needsPermission = false } }
@@ -309,6 +317,47 @@ public final class ChatStore: Sendable {
 
     /// 端末を止めたあとに、記録を消す。
     public func remove(_ id: String) throws { try write { _ = try ChatTab.deleteOne($0, key: id) } }
+
+    // MARK: オーナーが開いたAI
+
+    public func sessions() throws -> [AgentSession] {
+        try queue.read { try AgentSession.filter(Column("folder") == folder).order(sql: "rowid").fetchAll($0) }
+    }
+
+    func session(_ id: String) throws -> AgentSession? { try queue.read { try AgentSession.fetchOne($0, key: id) } }
+
+    /// 記録がなければ、渡されたものから始める。
+    func follow(_ event: ChatEvent, _ initial: AgentSession) throws {
+        try write { db in
+            let old = try AgentSession.fetchOne(db, key: initial.id)
+            var session = old ?? initial
+            (session.process, session.processStartedAt) = (initial.process, initial.processStartedAt)
+            session.follow(event)
+            session.isEnded = event.name == "SessionEnd"
+            if session != old { try session.save(db) }
+        }
+    }
+
+    func record(_ verdict: WaitingState?, forSession id: String) throws {
+        try write { db in
+            guard var session = try AgentSession.fetchOne(db, key: id), session.verdict != verdict else { return }
+            session.verdict = verdict
+            try session.update(db)
+        }
+    }
+
+    func removeSessions(_ ids: [String]) throws { try write { _ = try AgentSession.deleteAll($0, keys: ids) } }
+
+    // MARK: 進み具合の記入
+
+    func report(of workspace: String) throws -> String? {
+        try queue.read { try String.fetchOne($0, sql: "SELECT fingerprint FROM work_reports WHERE workspace = ?", arguments: [workspace]) }
+    }
+
+    /// 画面には出ないので、変更は知らせない。
+    func setReport(_ fingerprint: String, of workspace: String) throws {
+        try queue.write { try $0.execute(sql: "INSERT OR REPLACE INTO work_reports (workspace, fingerprint) VALUES (?, ?)", arguments: [workspace, fingerprint]) }
+    }
 
     // MARK: アプリの起動
 
@@ -496,6 +545,24 @@ enum StateDatabase {
                 table.column("occurredAt", .datetime).notNull()
                 table.column("repository", .text)
                 table.column("branch", .text)
+            }
+        }
+        migrator.registerMigration("work_hooks") { db in
+            try db.alter(table: "chat_tabs") { table in
+                table.add(column: "outcome", .text)
+                table.add(column: "resumes", .integer).notNull().defaults(to: 0)
+            }
+            try db.create(table: "agent_sessions") { table in
+                table.primaryKey("id", .text)
+                for name in ["folder", "task", "agent", "workspace"] { table.column(name, .text).notNull() }
+                for name in ["repository", "terminal", "outcome", "verdict"] { table.column(name, .text) }
+                for name in ["process", "processStartedAt"] { table.column(name, .integer) }
+                for flag in ["hasConversation", "needsPermission", "isWorking", "isEnded"] { table.column(flag, .boolean).notNull() }
+                table.column("resumes", .integer).notNull()
+            }
+            try db.create(table: "work_reports") { table in
+                table.primaryKey("workspace", .text)
+                table.column("fingerprint", .text).notNull()
             }
         }
         return migrator

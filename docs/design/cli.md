@@ -54,7 +54,7 @@
 | `todd workspace set <task> --repository R [--branch B]` | 作業するリポジトリとブランチの記録。作業は始めない |
 | `todd workspace unset <task> --repository R` | 記録を消す。このMacにworktreeが残っていれば中止する |
 | `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う |
-| `todd workspace open <task> [--repository R]` | 作業のタブの表示 |
+| `todd workspace open <task> [--repository R]` | 作業のAIの端末を、外のアプリで開く |
 | `todd workspace clean <task>` | 作業場の片付け |
 | `todd repository list` | リポジトリの索引。索引にまだないものも含む |
 | `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |
@@ -65,7 +65,7 @@
 | `todd chat list` | チャットタブの一覧 |
 | `todd chat new [--agent claude\|codex]` | 手動のタブを開く |
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
-| `todd hook` | チャットのAIのhookから呼ばれる内部用のコマンド |
+| `todd hook [--agent claude\|codex]` | AIのhookから呼ばれる内部用のコマンド。`--agent` は、設定画面で登録したhookが付ける |
 | `todd plugin list` | プラグインの一覧、設定、最後のエラー |
 | `todd plugin enable\|disable <id>` | 有効にする、無効にする。有効にするときは設定を見せて確認する。チャットからは有効にできない |
 | `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。チャットからは切り替えられない |

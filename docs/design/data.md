@@ -23,7 +23,7 @@
 ```text
   local.json              machineId、機体の識別子、選択中のタスク
   index.sqlite            Markdownから作る索引
-  state.sqlite            タイムラインなどの記録
+  state.sqlite            タイムライン、チャットと作業のAIの状態などの記録
   locks/                  ロックファイル
   recovered/              保存できなかった編集内容
   favicons/               リンク先のサイトのアイコン。消しても取り直す
@@ -32,7 +32,7 @@
 
 AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。有効にしたプラグインの記録は隣の `TODD-settings/plugins.json` に、AIの端末に使うプラグインは `TODD-settings/terminal.json` に書く。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
 
-worktreeは `~/worktrees/<リポジトリ>/<ブランチ>` に、リポジトリのないタスクの作業フォルダは `~/workspaces/` に作り、同期フォルダには入れない。ブランチ名の `/` は、フォルダ名では `-` に置き換える。以前の版が同期フォルダの `work/<UUIDv7>/` に作ったフォルダは、移さずに使い続ける。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
+worktreeは `~/worktrees/<リポジトリ>/<ブランチ>` に、リポジトリのないタスクの作業フォルダは `~/workspaces/` に作り、同期フォルダには入れない。どちらにも、タスクのIDとリポジトリの名前を書いた `.todd` を置く。ブランチ名の `/` は、フォルダ名では `-` に置き換える。以前の版が同期フォルダの `work/<UUIDv7>/` に作ったフォルダは、移さずに使い続ける。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
 
 ## ID
 

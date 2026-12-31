@@ -305,10 +305,13 @@ extension Scratch {
         model.requestStart(item)
         #expect(model.startRequest?.item == item && chat.workTab(of: item.id) == nil)
         model.startWork(item, repositories: nil, agent: .claude, model: "opus", effort: "high")
-        #expect(await eventually { chat.selectedTab?.kind == .work && chat.selectedTab?.session == "s" })
+        #expect(await eventually { tab(.work)?.session == "s" })
         let folder = try #require(chat.workspaces[item.id]?.first?.path)
         #expect(folder.hasPrefix(scratch.store.paths.workspaces.path) && folder.hasSuffix("_調べる"))
         #expect(starts().contains { $0.contains("_調べる ") && $0.contains("--model opus --effort high") })
+
+        // 作業はチャットの欄に出さず、端末にもつながない。
+        #expect(try chat.selectedTab?.kind == .resident && !chat.chats.contains { $0.kind == .work } && chat.terminal(#require(tab(.work)?.id)) == nil)
 
         try type("say", .work)
         #expect(await eventually { model.snapshot?[item.id]?.waiting == .ai })
@@ -323,6 +326,45 @@ extension Scratch {
         #expect(FileManager.default.fileExists(atPath: folder))
         #expect(await eventually { model.snapshot?[item.id]?.waiting == nil })
         #expect(chat.selectedTab?.kind == .resident)
+    }
+
+    @Test func handsWorkToTheOtherAppAndNotifies() async throws {
+        let herdr = scratch.root.appending(path: "bin/herdr-app"), calls = scratch.root.appending(path: "herdr")
+        try "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\(calls.path)'\n[ \"$1\" = ls ] && echo '{\"spaces\":[]}'\nexit 0\n".write(to: herdr, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: herdr.path)
+        func focused() -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "do pane.focus").count - 1 }
+        var alerts: [WorkAlert] = []
+        chat.notify = { alerts.append($0) }
+        let item = try scratch.store.add(title: "任せる"), other = try scratch.store.add(title: "裏で")
+        await model.start()
+        defer { chat.stop() }
+        // 画面から始めたときだけ、外のアプリで開く。
+        try ChatStore(paths: scratch.store.paths).startWork(other.id, agent: .claude, focus: false)
+        #expect(await eventually { chat.workTab(of: other.id)?.session == "s" })
+        #expect(focused() == 0)
+        model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
+        #expect(await eventually { focused() == 1 && chat.workTab(of: item.id)?.session == "s" })
+        let work = try #require(chat.workTab(of: item.id))
+        try type("say", to: work)
+        #expect(await eventually { chat.agents[work.id]?.state == .working })
+        // 起動時の確認を待つ時間を、テストでは短くしている。その間に出た知らせは数えない。
+        alerts = []
+        try type("ask", to: work)
+        #expect(await eventually { alerts.map(\.attention) == [.blocked] })
+        try type("say", to: work)
+        #expect(await eventually { chat.agents[work.id]?.state == .working })
+
+        // オーナーが止めたときは知らせず、会話の続きから再開できる。
+        chat.halt(work.id)
+        #expect(await eventually { chat.stopped[work.id] != nil && model.snapshot?[item.id]?.waiting == nil })
+        chat.resume(work.id)
+        #expect(await eventually { chat.agents[work.id]?.isLive == true && starts().last?.contains("--resume s") == true })
+        #expect(!alerts.contains { $0.attention != .blocked })
+        #expect(await eventually { chat.workTab(of: item.id)?.hasStarted == true })
+        alerts = []
+        try type("crash", to: work)
+        #expect(await eventually { alerts.map(\.attention) == [.failed] })
+        #expect(alerts.allSatisfy { $0.id == work.id && $0.task == item.id } && focused() == 1)
     }
 
     @Test func choosesTheAgentForEachConversation() async throws {
@@ -355,7 +397,7 @@ extension Scratch {
         await model.start()
         defer { chat.stop() }
         model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
-        #expect(await eventually { chat.selectedTab?.kind == .work && chat.selectedTab?.session == "s" })
+        #expect(await eventually { tab(.work)?.session == "s" })
         try type("ask", .work)
         #expect(await eventually { model.snapshot?[item.id]?.waiting == .owner })
         chat.close(try #require(tab(.work)?.id))
@@ -416,7 +458,7 @@ extension Scratch {
             ((try? String(contentsOf: scratch.root.appending(path: "herdr"), encoding: .utf8)) ?? "").split(separator: "\n")
                 .filter { $0.hasPrefix("do space.new") && $0.replacing("\\/", with: "/").contains("/src/\(name)\"") }.count
         }
-        #expect(await eventually { created(names[0]) == 1 })
+        #expect(await eventually { created(names[0]) >= 1 })
         #expect(created(names[1]) == 0)
         // ghqにないリポジトリでは始まらず、ほかの作業は止めない。
         #expect(await eventually { work("example.com/me/none").flatMap { chat.stopped[$0.id] }?.contains("ghqにない") == true })

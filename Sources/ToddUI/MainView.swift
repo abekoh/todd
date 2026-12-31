@@ -337,14 +337,7 @@ private struct TaskActions: View {
             ProgressView().controlSize(.small)
             Text("片付け中").font(.callout).foregroundStyle(.secondary)
         } else {
-            let places = model.places(of: item), tab = chat.workTab(of: item.id)
-            // 複数あるときは、開く操作を作業場の一覧に出す。
-            if let tab, places.count <= 1 {
-                Button("Open Workspace", systemImage: "hammer") { chat.select(tab.id) }.help("作業のタブを開く")
-                if let label = chat.openLabel, chat.agents[tab.id] != nil {
-                    Button(label, systemImage: "arrow.up.forward.app") { chat.openOutside(tab.id) }
-                }
-            }
+            let tab = chat.workTab(of: item.id)
             if !item.isDone {
                 Group {
                     if tab == nil {

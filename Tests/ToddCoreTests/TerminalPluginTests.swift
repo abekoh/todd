@@ -53,6 +53,35 @@ import Testing
         #expect(choice.state("hc", [:]) == .disabled)
     }
 
+    /// 状態を問い合わせている間に止めても、止める前の「作業中」を書き戻さない。
+    @Test func haltingDuringARefreshLeavesNoWaitingState() async throws {
+        let tasks = try TaskStore(paths: paths), files = FileManager.default
+        try tasks.prepare()
+        let chats = try ChatStore(paths: paths), item = try tasks.add(title: "a"), tab = try chats.startWork(item.id, agent: .claude)
+        let plugin = try add("slow"), folder = paths.plugins.appending(path: "slow")
+        // 一覧を作ったあと、`release` が置かれるまで応答を遅らせる。
+        try """
+        #!/bin/sh
+        case "$(cat)" in *'"stop"'*) touch stopped; echo '{}'; exit ;; esac
+        list='{"terminals":[]}'
+        [ -e stopped ] || list='{"terminals":[{"id":"t1","tab":"\(tab.id)","isLive":true,"state":"working","attach":["/bin/cat"]}]}'
+        touch listed
+        n=0; while [ ! -e release ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.05; done
+        echo "$list"
+        """.write(to: folder.appending(path: "run"), atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "run").path)
+        try selection.choose(plugin, nil)
+        let runtime = ChatRuntime(tasks: tasks, chats: chats, cli: "todd", environment: environment)
+        async let refreshed = Task.detached { try runtime.refresh() }.value
+        for _ in 0..<200 where !files.fileExists(atPath: folder.appending(path: "listed").path) { try await Task.sleep(for: .milliseconds(20)) }
+        async let halted: Void = Task.detached { try runtime.halt(tab.id) }.value
+        try await Task.sleep(for: .milliseconds(300))
+        try Data().write(to: folder.appending(path: "release"))
+        _ = try await (refreshed, halted)
+        try runtime.refresh()
+        #expect(try tasks.snapshot()[item.id]?.waiting == nil && chats.tab(tab.id)?.verdict == nil)
+    }
+
     @Test func optionalFeaturesAreCalledOnlyWhenDeclared() throws {
         let placement = TerminalPlugin.Placement(tab: "t", group: .init(id: "g", name: "G"), title: "T")
         func terminal(_ plugin: Plugin) -> TerminalPlugin { TerminalPlugin(plugin: plugin, settings: [:], environment: environment) }
@@ -83,7 +112,7 @@ import Testing
         #expect(try terminal("idle", turn: 1).state == "done")
         #expect(try terminal("error").state == "done")
         #expect(try terminal("unknown").state == nil)
-        #expect(try terminal(nil) == .init(id: "t1", tab: "a", isLive: true, exitCode: nil, state: nil, attach: ["/hc", "attach", "t1"]))
+        #expect(try terminal(nil) == .init(id: "t1", tab: "a", isLive: true, exitCode: nil, wasKilled: false, state: nil, attach: ["/hc", "attach", "t1"]))
         // AIが異常終了し、シェルに置き換わった端末
         #expect(try !terminal(nil, program: "/bin/zsh").isLive)
     }

@@ -151,15 +151,24 @@ struct ChatCommand: ParsableCommand {
 
 struct HookCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "hook", abstract: "チャットのAIのhookから呼ばれる内部用のコマンド", shouldDisplay: false
+        commandName: "hook", abstract: "AIのhookから呼ばれる内部用のコマンド", shouldDisplay: false
     )
+    @Option(help: "設定画面で登録したhookから呼ぶときの、AIの種類。省くと、チャットのAIに引数で渡したhookとして扱う") var agent: ChatAgent?
 
-    /// 標準出力はAIへの指示として読まれるので、何も出力しない。
+    /// 標準出力はAIへの指示として読まれるので、進み具合の記入を頼むときのほかは、何も出力しない。
     /// 失敗してもAIの作業は止めず、理由だけを標準エラー出力に残す。
     func run() throws {
-        guard let currentTab else { return }
+        guard agent != nil || currentTab != nil else { return }
         do {
             let input = try FileHandle.standardInput.readToEnd() ?? Data()
+            if let agent {
+                let response = try WorkHooks.respond(
+                    to: input, agent: agent, tab: currentTab, environment: ProcessInfo.processInfo.environment, process: .current(), paths: { try .resolve() }
+                )
+                if let response { FileHandle.standardOutput.write(response) }
+                return
+            }
+            guard let currentTab else { return }
             let event = try JSONDecoder().decode(ChatEvent.self, from: input)
             try ChatStore(paths: ToddPaths.resolve()).handle(event, tab: currentTab)
         } catch {
