@@ -496,7 +496,7 @@ private struct PluginSettings: View {
                     Toggle(isOn: Binding { isChanged || timeline.enabledPlugins.contains(plugin) } set: { isOn in
                         if isOn { enabling = plugin } else { timeline.disable(plugin) }
                     }) {
-                        Label(plugin.name, systemImage: plugin.manifest.icon)
+                        Label { Text(plugin.name) } icon: { PluginIcon(plugin: plugin) }
                         Text("タイムラインに取り込みます。有効にするかどうかは、Macごとに決めます。")
                     }
                     if isChanged {
