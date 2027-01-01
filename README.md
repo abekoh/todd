@@ -6,7 +6,17 @@
 
 ## インストール
 
-Apple Silicon搭載のMacで、macOS 27とXcode 27を使う。初回は[mise](https://mise.jdx.dev)(2026.12.2以降)でZigなどのツールを入れ、Metal ToolchainとGhosttyKitを用意する。
+Apple Silicon搭載のMacと、macOS 27以降が必要になる。
+
+1. [TODD.dmg](https://github.com/abekoh/todd/releases/latest/download/TODD.dmg)をダウンロードして開き、TODDをApplicationsに入れる。
+2. TODDを開く。公証していないので、初回は警告が出て開けない。
+3. システム設定の「プライバシーとセキュリティ」で「このまま開く」を押す。
+
+更新するときは、TODDを終了してから、新しいdmgで同じ手順を繰り返す。過去の版は[Releases](https://github.com/abekoh/todd/releases)にある。
+
+### ソースからビルドする
+
+macOS 27とXcode 27を使う。初回は[mise](https://mise.jdx.dev)(2026.12.2以降)でZigなどのツールを入れ、Metal ToolchainとGhosttyKitを用意する。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -18,7 +28,9 @@ mise run install
 
 ビルドしたTODD.appを `/Applications` に入れて開く。更新するときも同じコマンドを使う。起動中のTODDは終了させて入れ替えるが、動いているAIは止めない。
 
-続けて、設定画面の「連携」で次のものを登録する。
+### 初期設定
+
+設定画面の「連携」で次のものを登録する。
 
 - **todd コマンド**: `~/.local/bin/todd` にリンクを作る。`~/.local/bin` にPATHを通しておく。
 - **Claude CodeとCodexのスキル**: どのフォルダで開いたAIにも、TODDのタスクの作成や整理を頼めるようにする。
@@ -40,6 +52,7 @@ todd --help
 | コマンド | すること |
 |---|---|
 | `mise run build` | `.build/TODD.app` を作る。`mise run build debug` ではデバッグビルドになる |
+| `mise run dmg` | 配布用の `.build/TODD.dmg` を作る |
 | `mise run test` | すべてのテストを実行する |
 | `mise run lint` | ワークフローの誤りと、Gitの履歴に含まれる秘密情報を調べる |
 | `mise run install` | `/Applications` に入れて開く |
@@ -51,6 +64,8 @@ miseのタスクは、`DEVELOPER_DIR` がなければ `/Applications/Xcode.app` 
 PRを作るかmainにpushすると、GitHub Actionsがlint、デバッグビルド、すべてのテストを実行する。チャットのテストには `hc` が必要で、`hc` がない環境では飛ばされる。CIとmiseのタスクでは、`mise.toml` で版を固定した `hc` を使う。
 
 依存の更新は、[Renovate](https://docs.renovatebot.com)が土曜にPRを作る。Swiftのパッケージ、GitHub Actions、miseのツールは、メジャー更新でなければ、CIが通ると自動でマージされる。Ghosttyと `hc` の更新は、内容を見て手でマージする。ZigはGhosttyに合わせて手で上げ、CIのXcodeも手で上げる。設定は `.github/renovate.json5` にある。
+
+mainへのpushでは、すべて通ったあとにdmgを作り、GitHub Releasesに公開する。タグは `v2027.1.1-42` の形で、マージした日(日本時間)とCIの実行番号からなる。runnerの不足などで失敗したときは、GitHub Actionsの画面から再実行する。
 
 ## チャット
 
