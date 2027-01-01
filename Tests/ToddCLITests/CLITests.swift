@@ -240,6 +240,22 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "done", id).status == 0)
     }
 
+    /// Herdrのmodは、スペースのフォルダからタスクを調べる。
+    @Test func locatesTasksOfFolders() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        // 以前の版と同じ場所のフォルダは、タスクに書かなくても作業場とみなす。
+        let folder = todd.root.appending(path: "data/work/\(id)/sub").path, other = todd.root.appending(path: "other").path
+        for path in [folder, other] { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+        for path in ["data/work/\(id)/.todd", "other/.todd"] {
+            try #"{"task":"\#(id)"}"#.write(to: todd.root.appending(path: path), atomically: true, encoding: .utf8)
+        }
+        let found = try todd.run("workspace", "locate", "--json", "--", other, folder, "/none").array()
+        #expect(found.count == 1 && found[0]["folder"] as? String == folder && found[0]["task"] as? String == id && found[0]["done"] as? Bool == false)
+        // アプリが動いていなければ、選択も変えない。
+        #expect(try todd.run("select", id, "--open").status == 1 && todd.run("current").status == 3)
+    }
+
     @Test func bodiesMustHaveEveryHeadingInOrder() throws {
         let todd = CommandLineTool()
         func body(_ sections: [(String, String)]) -> String { sections.map { "## \($0.0)\n\($0.1)\n" }.joined(separator: "\n") + "\n---\n# Note\n" }

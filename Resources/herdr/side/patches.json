@@ -1,0 +1,27 @@
+[
+  {
+    "file": "spaces.js",
+    "find": "import { div, svg } from \"gpui-kit\";\n",
+    "replace": "import { Marks } from \"./marks.js\";\nimport { div, svg } from \"gpui-kit\";\n"
+  },
+  {
+    "file": "spaces.js",
+    "find": "  constructor(cx, persist) {\n    this.persist = persist;\n",
+    "replace": "  constructor(cx, persist) {\n    this.marks = new Marks(cx);\n    this.persist = persist;\n"
+  },
+  {
+    "file": "spaces.js",
+    "find": "  row({ w, i, g, tree }, t, fill, fromIndex, sp) {\n",
+    "replace": "  row({ w, i, g, tree }, t, fill, fromIndex, sp) {\n    const task = this.pressed === null ? this.marks.taskOf(w) : null;\n"
+  },
+  {
+    "file": "spaces.js",
+    "find": "      .id(`space-${w.id}`)\n      .px(8)\n",
+    "replace": "      .id(`space-${w.id}`)\n      .on_hover((isOver, cx) => this.marks.hover(w, isOver, cx))\n      .px(8)\n"
+  },
+  {
+    "file": "spaces.js",
+    "find": "          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),\n      );\n",
+    "replace": "          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),\n      )\n      .when(Boolean(task), (el) => el.child(this.marks.mark(w, task, t)));\n"
+  }
+]

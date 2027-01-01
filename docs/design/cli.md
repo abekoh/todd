@@ -24,7 +24,7 @@
 | コマンド | 内容 |
 |---|---|
 | `todd current` | 選択中のタスク |
-| `todd select <task>` | GUIの選択を変える |
+| `todd select <task> [--open]` | GUIの選択を変える。`--open` を付けると、TODDを前面に出す |
 | `todd task list [--group G] [--waiting W] [--done-on DATE] [--all] [--deleted]` | 一覧。既定では、完了したタスクを含めない |
 | `todd task show <task>` | メタ情報と本文 |
 | `todd task add --title T [--group G] [--parent P] [--type Y] [--repository R]... [--body-file F]` | 作成。グループの既定はDraft |
@@ -60,6 +60,7 @@
 | `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
 | `todd workspace list` | このMacにある作業場の一覧 |
+| `todd workspace locate <folder>...` | フォルダがどのタスクの作業場にあるか。タスクの記録と合わないものは出力しない |
 | `todd workspace set <task> --repository R [--branch B]` | 作業するリポジトリとブランチの記録。作業は始めない |
 | `todd workspace unset <task> --repository R` | 記録を消す。このMacにworktreeが残っていれば中止する |
 | `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う |
@@ -89,7 +90,7 @@
 | `todd sync` | タイムラインの記録を、ほかのMacとすぐに合わせる。アプリの起動中は自動で行う |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
 
-`todd completion show --json` は、Herdrのmodなど、TODDの外の画面が使う。
+`todd completion show --json` と `todd workspace locate --json` は、Herdrのmodなど、TODDの外の画面が使う。前者は次の形で出力する。
 
 ```json
 {

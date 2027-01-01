@@ -1,11 +1,11 @@
 import Foundation
 
-/// このMacへの登録。`todd` コマンド、AIのスキルとhook、Gitの除外の設定を、オーナーが設定画面で足し引きする。
+/// このMacへの登録。`todd` コマンド、AIのスキルとhook、Gitの除外の設定、Herdr.appのmodを、オーナーが設定画面で足し引きする。
 ///
 /// どれもオーナーの設定ファイルなので、TODDの分だけを書き換える。ファイルがリンクなら、リンクを残して実体を書く。
 public struct Integrations: Sendable {
     public enum Item: String, CaseIterable, Identifiable, Sendable {
-        case command, claudeSkills, codexSkills, claude, codex, ignore
+        case command, claudeSkills, codexSkills, claude, codex, ignore, herdr
         public var id: String { rawValue }
     }
 
@@ -27,8 +27,15 @@ public struct Integrations: Sendable {
     /// アプリに同梱したスキルのフォルダ
     private let skills: String?
     private let home: String
+    private let herdr: HerdrMods
 
-    public init(environment: [String: String], cli: String, skills: String? = AssistantGuide.bundledSkills?.path) {
+    /// アプリに同梱したHerdrのmod。アプリの外でビルドしたものを直接動かしたときは `nil`。
+    public static var bundledHerdrMods: URL? { PluginCatalog.bundledResource("herdr") }
+
+    public init(
+        environment: [String: String], cli: String, skills: String? = AssistantGuide.bundledSkills?.path, herdrMods: URL? = bundledHerdrMods
+    ) {
+        herdr = HerdrMods(environment: environment, resources: herdrMods)
         self.skills = skills
         self.environment = environment
         self.cli = cli
@@ -45,6 +52,7 @@ public struct Integrations: Sendable {
         case .claude: "\(claudeFolder)/settings.json"
         case .codex: "\(folder("CODEX_HOME") ?? "\(home)/.codex")/hooks.json"
         case .ignore: ignoreFile
+        case .herdr: "\(herdr.home)/mods"
         }
     }
 
@@ -67,6 +75,7 @@ public struct Integrations: Sendable {
             case .claude: try hookState(.claude)
             case .codex: try hookState(.codex)
             case .ignore: try ignoreLines().contains(WorkMarker.name) ? .registered : .missing
+            case .herdr: herdr.state()
             }
         } catch {
             return .blocked((error as? ToddError)?.message ?? error.localizedDescription)
@@ -83,6 +92,7 @@ public struct Integrations: Sendable {
             let old = try read(ignoreFile) ?? ""
             guard try !ignoreLines().contains(WorkMarker.name) else { return }
             try write(old + (old.isEmpty || old.hasSuffix("\n") ? "" : "\n") + WorkMarker.name + "\n", to: ignoreFile)
+        case .herdr: try herdr.register()
         }
     }
 
@@ -100,6 +110,7 @@ public struct Integrations: Sendable {
         case .ignore:
             guard let old = try read(ignoreFile), try ignoreLines().contains(WorkMarker.name) else { return }
             try write(old.components(separatedBy: "\n").filter { $0 != WorkMarker.name }.joined(separator: "\n"), to: ignoreFile)
+        case .herdr: try herdr.unregister()
         }
     }
 
