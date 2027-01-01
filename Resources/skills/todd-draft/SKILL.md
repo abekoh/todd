@@ -1,6 +1,6 @@
 ---
 name: todd-draft
-description: すでにあるTODDのタスクの内容を、オーナーの依頼をもとに書く。依頼文でこのスキルを指定されたときと、TODDのタスクの内容を埋めるように頼まれたときに使う。
+description: すでにあるTODDのタスクの題名などを整えるか、内容をオーナーの依頼をもとに書く。依頼文でこのスキルを指定されたときと、TODDのタスクの内容を埋めるように頼まれたときに使う。
 ---
 
 # タスクの内容を書く
@@ -15,16 +15,35 @@ TODDが起動したAIは、渡された指示を優先し、この節を飛ば�
 - オーナーがタスクをIDで示さなければ、`todd task list --json` で探す。1つに決まらなければ尋ねる。
 - 依頼から分からず、調べても決められないことは、オーナーに質問してよい。
 
-## 進め方
+## 使い方
+
+使い方は2つある。
+
+- **作成の下書き**: 依頼文に「作成の下書き」とあるとき。題名などを整えるだけで、本文は書かない。内容は、あとでオーナーがGrillで詰める。
+- **内容を埋める**: オーナーに、タスクの内容を埋めるように頼まれたとき。本文まで書く。
+
+どちらも、タスクそのものの作業は始めない。グループは移さない。いつ取りかかるかはオーナーが決める。
+
+## 作成の下書き
 
 TODDが起動したAIは、オーナーが画面を見ていないので、質問をせずに最後まで進める。
 
-1. `todd task show <ID> --json` で、タイトル、本文、Linksを読む。
-2. 必要なら、Linksの先や関係する資料を調べる。調べるだけで、タスクそのものの作業は始めない。参考にしたページと、Noteや依頼文にあるURLは、`todd task link <ID> --url <URL> --title "題名"` でLinksに加える。
-3. 分かったことを `todd task section` でContext、Goal、Status、Next Actionに書く。依頼から分からない項目は空のままにし、決める必要があることをNext Actionに書く。
-4. タイトルが内容を表していなければ、`todd task edit <ID> --title "題名"` で短く直す。種類が明らかなら `--type` も指定する。使える種類は `todd type list` で調べる。
-5. コードに関わるタスクなら、`todd repository list --json` で作業するリポジトリを推定し、`todd workspace set <ID> --repository <リポジトリ> --branch <名前>` で登録する。複数あれば、それぞれ登録する。確かでなければ登録せず、候補をNext Actionに書く。
-6. `todd draft finish <ID>` を実行し、書いた内容を1、2文で伝えて応答を終える。
+1. `todd task show <ID> --json` で、タイトル、本文、Linksを読む。依頼文にタイムライン項目があれば、`todd timeline show` で読む。
+2. タイトルが内容を表していなければ、`todd task edit <ID> --title "題名"` で短く直す。種類が明らかなら `--type` も指定する。使える種類は `todd type list` で調べる。
+3. コードに関わるタスクなら、`todd repository list --json` で作業するリポジトリを推定し、`todd workspace set <ID> --repository <リポジトリ> --branch <名前>` で登録する。複数あれば、それぞれ登録する。確かでなければ登録しない。
+4. 資料、Note、依頼文にあるURLのうち、参考にしたものは、`todd task link <ID> --url <URL> --title "題名"` でLinksに加える。
+5. `todd draft finish <ID>` を実行し、直したことと登録したことを1、2文で伝えて応答を終える。
 
-- グループは移さない。いつ取りかかるかはオーナーが決める。
-- 途中で進められなくなったら、`todd draft finish` を実行せずに理由を伝えて応答を終える。TODDが起動したAIなら、TODDが作成に失敗したと表示し、オーナーが続きを判断する。
+- Context、Goal、Status、Next Action、Noteは書かない。
+
+## 内容を埋める
+
+1. `todd task show <ID> --json` で、タイトル、本文、Linksを読む。
+2. 必要なら、Linksの先や関係する資料を調べる。参考にしたページと、Noteや依頼文にあるURLは、`todd task link <ID> --url <URL> --title "題名"` でLinksに加える。
+3. 分かったことを `todd task section` でContext、Goal、Status、Next Actionに書く。依頼から分からない項目は空のままにし、決める必要があることをNext Actionに書く。
+4. タイトル、種類、リポジトリは、「作成の下書き」の手順2と3のように整える。確かでないリポジトリは、候補をNext Actionに書く。
+5. 書いた内容を1、2文で伝えて応答を終える。TODDの外で開いたAIは、その前に `todd draft finish <ID>` を実行する。
+
+## 進められないとき
+
+途中で進められなくなったら、`todd draft finish` を実行せずに理由を伝えて応答を終える。TODDが起動したAIなら、TODDが作成に失敗したと表示し、オーナーが続きを判断する。

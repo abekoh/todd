@@ -61,7 +61,7 @@ import Testing
         let event = try #require(timeline.visible.first)
         let terminal = ChatTerminal(
             executable: "/bin/sh", arguments: ["-c", "echo ready; exec cat"], environment: [:], folder: scratch.store.paths.dataRoot,
-            openLink: { _ in }, reference: model.chat.timelineReference, typed: {}, resized: { _ in }, ended: {}
+            openLink: { _ in }, reference: model.chat.dropReference, typed: {}, resized: { _ in }, ended: {}
         )
         defer { terminal.close() }
         let view = terminal.view
@@ -76,6 +76,29 @@ import Testing
         #expect(await eventually { view.screenText()?.contains(input) == true })
         view.insertText("続き", replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(await eventually { view.screenText()?.contains(input + " 続き") == true })
+    }
+
+    @Test func dropsTreeTaskIntoChatExceptTrashed() async throws {
+        let task = try scratch.store.add(title: "調査")
+        await model.refresh()
+        let terminal = ChatTerminal(
+            executable: "/bin/sh", arguments: ["-c", "echo ready; exec cat"], environment: [:], folder: scratch.store.paths.dataRoot,
+            openLink: { _ in }, reference: model.chat.dropReference, typed: {}, resized: { _ in }, ended: {}
+        )
+        defer { terminal.close() }
+        let view = terminal.view
+        let drag = FakeDrag(files: [], at: .zero, in: view)
+        drag.draggingPasteboard.setString(task.id, forType: .toddTask)
+        #expect(await eventually { view.screenText()?.contains("ready") == true })
+        #expect(view.draggingEntered(drag) == .copy)
+        #expect(view.performDragOperation(drag))
+        view.insertText("続き", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(await eventually { view.screenText()?.contains("TODDのタスク \(task.id) 続き") == true })
+
+        model.delete(task.id)
+        #expect(await eventually { model.deletedTasks.map(\.id) == [task.id] })
+        #expect(view.draggingEntered(drag) == [])
+        #expect(!view.performDragOperation(drag))
     }
 
     @Test func taskEventsAndDrops() async throws {
@@ -496,13 +519,10 @@ import Testing
         #expect(coordinator.expanded == nil && table.selectedRow == -1)
     }
 
-    @Test func tellsTheAgentWhereToReadInsteadOfPastingTheMail() async throws {
+    @Test func dropsOnlyTheSourceAndIdIntoChat() async throws {
         let first = try await startWithEntries()
         timeline.stop()
-        let request = AppModel.request(for: timeline.reference(to: first), first.id, "返信案も")
-        #expect(request.hasPrefix("返信案も\n") && request.contains("todd timeline show \(first.id)"))
-        #expect(!request.contains(first.title) && request.contains("見本のタイムライン項目 \(first.id)"))
-        // チャットに落としたときも、取得元とIDだけを入れる。
+        // チャットに落としたときは、取得元とIDだけを入れる。
         #expect(model.chat.timelineReference(first.id) == "見本のタイムライン項目 \(first.id)")
         #expect(model.chat.timelineReference("ない\n") == nil)
     }

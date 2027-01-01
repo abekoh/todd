@@ -131,7 +131,7 @@ private struct TabButton: View {
         return switch tab.kind {
         case .resident, .manual, .work: "bubble.left"
         case .draft: "pencil.line"
-        case .grill: tab.isLocating ? "magnifyingglass" : "questionmark.bubble"
+        case .grill: tab.isLocating ? "magnifyingglass" : "flame"
         }
     }
 

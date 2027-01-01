@@ -190,6 +190,16 @@ public final class TimelineStore: Sendable {
             """, arguments: [id, value, date, date])
     }
 
+    /// タスクを作る元になった項目のID。古くなって削除された項目は含まない。
+    public func sources(of task: String) throws -> [String] {
+        try queue.read {
+            try String.fetchAll($0, sql: """
+                SELECT items.id FROM timeline_items items JOIN timeline_marks marks ON marks.item = items.id
+                WHERE marks.task = ? ORDER BY items.occurredAt, items.id
+                """, arguments: [task])
+        }
+    }
+
     /// 件名とリンクの入ったタスクをDraftに作り、項目に印を付ける。
     public func addTask(from entry: TimelineEntry, title: String? = nil, to tasks: TaskStore) throws -> TaskItem {
         var body = TaskBody.template
