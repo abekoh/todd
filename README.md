@@ -108,7 +108,7 @@ AIに守らせたいことは、データのフォルダの `instructions.md` �
 
 「タスク」メニューの「リポジトリの索引を更新」を実行すると、各リポジトリの概要と利用技術を `~/todd/repositories.yaml` にまとめる。AIはこの索引を読んで、タスクの作業場を提案する。要約のために、READMEなどの抜粋を、非公開のリポジトリの分もClaudeに送る。
 
-AIの種類、モデル、effortは、Startの画面で選べる。モデルとeffortを選ばなければ、Claude Codeの `settings.json` など、AI自身の設定に従う。
+AIの種類、モデル、effortは、Startの画面で選べる。Codexのモデルの一覧は、手元の `codex` から取得する。モデルとeffortを選ばなければ、Claude Codeの `settings.json` など、AI自身の設定に従う。
 
 PRをマージするか、AIが登録した成果物を「Confirm」で確認すると、TODDがそれをAIに知らせる。AIは残りがなければ完了を宣言し、タスクは完了の候補になる。PRの状態は `gh` で調べる。
 

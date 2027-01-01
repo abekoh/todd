@@ -66,7 +66,9 @@ modのフォルダの `todd.json` に、もとのレイアウトの名前と、�
 
 作業とGrillでは(Grillの前の特定を除く)、オーナーが始める前の画面で選んだときだけ、モデルとeffortをAIに渡す。選ばなければ引数を付けず、AI自身の設定に従わせる。Claude Codeなら `~/.claude/settings.json` で、worktreeではリポジトリにある設定が優先される。常駐チャットのAIは、`todd workspace start` の `--agent`、`--model`、`--effort` で指定できる。
 
-そのほかのチャットは短いやり取りが多いので、Claude CodeではSonnetをlow effortで動かす。作成では、始めるときに変えられる。Codexでは、Codex自身の設定に従う。
+そのほかのチャットは短いやり取りが多いので、Claude CodeではSonnetをlow effortで動かす。作成では、始めるときに変えられる。Codexでは、選ばなければ、どのチャットもCodex自身の設定に従う。
+
+Codexのモデルと対応するeffortは版によって変わるので、TODDに一覧を持たず、画面でCodexを選んだときに `codex debug models` で取得する。debug用のコマンドなので、知らない項目は読み飛ばし、失敗したらモデルの選択肢を「既定」だけにする。CLIと記録の検証では、Codexのeffortは英小文字であることだけを確かめ、そのまま渡す。
 
 モデルの名前はAIごとに違う。同じタブを別のAIでやり直すときは、前のAI向けの指定を消す。
 

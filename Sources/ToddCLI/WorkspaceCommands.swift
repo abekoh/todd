@@ -78,8 +78,8 @@ struct WorkspaceCommand: ParsableCommand {
         @Option(help: "ブランチの名前。--repository で指定したものに使う") var branch: String?
         @Flag(help: "リポジトリを使わず、タスク用のフォルダで作業する") var noRepository = false
         @Option(help: "使うAI(claude、codex)。省略すると設定に従う") var agent: ChatAgent?
-        @Option(help: "モデル(sonnet、opusなど)。省略すると、AI自身の設定に従う") var model: String?
-        @Option(help: "考える量(\(AgentCommand.efforts.joined(separator: "、")))。省略すると、AI自身の設定に従う") var effort: String?
+        @Option(help: "モデル(sonnet、opus、Codexのモデル名など)。省略すると、AI自身の設定に従う") var model: String?
+        @Option(help: "考える量。Claude Codeは\(AgentCommand.efforts.joined(separator: "、"))、Codexはモデルが対応する値(ultraなど)。省略すると、AI自身の設定に従う") var effort: String?
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
@@ -90,7 +90,9 @@ struct WorkspaceCommand: ParsableCommand {
         func run() throws {
             let context = try Context(), store = context.store
             let id = try context.openTask(task)
-            try AgentCommand.validate(model: model, effort: effort)
+            // effortに指定できる値はAIごとに違うので、先にAIを決める。何かを記録する前に確かめる。
+            let agent = try agent ?? store.configuration().agent
+            try AgentCommand.validate(agent, model: model, effort: effort)
             let chats = try runningChats(context)
             let targets: [String?]
             if noRepository {
@@ -109,7 +111,6 @@ struct WorkspaceCommand: ParsableCommand {
                 if !repository.isEmpty { for name in names { try store.setWorkspace(id, repository: name, branch: branch) } }
                 targets = names.isEmpty ? [nil] : names
             }
-            let agent = try agent ?? store.configuration().agent
             let tabs = try targets.map { TabOutput(try chats.startWork(id, repository: $0, agent: agent, model: model, effort: effort, focus: false)) }
             try output.write(tabs, text: tabs.map(\.line).joined(separator: "\n"))
         }

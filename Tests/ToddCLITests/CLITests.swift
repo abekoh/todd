@@ -553,6 +553,9 @@ struct CommandLineTool: ~Copyable {
         let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
         #expect(try todd.run("workspace", "start", id, "--no-repository").status == 1)
         #expect(try todd.run("workspace", "start", id, "--effort", "none").status == 2)
+        // ultraはCodexだけが受け付ける。検証を通ると、アプリがないので止まる。
+        #expect(try todd.run("workspace", "start", id, "--agent", "claude", "--effort", "ultra").status == 2)
+        #expect(try todd.run("workspace", "start", id, "--agent", "codex", "--effort", "ultra", "--no-repository").status == 1)
         #expect(try todd.run("workspace", "clean", id).status == 3)
         #expect(try todd.run("workspace", "list", "--json").array().isEmpty)
     }

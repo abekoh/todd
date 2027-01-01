@@ -18,7 +18,7 @@ public struct AgentCommand: Equatable, Sendable {
         let hook = "\(Self.quoted(cli)) hook"
         let resumed = tab.hasConversation ? tab.session.flatMap { Self.isSession($0) ? $0 : nil } : nil
         // 記録はAIにも書き換えられるので、オプションとして解釈される値を渡さない。
-        let isValid = (try? Self.validate(model: tab.model, effort: tab.effort)) != nil
+        let isValid = (try? Self.validate(tab.agent, model: tab.model, effort: tab.effort)) != nil
         // オーナーが選んだモデルは、Grillを始めるときに使う。場所の特定は軽い設定で足りる。
         let usesChoice = isValid && !tab.isLocating
         let model = usesChoice ? tab.model : nil, effort = usesChoice ? tab.effort : nil
@@ -70,12 +70,18 @@ public struct AgentCommand: Equatable, Sendable {
         }
     }
 
-    public static func validate(model: String?, effort: String?) throws {
+    /// Codexのeffortはモデルごとに違い、増えることもあるので、値の形だけを確かめる。
+    public static func validate(_ agent: ChatAgent, model: String?, effort: String?) throws {
         if let model, model.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._:\/\[\]-]{0,99}/) == nil {
             throw ToddError(.invalidInput, "モデルの名前に使えない文字があります")
         }
-        if let effort, !efforts.contains(effort) {
+        guard let effort else { return }
+        switch agent {
+        case .claude where !efforts.contains(effort):
             throw ToddError(.invalidInput, "effortには \(efforts.joined(separator: "、")) のどれかを指定してください")
+        case .codex where effort.wholeMatch(of: /[a-z]{1,32}/) == nil:
+            throw ToddError(.invalidInput, "Codexのeffortは、英小文字で指定してください")
+        default: break
         }
     }
 

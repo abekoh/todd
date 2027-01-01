@@ -63,7 +63,7 @@
 | `todd workspace locate <folder>...` | フォルダがどのタスクの作業場にあるか。タスクの記録と合わないものは出力しない |
 | `todd workspace set <task> --repository R [--branch B]` | 作業するリポジトリとブランチの記録。作業は始めない |
 | `todd workspace unset <task> --repository R` | 記録を消す。このMacにworktreeが残っていれば中止する |
-| `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う |
+| `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う。`--effort` はClaude Codeならlow〜max、Codexならモデルが対応する値(ultraなど)を指定する |
 | `todd workspace open <task> [--repository R]` | 作業のAIの端末を、外のアプリで開く |
 | `todd workspace finish <task>` | 作業の完了の宣言。TODDが始めた作業のAIだけが使える |
 | `todd workspace clean <task>` | 作業場の片付け |
