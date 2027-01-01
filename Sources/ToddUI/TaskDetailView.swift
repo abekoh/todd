@@ -207,6 +207,42 @@ private struct GrowingPane: NSViewRepresentable {
     }
 }
 
+/// NoteかDaily Noteの欄。右上のボタンで、表示と編集を切り替える。
+struct NotePane: View {
+    let model: AppModel
+    let pane: TextPane
+
+    var body: some View {
+        let isReading = model.editor.isReading
+        Group {
+            if isReading {
+                // 編集欄の文字は、保存していない内容も含み、変わるたびに番号が増える。
+                let _ = pane.revision
+                NoteReader(view: model.noteDisplay, id: "\(pane.kind)-\(pane.loads)", text: pane.text, appearance: model.appearance)
+            } else {
+                ScrollingPane(pane: pane)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 2) {
+                button(isReading ? "編集に切り替える" : "表示に切り替える", isReading ? "pencil" : "eye", hint: " (⇧⌘E)") { model.editor.toggleReading() }
+                button("別のウィンドウで開く", "macwindow.on.rectangle") { model.openNoteWindow() }
+            }
+            .padding(3)
+            .background(.regularMaterial, in: .capsule)
+            .overlay { Capsule().strokeBorder(.quaternary) }
+            .padding(.top, 8)
+            // スクロールバーと重ならないようにする。
+            .padding(.trailing, 18)
+        }
+    }
+
+    private func button(_ title: String, _ symbol: String, hint: String = "", action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: symbol).frame(width: 24, height: 20).contentShape(.rect) }
+            .labelStyle(.iconOnly).buttonStyle(.borderless).help(title + hint)
+    }
+}
+
 struct ScrollingPane: NSViewRepresentable {
     let pane: TextPane
 
@@ -484,7 +520,7 @@ private struct NoteTabs: View {
             .padding(.trailing, 12)
             // 選んだタブが線を隠して下の欄とつながるように、線はタブの後ろに引く。
             .background(alignment: .bottom) { Divider() }
-            ScrollingPane(pane: editor.note)
+            NotePane(model: model, pane: editor.note)
             PaneError(pane: editor.note, appearance: model.appearance).padding(8)
         }
         .alert(
@@ -503,7 +539,7 @@ private struct NoteTabs: View {
         let isSelected = index == editor.noteIndex
         let button = Button { Task { await editor.selectNote(index) } } label: {
             HStack(spacing: 4) {
-                if note.isAIGenerated { Image(systemName: "sparkles").font(.caption).foregroundStyle(.secondary) }
+                if note.isAIGenerated { Image(nsImage: .robot).resizable().frame(width: 13, height: 13).foregroundStyle(.secondary) }
                 Text(note.title ?? "無題").lineLimit(1)
             }
             .foregroundStyle(isSelected ? .primary : .secondary)

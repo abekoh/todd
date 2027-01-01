@@ -108,7 +108,7 @@ struct WorkSummary: View {
         if item.waiting.showsProgress(isWorking: isWorking) {
             ProgressView().controlSize(.small).accessibilityLabel("作業中")
         } else if let waiting = item.waiting {
-            Image(systemName: waiting.symbol)
+            Image(nsImage: waiting.image)
                 .foregroundStyle(waiting == .owner ? AnyShapeStyle(Color(nsColor: model.appearance.attention)) : AnyShapeStyle(.secondary))
                 .accessibilityHidden(true)
         } else {

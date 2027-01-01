@@ -30,6 +30,8 @@ rm -rf "$app/Contents/Resources/skills"
 cp -R Resources/skills "$app/Contents/Resources/skills"
 rm -rf "$app/Contents/Resources/herdr"
 cp -R Resources/herdr "$app/Contents/Resources/herdr"
+rm -rf "$app/Contents/Resources/note-view"
+cp -R Resources/note-view "$app/Contents/Resources/note-view"
 rm -rf "$app/Contents/Resources/plugins"
 mkdir -p "$app/Contents/Resources/plugins"
 for plugin in gmail github hc; do
