@@ -6,15 +6,14 @@
 
 ## インストール
 
-Apple Silicon搭載のMacで、macOS 27とXcode 27を使う。初回はmiseでZig 0.17.1を入れ、Metal ToolchainとGhosttyKitを用意する。
+Apple Silicon搭載のMacで、macOS 27とXcode 27を使う。初回は[mise](https://mise.jdx.dev)(2026.12.2以降)でZigなどのツールを入れ、Metal ToolchainとGhosttyKitを用意する。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 mise trust
 mise install
 xcodebuild -downloadComponent MetalToolchain
-scripts/build-ghostty.sh
-scripts/install.sh
+mise run install
 ```
 
 ビルドしたTODD.appを `/Applications` に入れて開く。更新するときも同じコマンドを使う。起動中のTODDは終了させて入れ替えるが、動いているAIは止めない。
@@ -35,16 +34,20 @@ todd --help
 
 ## 開発
 
-新しいworktreeでは、`swift build` や `swift test` の前に `scripts/build-ghostty.sh` を実行する。初回はGhostty v1.4.0をビルドする。ほかのworktreeでもビルド条件が同じなら、`~/Library/Caches/todd/ghostty` から成果物をコピーする。
+作業はmiseのタスクで行う。mise 2026.12.2以降を使い、`mise install` で必要なツールを入れておく。
 
-```sh
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-scripts/build-ghostty.sh
-scripts/build-app.sh
-swift test
-```
+| コマンド | すること |
+|---|---|
+| `mise run build` | `.build/TODD.app` を作る。`mise run build debug` ではデバッグビルドになる |
+| `mise run test` | すべてのテストを実行する |
+| `mise run lint` | ワークフローの誤りと、Gitの履歴に含まれる秘密情報を調べる |
+| `mise run install` | `/Applications` に入れて開く |
 
-1行目は、`xcode-select` でXcodeを選択していれば要らない。`.build/TODD.app` ができる。
+miseのタスクは、`DEVELOPER_DIR` がなければ `/Applications/Xcode.app` を使う。`swift` を直接使うときは、`DEVELOPER_DIR` を設定するか、`xcode-select` でXcodeを選んでおく。
+
+新しいworktreeで `swift build` や `swift test` を直接使うときは、先に `mise exec -- scripts/build-ghostty.sh` を実行する。初回はGhostty v1.4.0をビルドする。ほかのworktreeでもビルド条件が同じなら、`~/Library/Caches/todd/ghostty` から成果物をコピーする。
+
+PRを作るかmainにpushすると、GitHub Actionsがlint、デバッグビルド、すべてのテストを実行する。チャットのテストには `hc` が必要で、`hc` がない環境では飛ばされる。CIとmiseのタスクでは、`mise.toml` で版を固定した `hc` を使う。
 
 ## チャット
 

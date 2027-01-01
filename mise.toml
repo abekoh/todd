@@ -1,2 +1,36 @@
+# Homebrew版の2026.12.1は、actionlintの署名を検証できず、インストールに失敗する。
+min_version = "2026.12.2"
+
 [tools]
+actionlint = "1.7.12"
+gitleaks = "8.30.1"
+shellcheck = "0.12.0" # actionlintが、runのスクリプトを調べるのに使う
 zig = "0.17.1"
+
+# チャットのテストで使うherdr core。miseの `herdr` は別のツールで、hcを含まない。
+# 版を上げるときは、https://releases.herdr.dev/core/<版>/manifest.json のsha256に合わせる。
+[tools."http:hc"]
+version = "0.1.23"
+url = "https://releases.herdr.dev/core/{{ version }}/herdr-core-macos-aarch64.tar.gz"
+checksum = "sha256:42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09"
+rename_exe = "hc"
+
+[tasks.build]
+description = "TODD.appを .build に作る(デバッグビルドは mise run build debug)"
+run = "scripts/build-app.sh"
+
+[tasks.install]
+description = "TODD.appをビルドし、/Applications に入れて開く"
+run = "scripts/install.sh"
+
+[tasks.test]
+description = "すべてのテストを実行する"
+run = '''
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+scripts/build-ghostty.sh
+swift test
+'''
+
+[tasks.lint]
+description = "ワークフローの誤りと、履歴に含まれる秘密情報を調べる"
+run = ["actionlint", "gitleaks git --redact --no-banner"]
