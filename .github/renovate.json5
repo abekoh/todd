@@ -1,0 +1,67 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  timezone: "Asia/Tokyo",
+  // 土曜に終日。脆弱性の修正には、Renovateの既定で、曜日の指定も7日の待ちも適用されない。
+  // 脆弱性の検出には、リポジトリのDependabot alertsを有効にする必要がある。
+  schedule: ["* * * * 6"],
+  // 土曜のうちにすべてのPRが出るように、件数を制限しない。
+  prHourlyLimit: 0,
+  prConcurrentLimit: 0,
+  minimumReleaseAge: "7 days",
+  customManagers: [
+    {
+      customType: "regex",
+      description: "GhosttyKitのもとになるGhosttyのタグとコミット",
+      managerFilePatterns: ["scripts/build-ghostty.sh"],
+      matchStrings: ["tag=(?<currentValue>v\\S+)\\ncommit=(?<currentDigest>[a-f0-9]{40})\\n"],
+      depNameTemplate: "ghostty-org/ghostty",
+      datasourceTemplate: "github-tags",
+      // vt-1.1.0やtipなど、アプリ以外のタグを除く。
+      extractVersionTemplate: "^(?<version>v\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
+      customType: "regex",
+      description: "hcの版とchecksum。Renovateのmise対応は、httpバックエンドを扱えない",
+      managerFilePatterns: ["mise.toml"],
+      matchStrings: [
+        "\\[tools\\.\"http:hc\"\\]\\nversion = \"(?<currentValue>[^\"]+)\"\\nurl = [^\\n]+\\nchecksum = \"sha256:(?<currentDigest>[a-f0-9]{64})\"",
+      ],
+      depNameTemplate: "hc",
+      datasourceTemplate: "custom.hc",
+      versioningTemplate: "semver",
+    },
+  ],
+  customDatasources: {
+    hc: {
+      defaultRegistryUrlTemplate: "https://releases.herdr.dev/core/latest.json",
+      transformTemplates: [
+        '{"releases": [{"version": version, "digest": targets."macos-aarch64".sha256}]}',
+      ],
+    },
+  },
+  packageRules: [
+    {
+      description: "CIが通れば自動でマージする。majorと、ここにないGhosttyとhcは手動でマージする",
+      matchManagers: ["swift", "github-actions", "mise"],
+      matchUpdateTypes: ["minor", "patch"],
+      automerge: true,
+    },
+    {
+      description: "hcの配布元には公開日時がないので、7日の待ちを適用しない",
+      matchDatasources: ["custom.hc"],
+      minimumReleaseAge: null,
+    },
+    {
+      description: "Zigの版はGhosttyに合わせて決まるので、Ghosttyを上げるときに手で変える",
+      matchManagers: ["mise"],
+      matchDepNames: ["zig"],
+      enabled: false,
+    },
+    {
+      description: "CIのXcodeとmacOSの版は手で上げる",
+      matchDatasources: ["github-runners"],
+      enabled: false,
+    },
+  ],
+}

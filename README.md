@@ -50,6 +50,8 @@ miseのタスクは、`DEVELOPER_DIR` がなければ `/Applications/Xcode.app` 
 
 PRを作るかmainにpushすると、GitHub Actionsがlint、デバッグビルド、すべてのテストを実行する。チャットのテストには `hc` が必要で、`hc` がない環境では飛ばされる。CIとmiseのタスクでは、`mise.toml` で版を固定した `hc` を使う。
 
+依存の更新は、[Renovate](https://docs.renovatebot.com)が土曜にPRを作る。Swiftのパッケージ、GitHub Actions、miseのツールは、メジャー更新でなければ、CIが通ると自動でマージされる。Ghosttyと `hc` の更新は、内容を見て手でマージする。ZigはGhosttyに合わせて手で上げ、CIのXcodeも手で上げる。設定は `.github/renovate.json5` にある。
+
 ## チャット
 
 埋め込み端末にはGhostty v1.4.0を使う。`~/.config/ghostty/config` があれば、フォント、Optionキーの扱い、Shift+Enterで送る文字列などを引き継ぐ。背景と文字色はTODDの配色に従う。端末からクリップボードを読み書きする要求は拒否する。選択した文字のコピーと貼り付けには⌘Cと⌘Vを使える。

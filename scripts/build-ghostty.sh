@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
+# tagとcommitは、Renovateが一緒に上げる(.github/renovate.json5)。
+# そのPRでは、Ghosttyが求めるZigの版を調べ、zig_versionとmise.tomlを手で合わせる。
 tag=v1.4.0
 commit=83fb95624b0439ee660c2679b43b38c8b63769cd
 zig_version=0.17.1

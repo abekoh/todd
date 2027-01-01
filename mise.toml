@@ -5,10 +5,11 @@ min_version = "2026.12.2"
 actionlint = "1.7.12"
 gitleaks = "8.30.1"
 shellcheck = "0.12.0" # actionlintが、runのスクリプトを調べるのに使う
-zig = "0.17.1"
+zig = "0.17.1" # Ghosttyに合わせて手で上げる。scripts/build-ghostty.shのzig_versionもそろえる
 
 # チャットのテストで使うherdr core。miseの `herdr` は別のツールで、hcを含まない。
-# 版を上げるときは、https://releases.herdr.dev/core/<版>/manifest.json のsha256に合わせる。
+# 版とchecksumは、Renovateが一緒に上げる(.github/renovate.json5)。versionからchecksumまでの並びを変えると、読み取れなくなる。
+# 手で上げるときは、https://releases.herdr.dev/core/<版>/manifest.json のsha256に合わせる。
 [tools."http:hc"]
 version = "0.1.23"
 url = "https://releases.herdr.dev/core/{{ version }}/herdr-core-macos-aarch64.tar.gz"
