@@ -54,19 +54,42 @@ struct HerdrCore {
         _ = try call("terminal.label", Parameters(terminal: address, labels: labels), as: Ignored.self)
     }
 
+    /// 文を貼り付けてEnterを押す。AIが動き出していたか、許可を待っていれば、何も打たずに `false` を返す。
+    ///
+    /// 端末で書きかけの文があれば、hcが最大60秒待ってから送る。
+    func send(_ text: String, to address: String, onlyIfIdle: Bool) throws -> Bool {
+        struct Parameters: Encodable {
+            let terminal: String, text: String, condition: String?
+            enum CodingKeys: String, CodingKey { case terminal, text, condition = "if" }
+        }
+        struct Ignored: Decodable {}
+        do {
+            _ = try call("terminal.send", Parameters(terminal: address, text: text, condition: onlyIfIdle ? "idle" : nil), as: Ignored.self, timeout: 80)
+            return true
+        } catch let error as Refusal where ["blocked", "status_mismatch"].contains(error.kind) {
+            return false
+        }
+    }
+
+    /// hcが、理由を示して断った。
+    private struct Refusal: Error { let kind: String }
+
     func kill(_ address: String) throws { try run(["kill", address, "--json"]) }
     func remove(_ address: String) throws { try run(["rm", address, "--json"]) }
 
     private struct Call<Parameters: Encodable>: Encodable { let jsonrpc = "2.0", id = 1, method: String, params: Parameters }
     private struct Reply<Value: Decodable>: Decodable {
-        struct Problem: Decodable { let message: String }
+        struct Problem: Decodable {
+            struct Detail: Decodable { let kind: String? }
+            let message: String, data: Detail?
+        }
         let result: Value?, error: Problem?
     }
 
     /// 標準入出力でAPIを1回呼ぶ。1行に1つのJSONを書くと、1行で返る。
-    private func call<Value: Decodable>(_ method: String, _ parameters: some Encodable, as type: Value.Type) throws -> Value {
+    private func call<Value: Decodable>(_ method: String, _ parameters: some Encodable, as type: Value.Type, timeout: TimeInterval = 15) throws -> Value {
         let input = try JSONEncoder().encode(Call(method: method, params: parameters)) + Data("\n".utf8)
-        let output = try run(["connect"], input: input), decoder = JSONDecoder()
+        let output = try run(["connect"], input: input, timeout: timeout), decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let reply: Reply<Value>
         do {
@@ -75,14 +98,15 @@ struct HerdrCore {
             throw Failure(message: "hcの応答を読み取れません: \(error)")
         }
         guard let result = reply.result else {
+            if method == "terminal.send", let kind = reply.error?.data?.kind, ["blocked", "status_mismatch"].contains(kind) { throw Refusal(kind: kind) }
             throw Failure(message: "hcが失敗しました: \(reply.error?.message ?? "応答がありません")")
         }
         return result
     }
 
     @discardableResult
-    private func run(_ arguments: [String], input: Data? = nil) throws -> Data {
-        let result = try Command.run(executable(), arguments, environment: environment, input: input, timeout: 15)
+    private func run(_ arguments: [String], input: Data? = nil, timeout: TimeInterval = 15) throws -> Data {
+        let result = try Command.run(executable(), arguments, environment: environment, input: input, timeout: timeout)
         guard result.status == 0 else {
             struct Problem: Decodable {
                 struct Detail: Decodable { let message: String }

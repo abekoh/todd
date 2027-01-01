@@ -29,6 +29,12 @@ public enum UUIDv7 {
         string.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/) != nil
     }
 
+    /// 作られた時刻
+    static func date(of id: String) -> Date? {
+        guard isValid(id), let milliseconds = UInt64(id.replacing("-", with: "").prefix(12), radix: 16) else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+    }
+
     private static func pad(_ value: UInt64) -> String {
         let hex = String(value, radix: 16)
         return String(repeating: "0", count: 16 - hex.count) + hex

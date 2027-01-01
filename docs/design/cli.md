@@ -37,9 +37,13 @@
 | `todd task note remove <task> --title T` | AIのNoteを消す |
 | `todd task github add <task> --url U` | タスクで進めるIssueかPRの登録。Linksにも加え、取得済みの出来事は、すぐLogsに書く |
 | `todd task github remove <task> --url U` | 登録を外す。LinksとLogsに書いたものは残る |
+| `todd task output list <task>` | 登録した成果物の一覧 |
+| `todd task output add <task> --url U --title T` | PR以外の成果物の登録。同じURLがあれば、題名を変えて未確認に戻す |
+| `todd task output confirm <task> --url U` | 成果物を確認済みにし、作業のAIに伝える。AIのタブからは使えない |
+| `todd task output remove <task> --url U` | 登録を外す |
 | `todd task move <task> [--group G] [--before T \| --after T]` | 移動と並べ替え。未完了のタスクだけを動かせる |
 | `todd task move <task> --parent P` | サブタスクにする |
-| `todd task done <task> [--with-subtasks]` | 完了 |
+| `todd task done <task> [--with-subtasks]` | 完了。作業のAIと作業場はそのまま残す |
 | `todd task reopen <task>` | 完了の取り消し |
 | `todd task wait <task> ai\|others\|owner\|none` | 待ち状態の変更 |
 | `todd task link <task> --url U [--title T]` | Linksへの追加 |
@@ -60,7 +64,10 @@
 | `todd workspace unset <task> --repository R` | 記録を消す。このMacにworktreeが残っていれば中止する |
 | `todd workspace start <task> [--repository R [--branch B] \| --no-repository] [--agent claude\|codex] [--model M] [--effort E]` | 記録したリポジトリごとに作業場を作り、別のAIに作業させる。記録がなければ、どちらかの指定が要る。AIを省くと既定のAIを使い、モデルとeffortを省くとAI自身の設定に従う |
 | `todd workspace open <task> [--repository R]` | 作業のAIの端末を、外のアプリで開く |
+| `todd workspace finish <task>` | 作業の完了の宣言。TODDが始めた作業のAIだけが使える |
 | `todd workspace clean <task>` | 作業場の片付け |
+| `todd completion show <task> [--refresh]` | 完了の候補かどうかと、PR、成果物、作業のAIの状態。`--refresh` を付けると、PRの状態を `gh` で調べ直す |
+| `todd completion open <task>` | TODDを前面に出し、完了の画面を開く。アプリが起動していなければ起動する。AIのタブからは使えない |
 | `todd repository list` | リポジトリの索引。索引にまだないものも含む |
 | `todd repository get <URL>` | URLのリポジトリを `ghq get` で取得し、場所を返す。このMacにあれば、取得せずに返す。AIが実行するときは、オーナーに確認する |
 | `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |
@@ -81,6 +88,22 @@
 | `todd config get\|set` | 設定。項目は `showToddEvents`、`dayStartHour`、`agent`、`mode`、`theme`、`accent`、`colors`、`dataRoot`。`showToddEvents` を `false` にすると画面とCLIの一覧からTODDの項目を除く。`colors` には[配色の文字列](data.md#設定)を渡す |
 | `todd sync` | タイムラインの記録を、ほかのMacとすぐに合わせる。アプリの起動中は自動で行う |
 | `todd doctor` | 外部コマンド、索引、競合コピーの検査。`--rebuild-index` で索引を作り直す |
+
+`todd completion show --json` は、Herdrのmodなど、TODDの外の画面が使う。
+
+```json
+{
+  "id": "タスクのID",
+  "title": "タスク名",
+  "done": false,
+  "isCandidate": true,
+  "pullRequests": [{ "url": "https://github.com/example/app/pull/1", "state": "merged", "isDraft": false, "checkedAt": "2027-01-01T12:00:00+09:00" }],
+  "outputs": [{ "url": "https://example.com/doc", "title": "設計書", "confirmed": true }],
+  "agents": [{ "repository": "github.com/example/app", "declared": true, "working": false }]
+}
+```
+
+`state` は `open`、`merged`、`closed`、`unknown`(まだ調べていない)のどれかである。`--refresh` で調べられなかったPRには、理由を `error` に入れる。オーナーが自分で開いたAIには `declared` がない。
 
 `--group` には `draft`、`today`、`tomorrow`、`later`、カスタムグループの名前かIDを指定する。`today` と `tomorrow` は予定日に変換して保存する。
 

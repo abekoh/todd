@@ -12,3 +12,4 @@ terminal:
   arrange: true
   openLabel: Open with Herdr
   idVariable: HC_TERMINAL_ID
+  send: true

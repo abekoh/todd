@@ -39,8 +39,8 @@ public final class AppModel {
     /// Grillを始める前の画面を出しているタスク
     var grillRequest: TaskItem?
     var groupName: GroupNameRequest?
-    /// 未完了のサブタスクがあり、完了にしてよいか確認中のタスク
-    var pendingCompletion: TaskItem?
+    /// 開いている完了の画面
+    var completion: CompletionReview?
     /// 完全に削除してよいか確認中のもの
     var pendingPurge: PurgeRequest?
     var errorMessage: String? {
@@ -130,6 +130,7 @@ public final class AppModel {
             self?.readSelection()
             Task { await self?.chat.sync() }
             Task { await self?.timeline.reload() }
+            Task { await self?.openRequestedCompletion() }
             self?.sync.recordsChanged()
         }
         // 日付の切り替えと、スリープからの復帰に気付くために、定期的に読み直す。
@@ -147,6 +148,7 @@ public final class AppModel {
         notifications.start()
         await refresh()
         if let id = recordedSelection, snapshot?[id] != nil { select(.task(id)) }
+        await openRequestedCompletion()
         async let timeline: Void = timeline.start()
         async let sync: Void = sync.start()
         await chat.start(agent: agent)
@@ -411,17 +413,32 @@ public final class AppModel {
     func setWaiting(_ id: String, _ waiting: WaitingState?) { run { _ = try $0.setWaiting(id, waiting) } }
     func reopen(_ id: String) { run { _ = try $0.reopen(id) } }
 
+    /// 完了の画面を開く。どの操作からも、必ずここを通す。
     func complete(_ item: TaskItem) {
-        if snapshot?.subtasks(of: item.id).contains(where: { !$0.isDone }) == true {
-            pendingCompletion = item
-        } else {
-            complete(item.id, includingSubtasks: false)
+        guard completion == nil, !item.isDone else { return }
+        completion = CompletionReview(item, subtasks: snapshot?.subtasks(of: item.id).filter { !$0.isDone } ?? [], chat: chat)
+    }
+
+    /// 完了のほかの画面を開いているか。入力の途中かもしれないので、外からの要求では閉じない。
+    var isShowingOtherSheet: Bool { newTask != nil || startRequest != nil || grillRequest != nil || groupName != nil }
+
+    /// CLIが頼んだ完了の画面を開く。
+    func openRequestedCompletion() async {
+        guard !isShowingOtherSheet, completion?.isRunning != true, let id = await attempt({ try $0.takeCompletionRequest() }) ?? nil else { return }
+        await refresh()
+        NSApp?.activate()
+        guard let item = snapshot?[id] else { return }
+        select(.task(id))
+        if completion?.item.id != id {
+            completion = nil
+            complete(item)
         }
     }
 
-    func complete(_ id: String, includingSubtasks: Bool) {
-        run { _ = try $0.complete(id, includingSubtasks: includingSubtasks) }
-    }
+    func confirmOutput(_ output: WorkOutput, in task: String) { run { _ = try $0.confirmOutput(task, url: output.url) } }
+
+    /// 作業のAIが全員、完了を宣言したか
+    func isCandidate(_ item: TaskItem) -> Bool { CompletionStatus(item, tabs: chat.tabs, sessions: chat.sessions, pulls: [:]).isCandidate }
 
     func toggleSelectedTask() {
         guard let item = selectedTask else { return }

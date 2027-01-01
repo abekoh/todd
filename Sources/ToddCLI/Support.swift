@@ -47,6 +47,7 @@ struct TaskOutput: Encodable {
     let waiting: WaitingState?
     let workspaces: [TaskWorkspace]
     let github: [String]
+    let outputs: [WorkOutput]
     let registeredAt: Date
     let doneAt: Date?
     let doneOn: LocalDate?
@@ -65,6 +66,7 @@ struct TaskOutput: Encodable {
         waiting = item.waiting
         workspaces = item.workspaces
         github = item.github
+        outputs = item.outputs
         registeredAt = item.registeredAt
         doneAt = item.doneAt
         doneOn = snapshot.doneOn(item)

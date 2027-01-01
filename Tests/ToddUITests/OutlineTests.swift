@@ -233,10 +233,33 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         let parent = try scratch.store.add(title: "親")
         try scratch.store.add(title: "子", to: .parent(parent.id))
         await model.start()
-        model.complete(parent)
-        #expect(model.pendingCompletion == parent)
-        model.complete(parent.id, includingSubtasks: true)
+        model.select(.task(parent.id))
+        model.toggleSelectedTask()
+        let review = try #require(model.completion)
+        #expect(review.item == parent && review.subtasks.map(\.title) == ["子"] && !review.canComplete)
+        // AIを動かせない環境でも、完了にはできる。
+        await review.load()
+        #expect(review.canComplete && !review.canClean)
+        #expect(await review.complete())
+        await model.refresh()
         #expect(await eventually { model.snapshot?[parent.id]?.isDone == true })
+    }
+
+    @Test func opensTheCompletionRequestedFromOutside() async throws {
+        let first = try scratch.store.add(title: "a"), second = try scratch.store.add(title: "b")
+        try scratch.store.requestCompletion(first.id)
+        await model.start()
+        #expect(model.completion?.item.id == first.id && model.selection == .task(first.id))
+        // 入力の途中の画面は閉じず、終わってから開く。
+        model.completion = nil
+        model.groupName = GroupNameRequest()
+        try scratch.store.requestCompletion(second.id)
+        await model.openRequestedCompletion()
+        #expect(model.completion == nil)
+        model.groupName = nil
+        await model.openRequestedCompletion()
+        #expect(model.completion?.item.id == second.id)
+        #expect(try scratch.store.snapshot()[second.id]?.isDone == false)
     }
 
     @Test func datedGroupsOpenDailyNotes() async throws {

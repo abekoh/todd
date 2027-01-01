@@ -21,6 +21,8 @@ struct Request: Decodable {
     let group: Group?
     let start: Start?
     let tabs: [Placement]?
+    /// AIに送る文
+    let text: String?
 }
 
 struct Response: Encodable {
@@ -31,6 +33,7 @@ struct Response: Encodable {
     var terminals: [Terminal]?
     var terminal: Terminal?
     var isComplete: Bool?
+    var isSent: Bool?
 }
 
 struct HcPlugin {
@@ -57,6 +60,9 @@ struct HcPlugin {
             response.terminal = try describe(run(start))
         case ("stop", let tab?): try stop(tab)
         case ("arrange", _): response.isComplete = try arrange(request.tabs ?? [])
+        case ("send", let tab?):
+            guard let text = request.text, !text.isEmpty else { throw Failure(message: "textがありません") }
+            response.isSent = try send(text, to: tab)
         case ("open", let tab?): try open(tab, request.group)
         case ("open", nil):
             guard let terminal = request.terminal, try core.terminals().contains(where: { $0.address == terminal && $0.state == "live" }) else {
@@ -110,6 +116,16 @@ struct HcPlugin {
                 if try core.terminals().contains(where: { $0.address == terminal.address }) { throw error }
             }
         }
+    }
+
+    /// 応答を終えているAIに文を送る。状態を伝えないAIでは、TODDが確かめたものとして送る。
+    private func send(_ text: String, to tab: String) throws -> Bool {
+        guard let terminal = try terminals().first(where: { try $0.labels?[Self.tabLabel] == tab && describe($0).isLive }) else {
+            throw Failure(message: "AIの端末が見つかりません")
+        }
+        guard ![.some("working"), .some("blocked")].contains(try describe(terminal).state) else { return false }
+        // オーナーが書いている途中の文を待つ間に動き出すことがあるので、送る直前にも確かめさせる。
+        return try core.send(text, to: terminal.address, onlyIfIdle: terminal.status?.state == "idle")
     }
 
     // MARK: Herdr.app

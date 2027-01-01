@@ -58,9 +58,10 @@ struct TerminalPlugin: Sendable {
         var group: Group?
         var start: Start?
         var tabs: [Placement]?
+        var text: String?
     }
 
-    private struct Response: Decodable { let terminals: [Terminal]?, terminal: Terminal?, isComplete: Bool? }
+    private struct Response: Decodable { let terminals: [Terminal]?, terminal: Terminal?, isComplete: Bool?, isSent: Bool? }
 
     func terminals() throws -> [Terminal] {
         guard let terminals = try call(request("list")).terminals else { throw invalid("terminalsがありません") }
@@ -102,10 +103,21 @@ struct TerminalPlugin: Sendable {
         _ = try call(request)
     }
 
+    var canSend: Bool { plugin.manifest.terminal?.send == true }
+
+    /// 応答を終えているAIに文を送る。AIが動き出していたり、許可を待っていたりして送らなかったら `false` を返す。
+    ///
+    /// オーナーが端末で書いている途中なら、ツールが書き終わるのを待つことがあるので、長めに待つ。
+    func send(_ text: String, to tab: String) throws -> Bool {
+        var request = request("send")
+        (request.tab, request.text) = (tab, text)
+        return try call(request, timeout: 90).isSent ?? true
+    }
+
     private func request(_ method: String) -> Request { Request(method: method, settings: settings) }
 
-    private func call(_ request: Request) throws -> Response {
-        let output = try PluginRunner.run(plugin, input: JSONEncoder().encode(request), environment, 20)
+    private func call(_ request: Request, timeout: TimeInterval = 20) throws -> Response {
+        let output = try PluginRunner.run(plugin, input: JSONEncoder().encode(request), environment, timeout)
         do {
             return try JSONDecoder().decode(Response.self, from: output)
         } catch {

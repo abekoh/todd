@@ -52,6 +52,8 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public var isFinished = false
     /// 終わりを宣言しないまま、作成が止まったか
     public var hasFailed = false
+    /// 作業のAIが、タスクの完了を宣言したか。AIがまた動き出したら取り消す。
+    var hasDeclared = false
     /// 許可を待っているか
     public var needsPermission = false
     /// 応答の途中か
@@ -268,7 +270,7 @@ public final class ChatStore: Sendable {
         }
     }
 
-    /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。
+    /// 用件の終わりを宣言する。タブは、いまの応答が終わってから閉じる。作業のタブは、オーナーが完了にするまで残す。
     public func finish(_ kind: ChatTab.Kind, tab id: String?, task: String) throws {
         guard let id else {
             throw ToddError(.failed, "終わりを宣言できるのは、TODDのチャットで動くAIだけです")
@@ -277,7 +279,8 @@ public final class ChatStore: Sendable {
             guard var tab = try ChatTab.fetchOne(db, key: id), tab.kind == kind, tab.task == task else {
                 throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(task)")
             }
-            tab.isFinished = true
+            // `isFinished` にすると、応答の終わりにタブが閉じる。
+            if kind == .work { tab.hasDeclared = true } else { tab.isFinished = true }
             tab.hasFailed = false
             try tab.update(db)
         }
@@ -290,7 +293,12 @@ public final class ChatStore: Sendable {
         try change(id) { tab in
             // hookが届くのは、起動時の確認が済んだあとである。
             tab.hasStarted = true
+            let wasWorking = tab.isWorking
             tab.follow(event)
+            // 応答の途中の許可待ちから戻っただけなら、取り消さない。宣言のコマンドそのものに許可が要ることもある。
+            if tab.kind == .work, event.name == "UserPromptSubmit" || (!wasWorking && tab.isWorking) || (event.name == "SessionStart" && event.source == "clear") {
+                tab.hasDeclared = false
+            }
             switch event.name {
             case "SessionStart":
                 // `/clear` などで会話が変わったら、次の起動では新しい方を再開する。
@@ -349,6 +357,7 @@ public final class ChatStore: Sendable {
         tab.session = initialSession(tab.agent)
         (tab.hasStarted, tab.hasConversation, tab.isFinished, tab.hasFailed) = (false, false, false, false)
         (tab.isWorking, tab.needsPermission, tab.wantsRestart, tab.outcome) = (false, false, false, nil)
+        tab.hasDeclared = false
         // 足した参考リポジトリは残し、新しい会話には最初から読ませる。
         (tab.unreadRepositories, tab.readablePaths) = (nil, nil)
     }
@@ -365,7 +374,12 @@ public final class ChatStore: Sendable {
     }
 
     /// 端末を止めたあとに、記録を消す。
-    public func remove(_ id: String) throws { try write { _ = try ChatTab.deleteOne($0, key: id) } }
+    public func remove(_ id: String) throws {
+        try write { db in
+            _ = try ChatTab.deleteOne(db, key: id)
+            try db.execute(sql: "DELETE FROM agent_messages WHERE tab = ?", arguments: [id])
+        }
+    }
 
     // MARK: オーナーが開いたAI
 
@@ -417,6 +431,10 @@ public final class ChatStore: Sendable {
     public func isAppRunning() throws -> Bool { try AppClaim(lock) == nil }
 
     // MARK: 内部の処理
+
+    func read<Value>(_ body: (Database) throws -> Value) throws -> Value { try queue.read(body) }
+    /// 画面に出ない変更なので、知らせない。
+    func quietly(_ body: (Database) throws -> Void) throws { try queue.write(body) }
 
     private func write<Result>(_ body: (Database) throws -> Result) throws -> Result {
         let (result, changed) = try queue.writeWithoutTransaction { db in
@@ -617,6 +635,22 @@ enum StateDatabase {
         migrator.registerMigration("grill_references") { db in
             try db.alter(table: "chat_tabs") { table in
                 for name in ["addedRepositories", "unreadRepositories", "readablePaths"] { table.add(column: name, .text) }
+            }
+        }
+        migrator.registerMigration("completion") { db in
+            try db.alter(table: "chat_tabs") { $0.add(column: "hasDeclared", .boolean).notNull().defaults(to: false) }
+            try db.create(table: "pull_requests") { table in
+                table.primaryKey("url", .text)
+                table.column("state", .text).notNull()
+                table.column("isDraft", .boolean).notNull()
+                table.column("endedAt", .datetime)
+                table.column("checkedAt", .datetime).notNull()
+            }
+            // 作業のAIに送った出来事。同じものを2度送らないために残す。
+            try db.create(table: "agent_messages") { table in
+                table.column("tab", .text).notNull()
+                table.column("event", .text).notNull()
+                table.primaryKey(["tab", "event"])
             }
         }
         return migrator

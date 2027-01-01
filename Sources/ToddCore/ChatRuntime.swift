@@ -28,8 +28,8 @@ public struct RunningAgent: Equatable, Sendable {
 ///
 /// AIはアプリを終了しても動き続ける。どの端末がどのタブのものかは、プラグインが覚えておく。
 public struct ChatRuntime: Sendable {
-    private let tasks: TaskStore
-    private let chats: ChatStore
+    let tasks: TaskStore
+    let chats: ChatStore
     private let cli: String
     public let environment: [String: String]
     /// 作業場の操作には端末が要らないので、使えない理由は、端末を使うときに知らせる。
@@ -48,7 +48,7 @@ public struct ChatRuntime: Sendable {
         loaded = Result { try selection.load(environment: environment) }
     }
 
-    private func plugin() throws -> TerminalPlugin { try loaded.get() }
+    func plugin() throws -> TerminalPlugin { try loaded.get() }
 
     /// タブのIDごとの端末
     public func agents() throws -> [String: RunningAgent] {
@@ -321,16 +321,16 @@ public struct ChatRuntime: Sendable {
         _ = try? tasks.addLog(task, from: "TODD", "作業場を片付けた")
     }
 
-    private struct Cleanup {
+    struct Cleanup {
         let task: String
         let tabs: [ChatTab]
         let sessions: [AgentSession]
     }
 
-    /// 端末を止める前に、片付けられるかを調べる。
-    private func cleanup(of task: String) throws -> Cleanup {
+    /// 端末を止める前に、片付けられるかを調べる。`afterStopping` なら、TODDが起動したAIは先に止めるので、作業中でもよい。
+    func cleanup(of task: String, afterStopping: Bool = false) throws -> Cleanup {
         let tabs = try chats.tabs().filter { $0.kind == .work && $0.task == task }
-        let agents = tabs.isEmpty ? [:] : try agents()
+        let agents = tabs.isEmpty || afterStopping ? [:] : try agents()
         guard !tabs.contains(where: { agents[$0.id]?.isLive == true && agents[$0.id]?.state == .working }) else {
             throw ToddError(.failed, "AIが作業中です。止めてから片付けてください")
         }
@@ -342,7 +342,7 @@ public struct ChatRuntime: Sendable {
         return Cleanup(task: task, tabs: tabs, sessions: sessions)
     }
 
-    private func remove(_ cleanup: Cleanup) throws {
+    func remove(_ cleanup: Cleanup) throws {
         for tab in cleanup.tabs {
             // 先にタブを閉じる扱いにして、アプリがAIの終了と誤って表示しないようにする。
             try chats.requestClose(tab.id)
@@ -364,7 +364,7 @@ public struct ChatRuntime: Sendable {
         // 同じIDのタスクが残っていれば、作業場はそのタスクのものなので、触らない。
         let snapshot = try tasks.snapshot()
         let targets = family.map(\.id).filter { snapshot[$0] == nil }
-        for cleanup in try targets.map(cleanup(of:)) { try remove(cleanup) }
+        for cleanup in try targets.map({ try cleanup(of: $0) }) { try remove(cleanup) }
         // 作成とGrillのタブは、端末を止められなくても消せるようにする。残ったタブは、アプリが閉じる。
         for tab in try chats.tabs() where tab.kind != .work && tab.task.map(targets.contains) == true {
             try chats.requestClose(tab.id)

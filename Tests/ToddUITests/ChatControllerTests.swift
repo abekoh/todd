@@ -95,6 +95,8 @@ extension Scratch {
                 ask) hook PermissionRequest ;;
                 say) hook UserPromptSubmit ;;
                 stop) hook Stop ;;
+                *TODDからの自動の知らせ*) hook UserPromptSubmit; printf 'told\\n' >> '\(root.path)/told' ;;
+                *'workspace finish'*) todd workspace finish "$TODD_TASK_ID"; hook PostToolUse; hook Stop ;;
                 esac
             done
             """
@@ -358,6 +360,40 @@ extension Scratch {
         #expect(FileManager.default.fileExists(atPath: folder))
         #expect(await eventually { model.snapshot?[item.id]?.waiting == nil })
         #expect(chat.selectedTab?.kind == .resident)
+    }
+
+    /// PRのマージをAIに伝え、AIが宣言し、オーナーが完了にするまで。
+    @Test func mergingLeadsToCompletion() async throws {
+        let item = try scratch.store.add(title: "PRを出す"), gh = scratch.root.appending(path: "bin/gh"), state = scratch.root.appending(path: "pull")
+        try "#!/bin/sh\ncat '\(state.path)'\n".write(to: gh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+        try #"{"state":"MERGED","isDraft":false,"mergedAt":"2099-01-01T00:00:00Z","closedAt":null}"#.write(to: state, atomically: true, encoding: .utf8)
+        try scratch.store.addGitHub(item.id, url: "https://github.com/me/app/pull/1")
+        let chats = try ChatStore(paths: scratch.store.paths)
+        try chats.startWork(item.id, agent: .claude, focus: false)
+        await model.start()
+        defer { chat.stop() }
+        #expect(await eventually { tab(.work)?.session == "s" })
+        try type("say", .work)
+        #expect(await eventually { tab(.work)?.isWorking == true })
+        // マージを調べ終えても、応答を終えるまでは送らない。
+        _ = try await chat.checkPullRequest("https://github.com/me/app/pull/1")
+        let told = scratch.root.appending(path: "told")
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(!FileManager.default.fileExists(atPath: told.path) && !model.isCandidate(item))
+        try type("stop", .work)
+        #expect(await eventually { model.isCandidate(item) })
+        #expect(model.workAgents(of: item).map(\.status) == ["完了を宣言しました"])
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(try String(contentsOf: told, encoding: .utf8) == "told\n")
+
+        model.complete(item)
+        let review = try #require(model.completion)
+        await review.load()
+        #expect(review.canClean && review.isCleaning && review.pullStates.values.allSatisfy { if case .known(let pull) = $0 { pull.state == .merged } else { false } })
+        #expect(await review.complete())
+        #expect(await eventually { model.snapshot?[item.id]?.isDone == true && tab(.work) == nil && chat.agents.count == 1 })
+        #expect(model.errorMessage == nil)
     }
 
     /// Herdr.appの代わりに、呼び出しを記録するだけの `herdr-app` を置く。

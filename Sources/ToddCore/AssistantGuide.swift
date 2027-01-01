@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 15
+    static let version = 16
     private static let marker = "todd-managed:"
 
     /// 同梱するスキルの名前
@@ -89,6 +89,7 @@ public enum AssistantGuide {
         - 作業や判断の参考にした記事、文書、リポジトリ、Issue、PRは、`todd task link` に題名を付けてLinksに加える。迷ったら加える。開いただけで役に立たなかったページは加えない。
         - オーナーがNoteや依頼文に書いたURLも、同じようにLinksに加える。Noteは変えない。
         - このタスクで進めるGitHubのIssueやPRは、`todd task github add <ID> --url <URL>` で登録する。TODDが、Linksに加え、作成、承認、マージなどをLogsに書くので、`todd task link` は要らない。参考にするだけのものは登録せず、`todd task link` で加える。
+        - 文書や公開したページなど、オーナーに確認してもらうPR以外の成果物は、`todd task output add <ID> --url <URL> --title "題名"` で登録する。確認済みにする操作は、オーナーが行う。
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
         - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
@@ -181,7 +182,7 @@ public enum AssistantGuide {
         1. タスクがなければ `todd task add` で作り、作業するAIに伝わるように、Context、Goal、Next Actionを書く。作業するAIはこの会話を読めない。
         2. 作業する場所が未登録なら、上の手順で登録する。どのリポジトリか決められなければ、オーナーに尋ねる。
         3. `todd workspace start <ID>` を実行する。登録したリポジトリごとに、別のAIが作業を始める。一部だけで始めるなら `--repository <リポジトリ>`、リポジトリを使わないなら `--no-repository` を付ける。リポジトリがこのMacになければ、オーナーにStartボタンから取得してもらう。
-        4. 始めたことを伝えて、応答を終える。作業の終わりは待たない。進み具合は、作業するAIがタスクに書く。
+        4. 始めたことを伝えて、応答を終える。作業の終わりは待たない。進み具合は、作業するAIがタスクに書く。終わると、そのAIが `todd workspace finish` で完了を宣言し、オーナーが完了にする。あなたは宣言しない。
 
         AI、モデル、effortは、ふつうは指定しない。省略すると、AIはTODDの既定に、モデルとeffortはそのAI自身の設定に従う。次のときだけ指定する。
 
