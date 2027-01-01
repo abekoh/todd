@@ -498,6 +498,9 @@ public struct TaskMenu: Commands {
         CommandGroup(after: .sidebar) {
             Button(model?.showsTimeline != false ? "タイムラインを隠す" : "タイムラインを表示") { model.map { $0.showTimeline(!$0.showsTimeline) } }
                 .keyboardShortcut("t", modifiers: [.command, .option])
+            Button("タイムラインを更新") { model?.timeline.refresh() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model?.showsTimeline != true || model?.timeline.canRefresh != true)
         }
         CommandMenu("タスク") {
             Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする…") { model?.toggleSelectedTask() }

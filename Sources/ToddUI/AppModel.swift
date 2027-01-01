@@ -108,6 +108,7 @@ public final class AppModel {
         chat.reportError = { [weak self] error in self?.report(error) }
         self.repositories.reportError = { [weak self] error in self?.report(error) }
         timeline.reportError = { [weak self] error in self?.report(error) }
+        timeline.reloadTasks = { [weak self] in await self?.refresh() }
         timeline.didFetch = { [weak self] in
             guard let self else { return }
             let records = self.timeline.store, catalog = self.timeline.catalog
