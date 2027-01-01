@@ -312,7 +312,7 @@ osascript -l JavaScript -e 'ObjC.import("AppKit"); !$.NSImage.imageWithSystemSym
 - 設定画面の「プラグイン」で「フォルダから追加…」を押し、フォルダを選ぶ。
 - ターミナルで `todd plugin install <フォルダ>` を実行する。
 
-TODDはフォルダの中身をすべてコピーし、`id` の名前で `~/Library/Application Support/TODD-plugins/` に置く。ほかのMacには同期しないので、Macごとに取り込む。
+TODDはフォルダの中身をすべてコピーし、`id` の名前で `~/Library/Application Support/TODD-plugins/` に置く。シンボリックリンクはリンクのままコピーするので、フォルダの外を指すリンクは使わない。ほかのMacには同期しないので、Macごとに取り込む。
 
 - タイムラインのプラグインは、設定画面か `todd plugin enable <id>` で有効にすると、取得を始める。取得した内容はMacに保存され、チャットのAIからも読める。
 - 端末のプラグインは、設定画面か `todd plugin use <id>` で切り替える。

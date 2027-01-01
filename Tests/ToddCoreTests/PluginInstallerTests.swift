@@ -63,11 +63,18 @@ import Testing
         try "x".write(to: paths.plugins.appending(path: "one/old"), atomically: true, encoding: .utf8)
 
         let source = try #require(installer.source(of: "one")), update = try installer.update(of: "one", from: source)
-        #expect(update.version == "1.0.0 → 2.0.0" && update.notice == nil)
+        #expect(update.version == "1.0.0 → 2.0.0" && update.notice?.contains("新しい版") == true)
         try installer.install(update)
         #expect(catalog["one"]?.displayVersion == "2.0.0")
         #expect(!FileManager.default.fileExists(atPath: paths.plugins.appending(path: "one/old").path))
         #expect(try tasks.configuration().plugins["one"] == PluginConfiguration(enabled: true, settings: ["a": "b"]))
+
+        // idが同じだけの別のものなら、入れ替わる相手も見せる。
+        try write("another", id: "one", manifest: "")
+        let manifest = work.appending(path: "another/plugin.yaml")
+        try String(contentsOf: manifest, encoding: .utf8).replacing("name: one", with: "name: 別のもの").write(to: manifest, atomically: true, encoding: .utf8)
+        #expect(try find("another").first?.notice?.contains("「one」") == true)
+        try FileManager.default.removeItem(at: work.appending(path: "another"))
 
         // 取り込み元がなくなったら、選び直した場所から探す。
         try FileManager.default.moveItem(at: source, to: work.appending(path: "moved"))

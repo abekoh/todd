@@ -11,7 +11,7 @@ public struct PluginInstaller: Sendable {
         public fileprivate(set) var error: String?
         /// 同じ `id` を取り込み済みなら、その版
         public fileprivate(set) var installedVersion: String?
-        /// 取り込むとすぐに始まること
+        /// 取り込むとすぐに起こること
         public fileprivate(set) var notice: String?
 
         public var id: String { folder.path }
@@ -58,15 +58,17 @@ public struct PluginInstaller: Sendable {
             } else if inUse.contains(plugin.id), plugin.manifest.type != .terminal {
                 candidate.error = "AIの端末に使用中のプラグインを、別の種類のものには置き換えられません"
             }
-            if current == nil {
-                switch plugin.manifest.type {
-                case .timeline where configuration.plugins[plugin.id]?.enabled == true:
-                    candidate.notice = "共有の設定ですでに有効なので、取り込むとすぐに取得を始めます"
-                case .terminal where configuration.terminal == plugin.id:
-                    candidate.notice = "共有の設定で選ばれているので、取り込むとAIの端末に使います"
-                default: break
-                }
+            var notices: [String] = []
+            // idが同じだけの別のものと、気付かずに入れ替えないようにする。
+            if let current, current.name != plugin.name { notices.append("取り込み済みの「\(current.name)」(id: \(plugin.id))と入れ替わります") }
+            switch plugin.manifest.type {
+            case .timeline where configuration.plugins[plugin.id]?.enabled == true:
+                notices.append(current == nil ? "共有の設定ですでに有効なので、取り込むとすぐに取得を始めます" : "有効なので、次の取得から新しい版が動きます")
+            case .terminal where inUse.contains(plugin.id):
+                notices.append(current == nil ? "共有の設定で選ばれているので、取り込むとAIの端末に使います" : "AIの端末に使用中なので、すぐに新しい版が動きます")
+            default: break
             }
+            candidate.notice = notices.isEmpty ? nil : notices.joined(separator: "\n")
             return candidate
         }
     }

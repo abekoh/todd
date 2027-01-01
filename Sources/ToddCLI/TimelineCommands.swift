@@ -324,7 +324,7 @@ struct PluginCommand: ParsableCommand {
             if let error = candidate.error { return "  \(candidate.name): 取り込めません: \(error.replacing("\n", with: "\n    "))" }
             let kind = candidate.plugin?.manifest.type == .terminal ? "端末用" : "タイムライン用"
             let requires = candidate.requires.isEmpty ? "" : "、必要なコマンド: \(candidate.requires.joined(separator: "、"))"
-            return "  \(candidate.name) \(candidate.version) [\(kind)\(requires)]" + (candidate.notice.map { "\n    \($0)" } ?? "")
+            return "  \(candidate.name) \(candidate.version) [\(kind)\(requires)]" + (candidate.notice.map { "\n    " + $0.replacing("\n", with: "\n    ") } ?? "")
         }
     }
 
