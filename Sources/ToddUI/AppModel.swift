@@ -58,6 +58,8 @@ public final class AppModel {
     let paths: ToddPaths
     let sites: SiteInformation
     let notifications = ChatNotifications()
+    @ObservationIgnored private(set) lazy var noteDisplay = makeNoteDisplay()
+    @ObservationIgnored private(set) lazy var noteWindows = NoteWindows(model: self)
 
     @ObservationIgnored let service: TaskService
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -208,7 +210,16 @@ public final class AppModel {
         if case .trashed = selection, selectedDeletedTask == nil { selection = nil }
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
+        await noteWindows.reload()
         if let snapshot { await timeline.updateTasks(snapshot, service: service) }
+    }
+
+    /// Noteを表示する部品。リンクは、編集欄と同じ規則で開く。別のタスクを開くときは、`showMain` でメインのウィンドウを前に出す。
+    func makeNoteDisplay(showMain: @escaping () -> Void = {}) -> NoteDisplayView {
+        NoteDisplayView(paths: paths) { [weak self] url in
+            self?.editor.open(link: url)
+            if url.scheme == MarkdownStyler.taskLinkScheme { showMain() }
+        } openExternalLink: { [weak self] in self?.openLink($0) }
     }
 
     // MARK: 開閉と表示

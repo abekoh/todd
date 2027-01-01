@@ -209,7 +209,7 @@ private struct DetailView: View {
         } else if case .daily(let date) = model.document(for: model.selection) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daily Note \(date.description)").font(.title2.bold()).padding([.horizontal, .top], 20)
-                ScrollingPane(pane: model.editor.daily)
+                NotePane(model: model, pane: model.editor.daily)
             }
         } else {
             ContentUnavailableView("タスクを選択してください", systemImage: "checklist")
@@ -483,6 +483,8 @@ public struct TaskMenu: Commands {
         self.model = model
     }
 
+    private var hasNote: Bool { model?.editor.document != nil }
+
     public var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("新しいタスク…") { model?.newTask = NewTaskRequest() }.keyboardShortcut("n")
@@ -501,6 +503,19 @@ public struct TaskMenu: Commands {
             Button("タイムラインを更新") { model?.timeline.refresh() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(model?.showsTimeline != true || model?.timeline.canRefresh != true)
+            Divider()
+            Button(model?.editor.isReading == true ? "Noteを編集" : "Noteを表示") { model?.editor.toggleReading() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!hasNote || model?.noteWindows.front != nil)
+            Button("Noteを別のウィンドウで開く") { model?.openNoteWindow() }
+                .disabled(!hasNote || model?.noteWindows.front != nil)
+            // Noteのウィンドウだけで使う。
+            Group {
+                Button("拡大") { model?.noteWindows.front?.zoom(by: 1) }.keyboardShortcut("+")
+                Button("縮小") { model?.noteWindows.front?.zoom(by: -1) }.keyboardShortcut("-")
+                Button("実際のサイズ") { model?.noteWindows.front?.display.resetZoom() }.keyboardShortcut("0")
+            }
+            .disabled(model?.noteWindows.front == nil)
         }
         CommandMenu("タスク") {
             Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする…") { model?.toggleSelectedTask() }
