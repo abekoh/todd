@@ -9,9 +9,10 @@ permissions:
   contents: read
 
 concurrency:
-  # PRでは、前の実行を取り消す。mainでは、マージごとにリリースするので、コミットごとに分けて取り消さない。
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PRでもmainでも、同じブランチでは1つだけ動かし、前の実行を取り消す。
+  # mainで取り消したマージの分は、後の実行のリリースにまとめて入る。
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
