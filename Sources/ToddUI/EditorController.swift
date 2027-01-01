@@ -29,6 +29,9 @@ final class EditorController {
     /// 開いているNoteの位置
     private(set) var noteIndex = 0
 
+    /// 表示と編集を切り替えたNote。アプリを終えるまで覚える。
+    private var readingChoices: [NoteIdentity: Bool] = [:]
+
     /// 文字の配色
     @ObservationIgnored var appearance = AppearanceConfiguration() {
         didSet { for pane in panes { pane.appearance = appearance } }
@@ -71,7 +74,8 @@ final class EditorController {
 
     var isDirty: Bool { panes.contains(where: \.isDirty) }
 
-    private func open(link url: URL) {
+    /// 本文のリンクを開く。編集欄でも、表示でも、同じ規則にする。
+    func open(link url: URL) {
         if url.scheme == MarkdownStyler.taskLinkScheme {
             openTask(String(url.absoluteString.dropFirst(MarkdownStyler.taskLinkScheme.count + 1)))
         } else if url.scheme == MarkdownStyler.attachmentScheme {
@@ -79,6 +83,35 @@ final class EditorController {
         } else {
             openLink(url)
         }
+    }
+
+    // MARK: 表示と編集
+
+    private struct NoteIdentity: Hashable {
+        let document: String
+        let title: String?
+        let isAIGenerated: Bool
+    }
+
+    private var openedIdentity: NoteIdentity? {
+        switch document {
+        case .task(let id):
+            notes.indices.contains(noteIndex)
+                ? NoteIdentity(document: id, title: notes[noteIndex].title, isAIGenerated: notes[noteIndex].isAIGenerated) : nil
+        case .daily(let date): NoteIdentity(document: date.description, title: nil, isAIGenerated: false)
+        case nil: nil
+        }
+    }
+
+    /// 開いているNoteかDaily Noteを、表示しているか。AIのNoteは表示、オーナーのものは編集から始める。
+    var isReading: Bool { openedIdentity.map { readingChoices[$0] ?? $0.isAIGenerated } ?? false }
+
+    /// 表示と編集を切り替える。変換中の文字は確定し、まだ保存していない内容も表示に含める。
+    func toggleReading() {
+        guard let identity = openedIdentity else { return }
+        note.finishComposition()
+        daily.finishComposition()
+        readingChoices[identity] = !isReading
     }
 
     // MARK: 添付
@@ -186,10 +219,15 @@ final class EditorController {
         if links != self.links { self.links = links }
         if logs != self.logs { self.logs = logs }
         // 開いているNoteは、ほかで増減しても追いかける。
-        let index = position(of: TaskNote(note.source), in: notes)
+        let index = position(of: TaskNote(note.source), in: notes), identity = openedIdentity
         if index != noteIndex { noteIndex = index }
         if notes != self.notes { self.notes = notes }
         fill(note, notes[noteIndex].text)
+        // 題名が変わっても、表示と編集のどちらだったかを引き継ぐ。
+        if let identity, let renamed = openedIdentity, renamed != identity, !notes.contains(where: { $0.title == identity.title }),
+           let choice = readingChoices.removeValue(forKey: identity) {
+            readingChoices[renamed] = choice
+        }
     }
 
     private func position(of note: TaskNote, in notes: [TaskNote]) -> Int {

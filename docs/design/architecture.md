@@ -45,16 +45,21 @@ Swift Packageとして構成する。
 | GRDB | SQLite |
 | Yams | YAML |
 | swift-argument-parser | CLIの引数 |
+| markdown-it、highlight.js、Mermaid | Noteの表示。Markdownの変換、コードの色付け、図の描画を受け持つJavaScript |
+
+JavaScriptのライブラリは、版を固定して `Resources/note-view/vendor` に置き、アプリに同梱する。版は `scripts/update-note-libraries.sh` で上げる。
 
 ## GUIの部品
 
-ウィンドウ、ツールバー、設定はSwiftUIで作る。次の4つはAppKitを使う。
+ウィンドウ、ツールバー、設定はSwiftUIで作る。次の部品はAppKitかWebKitを使う。
 
 | 部品 | 実装 | 理由 |
 |---|---|---|
 | タスクツリー | `NSOutlineView` | 階層をまたぐ並べ替えと、外部からのドロップを細かく制御する |
 | タイムラインの一覧 | `NSTableView` | ツリー、編集欄、端末へのドラッグで、落とす先ごとに渡す内容を分ける |
 | Markdown編集 | `NSTextView` | 日本語入力を保ったまま装飾する。NoteとDaily NoteはTextKit 2、内容に合わせて高さが変わる固定項目の欄はTextKit 1を使う |
+| Noteの表示 | `WKWebView` を持つ `NoteDisplayView` | 図と、HTMLのNoteを表示する。Markdownは同梱のページで変換し、HTMLとは設定とスキームを分ける([ADR 0016](../adr/0016-webview-without-network.md)) |
+| Noteのウィンドウ | `NSWindow` | 開いているNoteを追いかけ、同じNoteを2つ開かない。編集欄は1度に1つの文書しか扱わないので、内容はファイルから自分で読む |
 | 端末 | Ghosttyのsurfaceを持つ `ChatTerminalView` | 端末プラグインが返した表示用のコマンドを子プロセスとして動かし、AIの端末を表示する |
 
 ## 変更の伝わり方

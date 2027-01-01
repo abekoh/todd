@@ -425,12 +425,16 @@ extension WaitingState {
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .ai: "sparkles"
-        case .others: "person.badge.clock"
-        case .owner: "exclamationmark.bubble.fill"
+    /// 待ち状態の記号。AIは、AIのNoteと同じロボットで表す。
+    var image: NSImage {
+        let image = switch self {
+        case .ai: NSImage.robot
+        case .others: NSImage(systemSymbolName: "person.badge.clock", accessibilityDescription: nil)
+        case .owner: NSImage(systemSymbolName: "exclamationmark.bubble.fill", accessibilityDescription: nil)
         }
+        guard let result = image?.copy() as? NSImage else { return NSImage() }
+        result.accessibilityDescription = label
+        return result
     }
 }
 
@@ -506,7 +510,7 @@ final class OutlineCell: NSTableCellView, ThemedCell {
             if item.isDone { attributes[.foregroundColor] = secondaryTextColor }
             if let state = item.waiting {
                 waiting.isHidden = false
-                waiting.image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.label)
+                waiting.image = state.image
                 tint(waiting, state == .owner ? attentionColor : secondaryTextColor)
                 waiting.toolTip = state.label
                 description = "\(item.title)、\(state.label)"
