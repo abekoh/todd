@@ -24,7 +24,7 @@ func runningChats(_ context: Context) throws -> ChatStore {
     return chats
 }
 
-private var currentTab: String? { ProcessInfo.processInfo.environment["TODD_TAB_ID"] }
+var currentTab: String? { ProcessInfo.processInfo.environment["TODD_TAB_ID"] }
 
 struct GrillCommand: ParsableCommand {
     static let configuration = CommandConfiguration(

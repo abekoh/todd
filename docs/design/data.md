@@ -24,8 +24,8 @@
 各Macのフォルダは `~/Library/Application Support/TODD` とする。
 
 ```text
-  local.json              machineId、機体の識別子、選択中のタスク
-  index.sqlite            Markdownから作る索引
+  local.json              machineId、機体の識別子、選択中のタスク、CLIが頼んだ完了の画面
+  index-<版>.sqlite       Markdownから作る索引。版の違うTODDが同時に動いても壊れないように、形を変えたら別のファイルにする
   state.sqlite            タイムライン、チャットと作業のAIの状態などの記録
   locks/                  ロックファイル
   recovered/              保存できなかった編集内容
@@ -95,6 +95,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 | `waiting` | | `ai`、`others`、`owner`。なければ待ちなし |
 | `workspaces` | | [作業場](#作業場の記録)のリスト |
 | `github` | | タスクで進めるGitHubのIssueとPRのURLのリスト |
+| `outputs` | | PR以外の成果物のリスト。要素には `url`、`title`、登録したAIが受け持つ `repository`、確認した日時の `confirmedAt` を書く |
 | `registeredAt` | ○ | 登録日時 |
 | `doneAt` | | 完了日時。あれば完了とみなす |
 | `deletedAt` | | 削除日時。ゴミ箱のファイルにだけ付ける。同時に削除したサブタスクを一緒に戻すことと、7日後に自動で消すことに使う。なければ自動では消さない |
@@ -142,7 +143,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 
 | DB | 内容 | 失ったとき |
 |---|---|---|
-| `index.sqlite` | タスクのメタ情報、リンク、Links | Markdownから作り直す |
+| `index-<版>.sqlite` | タスクのメタ情報、リンク、Links | Markdownから作り直す |
 | `state.sqlite` | 下の表の記録 | 他のMacの複製があれば取り込む。なければ失われる |
 
 `state.sqlite` の主なテーブルは次のとおりである。
@@ -151,7 +152,9 @@ registeredAt: 2026-12-11T10:30:00+09:00
 |---|---|---|
 | `timeline_items` | タイムライン項目。プラグインIDと外部IDの組を一意とする | する |
 | `timeline_marks` | お気に入り、タスクにした記録 | する |
-| `chat_tabs` | タブの種類、対象のタスクとリポジトリ、依頼、AIの種類と会話ID、モデル、終了宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
+| `chat_tabs` | タブの種類、対象のタスクとリポジトリ、依頼、AIの種類と会話ID、モデル、終了宣言・完了の宣言・失敗・許可待ちの有無、待ち状態の最後の判定 | しない |
+| `pull_requests` | タスクに登録したPRの、最後に調べた状態 | しない |
+| `agent_messages` | 作業のAIに送った出来事。同じものを2度送らないために使い、タブと一緒に消す | しない |
 | `plugin_events` | プラグインが知らせた、IssueやPRの節目の出来事。30日で消す | しない |
 | `plugin_cursors` | プラグインが次に取得する位置、最後に取得した時刻、失敗の回数と理由 | しない |
 | `sync_state` | 各Macの複製を最後に読み書きした時刻、内容を見分ける値、読めなかった理由 | しない |
@@ -160,7 +163,7 @@ registeredAt: 2026-12-11T10:30:00+09:00
 
 ## Mac間の同期
 
-Markdownと `config.yaml` は、クラウドストレージがそのまま同期する。`index.sqlite` は同じMarkdownから各Macで作れるので、同期しなくても内容がそろう。
+Markdownと `config.yaml` は、クラウドストレージがそのまま同期する。`index-<版>.sqlite` は同じMarkdownから各Macで作れるので、同期しなくても内容がそろう。
 
 `state.sqlite` は、使用中のファイルを同期フォルダに置くと破損するおそれがあるため、複製を介して同期する([ADR 0005](../adr/0005-sync-sqlite-via-replicas.md))。
 

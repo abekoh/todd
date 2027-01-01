@@ -5,7 +5,7 @@ import ToddCore
 struct WorkspaceCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "workspace", abstract: "タスクの作業場の操作",
-        subcommands: [List.self, Set.self, Unset.self, Start.self, Open.self, Clean.self]
+        subcommands: [List.self, Set.self, Unset.self, Start.self, Open.self, Finish.self, Clean.self]
     )
 
     struct List: ParsableCommand {

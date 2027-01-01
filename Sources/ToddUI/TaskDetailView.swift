@@ -25,6 +25,7 @@ struct TaskDetailView: View {
 /// 見出しの開閉。どのタスクでも同じ状態にし、Mac間で共有する。
 enum SectionFolding {
     static let frontmatter = "Frontmatter"
+    static let outputs = "Outputs"
     static let standard: Set<String> = [frontmatter]
 }
 
@@ -38,6 +39,9 @@ private struct FixedSections: View {
                 FoldingSection(model: model, name: SectionFolding.frontmatter) { FrontmatterField(editor: model.editor, appearance: model.appearance) }
                 ForEach(FixedSection.allCases, id: \.self) { section in
                     FoldingSection(model: model, name: section.rawValue) { content(section) }
+                    if section == .nextAction, !item.outputs.isEmpty {
+                        FoldingSection(model: model, name: SectionFolding.outputs) { OutputList(model: model, item: item) }
+                    }
                 }
             }
             // 下のボタンや、右側のタブと同じ幅にそろえる。
@@ -217,6 +221,24 @@ private struct LinkList: View {
             } else {
                 Button("リンクを追加", systemImage: "plus") { isAdding = true }
                     .buttonStyle(.borderless).padding(.horizontal, 8).padding(.vertical, 6)
+            }
+        }
+        .font(.system(size: TextPane.fieldSize))
+        .background(Color(nsColor: model.appearance.field), in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+    }
+}
+
+/// オーナーが確認する成果物。登録はAIとCLIが行う。
+private struct OutputList: View {
+    let model: AppModel
+    let item: TaskItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(item.outputs, id: \.url) { output in
+                OutputRow(model: model, task: item.id, output: output).padding(.horizontal, 8).padding(.vertical, 6)
+                if output != item.outputs.last { Divider() }
             }
         }
         .font(.system(size: TextPane.fieldSize))

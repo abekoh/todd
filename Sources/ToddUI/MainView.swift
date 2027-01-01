@@ -38,16 +38,8 @@ public struct MainView: View {
         .sheet(item: $model.startRequest) { StartSheet(model: model, request: $0) }
         .sheet(item: $model.grillRequest) { GrillSheet(model: model, item: $0) }
         .sheet(item: $model.groupName) { GroupNameSheet(model: model, request: $0) }
-        .alert(
-            "未完了のサブタスクがあります",
-            isPresented: Binding(get: { model.pendingCompletion != nil }, set: { if !$0 { model.pendingCompletion = nil } }),
-            presenting: model.pendingCompletion
-        ) { item in
-            Button("まとめて完了にする") { model.complete(item.id, includingSubtasks: true) }
-            Button("キャンセル", role: .cancel) {}
-        } message: { item in
-            Text("「\(item.title)」のサブタスクも、すべて完了にしますか？")
-        }
+        .sheet(item: $model.completion) { CompletionSheet(model: model, review: $0) }
+        .onChange(of: model.isShowingOtherSheet) { if !model.isShowingOtherSheet { Task { await model.openRequestedCompletion() } } }
         .alert(
             "完全に削除しますか？",
             isPresented: Binding(get: { model.pendingPurge != nil }, set: { if !$0 { model.pendingPurge = nil } }),
@@ -359,6 +351,8 @@ private struct TaskActions: View {
                     Button("Reopen", systemImage: "arrow.uturn.backward") { model.reopen(item.id) }.help("完了を取り消す")
                 } else if targets.isEmpty {
                     Button("Done", systemImage: "checkmark") { model.complete(item) }
+                        .foregroundStyle(model.isCandidate(item) ? AnyShapeStyle(Color(nsColor: model.appearance.attention)) : AnyShapeStyle(.primary))
+                        .help("PRや成果物を確かめて、タスクを完了にする")
                 } else {
                     ForEach(targets, id: \.id) { group in
                         Button(group.name, systemImage: "arrow.right") { model.send(item.id, to: group.id) }
@@ -506,7 +500,7 @@ public struct TaskMenu: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .option])
         }
         CommandMenu("タスク") {
-            Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする") { model?.toggleSelectedTask() }
+            Button(model?.selectedTask?.isDone == true ? "完了を取り消す" : "完了にする…") { model?.toggleSelectedTask() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model?.selectedTask == nil)
             Button("見出しをすべて開閉") { model?.toggleAllSections() }

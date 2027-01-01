@@ -7,7 +7,7 @@ struct TaskCommand: ParsableCommand {
         commandName: "task",
         abstract: "タスクの操作",
         subcommands: [
-            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Note.self, GitHub.self, Move.self, Done.self,
+            List.self, Show.self, Add.self, Edit.self, Section.self, Log.self, Note.self, GitHub.self, Deliverable.self, Move.self, Done.self,
             Reopen.self, Wait.self, Link.self, Attach.self, Delete.self, Restore.self, Purge.self,
         ]
     )

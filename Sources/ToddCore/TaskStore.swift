@@ -259,6 +259,17 @@ public final class TaskStore: Sendable {
         }
     }
 
+    func editOutputs(_ id: String, _ change: (inout [WorkOutput]) throws -> Void) throws -> TaskItem {
+        try update(id) { file, _ in
+            var outputs = file.item.outputs
+            try change(&outputs)
+            file.item.outputs = outputs
+        }
+    }
+
+    /// ファイルには秒までしか残らないので、そろえる。
+    var currentDate: Date { Date(timeIntervalSince1970: now().timeIntervalSince1970.rounded(.down)) }
+
     private static func validGitHub(_ url: String) throws -> String {
         guard let url = GitHubLink.normalized(url) else {
             throw ToddError(.invalidInput, "https://github.com/example/app/pull/12 のような、IssueかPRのURLを指定してください: \(url)")
@@ -914,6 +925,22 @@ public final class TaskStore: Sendable {
     public func selectTask(_ id: String?) throws {
         try LocalStateFile(localRoot: paths.localRoot).update { $0.selectedTask = id }
         ChangeNotification.post()
+    }
+
+    /// 完了の画面を開くように、アプリに頼む。
+    public func requestCompletion(_ id: String) throws {
+        let request = CompletionRequest(task: id, requestedAt: now())
+        try LocalStateFile(localRoot: paths.localRoot).update { $0.completion = request }
+        ChangeNotification.post()
+    }
+
+    /// 頼まれた画面を1度だけ受け取る。アプリが開けないまま古くなったものは、あとから突然開かないように捨てる。
+    public func takeCompletionRequest() throws -> String? {
+        let file = LocalStateFile(localRoot: paths.localRoot)
+        guard try file.read().completion != nil else { return nil }
+        var request: CompletionRequest?
+        try file.update { (request, $0.completion) = ($0.completion, nil) }
+        return request.flatMap { now().timeIntervalSince($0.requestedAt) < 60 ? $0.task : nil }
     }
 
     // MARK: 内部の処理

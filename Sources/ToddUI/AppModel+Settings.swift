@@ -52,7 +52,7 @@ extension AppModel {
 
     /// 1つでも開いていればすべて閉じ、そうでなければ開く。Frontmatterは、ふだん使わないので変えない。
     func toggleAllSections() {
-        let all = Set(FixedSection.allCases.map(\.rawValue))
+        let all = Set(FixedSection.allCases.map(\.rawValue) + (selectedTask?.outputs.isEmpty == false ? [SectionFolding.outputs] : []))
         collapseSections(all, !all.isSubset(of: collapsedSections))
     }
 

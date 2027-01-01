@@ -16,7 +16,8 @@ public struct ToddPaths: Sendable {
     var trash: URL { dataRoot.appending(path: "trash", directoryHint: .isDirectory) }
     var daily: URL { dataRoot.appending(path: "daily", directoryHint: .isDirectory) }
     var config: URL { dataRoot.appending(path: "config.yaml") }
-    var index: URL { localRoot.appending(path: "index.sqlite") }
+    /// 更新の前後では、古いアプリと新しい `todd` が同時に動くことがある。互いの索引を作り直さないように、版ごとに分ける。
+    var index: URL { localRoot.appending(path: "index-\(TaskIndex.version).sqlite") }
     var state: URL { localRoot.appending(path: "state.sqlite") }
     var locks: URL { localRoot.appending(path: "locks", directoryHint: .isDirectory) }
     /// Claude Codeに渡すスキル。hookも書ける形式なので、同期フォルダにも、Codexが書き込めるlocalRootにも置かない。
@@ -103,6 +104,8 @@ public struct ToddPaths: Sendable {
     }
 }
 
+struct CompletionRequest: Codable, Equatable, Sendable { let task: String, requestedAt: Date }
+
 /// このMacだけの状態。
 public struct LocalState: Codable, Equatable, Sendable {
     public var machineId: String?
@@ -111,6 +114,8 @@ public struct LocalState: Codable, Equatable, Sendable {
     /// 以前の版が使っていた保存先。いまは `DataLocation` に書く。
     var dataRoot: String?
     public var selectedTask: String?
+    /// CLIが頼んだ、完了の画面を開くタスク。アプリが受け取ったら消す。
+    var completion: CompletionRequest?
 
     public init() {}
 }

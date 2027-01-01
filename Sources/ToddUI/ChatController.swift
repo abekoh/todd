@@ -92,6 +92,11 @@ final class ChatController {
     /// 画面につないだ端末。監視の対象なので、つなぎ直すと表示も変わる。
     private var terminals: [String: ChatTerminal] = [:]
     @ObservationIgnored private var lastSize = TerminalSize(cols: 100, rows: 24)
+    /// 出来事をAIに送っている途中か
+    @ObservationIgnored private var isDelivering = false
+    @ObservationIgnored private var nextDelivery = Date.distantPast
+    @ObservationIgnored private var nextPullCheck = Date.distantPast
+    @ObservationIgnored private var deliveryFailure: String?
     @ObservationIgnored private var syncing: Task<Void, Never>?
     @ObservationIgnored private var needsSync = false
 
@@ -340,7 +345,35 @@ final class ChatController {
         }
         if !chats.contains(where: { $0.id == selection }) { selection = chats.first?.id }
         attachSelected()
+        deliver(runtime)
         await arrange(runtime)
+    }
+
+    /// PRのマージや成果物の確認を、作業のAIに伝える。PRは約1分おきに調べる。
+    /// 端末に書きかけの文があると送るまで待たされるので、ほかの同期を止めないように別に動かす。
+    private func deliver(_ runtime: ChatRuntime) {
+        guard !isDelivering, !isSwitching, Date() >= nextDelivery else { return }
+        isDelivering = true
+        let agents = agents, checksPulls = Date() >= nextPullCheck
+        if checksPulls { nextPullCheck = Date(timeIntervalSinceNow: 60) }
+        Task {
+            do {
+                if checksPulls { try await background { try runtime.checkPullRequests(agents) } }
+                // 調べている間に状態が変わったAIに送らないように、いまの状態を使う。
+                if self.runtime != nil, !isSwitching {
+                    let agents = self.agents
+                    try await background { try runtime.sendEvents(agents) }
+                }
+                deliveryFailure = nil
+            } catch {
+                // 送れなかったものは、間を置いて送り直す。同じ失敗は1度だけ知らせる。
+                nextDelivery = Date(timeIntervalSinceNow: 60)
+                let message = (error as? ToddError)?.message ?? error.localizedDescription
+                if self.runtime != nil, message != deliveryFailure { reportError(error) }
+                deliveryFailure = message
+            }
+            isDelivering = false
+        }
     }
 
     /// 作業のAIは外のアプリで見るので、チャットだけを知らせる。
@@ -511,6 +544,49 @@ final class ChatController {
             cleaning.remove(task)
             await sync()
         }
+    }
+
+    // MARK: 完了
+
+    private func isolatedRuntime() throws -> ChatRuntime {
+        guard let environment, !environment.isEmpty else { throw ToddError(.failed, "このMacの環境を読み込めていません") }
+        return ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment)
+    }
+
+    /// PRの状態を調べる。端末のツールが使えなくても調べられる。
+    func checkPullRequest(_ url: String) async throws -> PullRequest {
+        let runtime = try isolatedRuntime()
+        return try await background { try runtime.checkPullRequest(url) }
+    }
+
+    func checkCleanup(_ task: String) async -> CleanupCheck {
+        guard let runtime else { return .refused("チャットを使えないため、AIの終了と片付けはできません") }
+        return (try? await background { runtime.checkCleanup(task) }) ?? .nothing
+    }
+
+    /// 作業のAIを終了し、作業場を片付けて、タスクを完了にする。チャットを使えなければ、完了にするだけにする。
+    func complete(_ task: String, includingSubtasks: Bool, cleaning isCleaning: Bool) async -> CompletionResult {
+        guard let runtime else {
+            let tasks = tasks
+            do {
+                return try await background {
+                    _ = try tasks.complete(task, includingSubtasks: includingSubtasks)
+                    return .completed
+                }
+            } catch {
+                return CompletionResult(failure: (error as? ToddError)?.message ?? error.localizedDescription)
+            }
+        }
+        // 起動の途中のAIは、止めたあとで動き出してしまう。
+        guard !tabs.contains(where: { $0.kind == .work && $0.task == task && launching.contains($0.id) }) else {
+            return CompletionResult(failure: "AIを起動しています。起動してからやり直してください")
+        }
+        guard cleaning.insert(task).inserted else { return CompletionResult(failure: "作業場を片付けています") }
+        let result = (try? await background { runtime.complete(task, includingSubtasks: includingSubtasks, cleaning: isCleaning) }) ?? CompletionResult()
+        cleaning.remove(task)
+        changes += 1
+        await sync()
+        return result
     }
 
     /// ゴミ箱のタスクを、作業場を片付けてから完全に消す。端末のプラグインが使えなくても、作業場のないタスクは消せる。

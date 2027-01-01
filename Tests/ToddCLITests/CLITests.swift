@@ -27,7 +27,7 @@ struct CommandLineTool: ~Copyable {
         let sqlite = Process()
         sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
         sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
-            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', '\(agent)', '', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', '\(agent)', '\(root.appending(path: "data").standardizedFileURL.path)', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
         try sqlite.run()
         sqlite.waitUntilExit()
         try #require(sqlite.terminationStatus == 0)
@@ -207,6 +207,37 @@ struct CommandLineTool: ~Copyable {
         // 記録のないタブには、狭い方の制限をかける。
         #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "b", tab: "unknown").status == 2)
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
+    }
+
+    /// 成果物の登録と宣言はAIが行い、確認と完了の画面はオーナーだけが使う。
+    @Test func agentsDeclareAndOwnersConfirm() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        let other = try #require(try todd.run("task", "add", "--title", "b", "--json").object()["id"] as? String)
+        try todd.addTab("work", "work", task: id, repository: "example.com/me/app")
+        try todd.addTab("resident", "resident")
+        try todd.addTab("draft", "draft", task: id)
+        func add(_ task: String, tab: String) throws -> Int32 {
+            try todd.run("task", "output", "add", task, "--url", "https://example.com/doc", "--title", "文書", tab: tab).status
+        }
+        #expect(try add(id, tab: "work") == 0 && add(other, tab: "work") == 2 && add(id, tab: "draft") == 2)
+        #expect(try todd.run("task", "output", "remove", id, "--url", "https://example.com/doc", tab: "work").status == 2)
+        for tab in ["work", "resident"] {
+            #expect(try todd.run("task", "output", "confirm", id, "--url", "https://example.com/doc", tab: tab).status == 2)
+            #expect(try todd.run("completion", "open", id, tab: tab).status == 2)
+        }
+        #expect(try todd.run("workspace", "finish", id).status != 0 && todd.run("workspace", "finish", other, tab: "work").status == 2)
+        func show() throws -> [String: Any] { try todd.run("completion", "show", id, "--json").object() }
+        #expect(try show()["isCandidate"] as? Bool == false)
+        #expect(try todd.run("workspace", "finish", id, tab: "work").status == 0)
+        #expect(try todd.run("task", "output", "confirm", id, "--url", "https://example.com/doc").status == 0)
+        #expect(try todd.run("task", "github", "add", id, "--url", "https://github.com/me/app/pull/1").status == 0)
+        let shown = try show(), output = try #require((shown["outputs"] as? [[String: Any]])?.first), pull = try #require((shown["pullRequests"] as? [[String: Any]])?.first)
+        #expect(shown["title"] as? String == "a" && shown["isCandidate"] as? Bool == true)
+        #expect(output["title"] as? String == "文書" && output["confirmed"] as? Bool == true && pull["state"] as? String == "unknown")
+        // アプリが動いていなければ、開けないことを知らせる。
+        #expect(try todd.run("completion", "open", id).status == 1)
+        #expect(try todd.run("task", "done", id).status == 0)
     }
 
     @Test func bodiesMustHaveEveryHeadingInOrder() throws {

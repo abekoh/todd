@@ -288,7 +288,7 @@ public struct Workspaces: Sendable {
                 .contains { !$0.isEmpty && !($0 == "?? \(WorkMarker.name)" && WorkMarker.read(worktree.path) != nil) }
         }
         guard changed.isEmpty else {
-            throw ToddError(.failed, "未コミットの変更があるため、片付けを中止しました。コミットするか、変更を取り消してからやり直してください\n"
+            throw ToddError(.failed, "未コミットの変更があるため、片付けられません。先にコミットするか、変更を取り消してください\n"
                 + changed.map { LocalPath.abbreviate($0.path) }.joined(separator: "\n"))
         }
     }

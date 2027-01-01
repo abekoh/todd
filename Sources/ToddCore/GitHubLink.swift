@@ -10,7 +10,7 @@ public enum GitHubLink {
     }
 
     /// `PR app#12` のような短い名前。GitHubプラグインが出来事に付ける名前と同じ形にする。
-    static func label(_ url: String) -> String? {
+    public static func label(_ url: String) -> String? {
         guard let parts = normalized(url)?.split(separator: "/").suffix(3).map(String.init) else { return nil }
         return "\(parts[1] == "pull" ? "PR" : "Issue") \(parts[0])#\(parts[2])"
     }

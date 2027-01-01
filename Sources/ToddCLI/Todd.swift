@@ -13,7 +13,7 @@ struct Todd: ParsableCommand {
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
             Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self, Instructions.self,
-            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, RepositoryCommand.self, Refresh.self, Sync.self, Config.self, Doctor.self,
+            TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, CompletionCommand.self, RepositoryCommand.self, Refresh.self, Sync.self, Config.self, Doctor.self,
         ]
     )
 }
@@ -47,6 +47,10 @@ enum Main {
         if command is TaskCommand.Attach || command is Daily.Attach {
             throw ToddError(.invalidInput, "AIのタブからは添付できません。TODDの画面か、ターミナルで添付するように、オーナーに頼んでください")
         }
+        // 確認と完了の判断はオーナーがする。
+        if command is TaskCommand.Deliverable.Confirm || command is CompletionCommand.Open {
+            throw ToddError(.invalidInput, "成果物の確認と、完了の画面を開く操作は、オーナーだけができます")
+        }
         let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
         // 記録のないタブは、すでに閉じられたものとして、狭い方の制限をかける。
         if let tab, [.resident, .grill, .manual].contains(tab.kind), !tab.isLocating { return }
@@ -56,7 +60,7 @@ enum Main {
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self, Instructions.self,
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
-        if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self] }
+        if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self, TaskCommand.Deliverable.List.self, TaskCommand.Deliverable.Add.self, WorkspaceCommand.Finish.self] }
         if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
         if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, TaskCommand.Link.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
@@ -65,7 +69,7 @@ enum Main {
         // 書き込めるのは、このタブのタスクだけにする。
         let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
             ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Note.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
-            ?? (command as? TaskCommand.Link)?.task
+            ?? (command as? TaskCommand.Link)?.task ?? (command as? TaskCommand.Deliverable.Add)?.task ?? (command as? WorkspaceCommand.Finish)?.task
         if let target, try Context().id(target) != tab?.task {
             throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
         }

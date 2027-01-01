@@ -348,7 +348,7 @@ extension OutlineCoordinator: NSMenuDelegate {
         if item.isDone {
             menu.addItem(ActionItem("完了を取り消す") { model.reopen(item.id) })
         } else {
-            menu.addItem(ActionItem("完了にする") { model.complete(item) })
+            menu.addItem(ActionItem("完了にする…") { model.complete(item) })
             if item.parent == nil {
                 menu.addItem(ActionItem("サブタスクを追加…") { model.newTask = NewTaskRequest(parent: item) })
             }

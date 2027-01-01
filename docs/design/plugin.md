@@ -167,6 +167,7 @@ terminal:
   arrange: true
   openLabel: Open with Herdr
   idVariable: HC_TERMINAL_ID
+  send: true
 ```
 
 `idVariable` は、端末の中で動くプログラムが自分の端末のIDを知る環境変数の名前である。オーナーが自分で開いたAIの端末を、外のアプリで開くために使う。
@@ -181,7 +182,7 @@ terminal:
 
 ### 要求と応答
 
-要求には `protocolVersion`、`method`、`settings` のほか、次の項目を入れる。20秒を超えたら失敗とする。
+要求には `protocolVersion`、`method`、`settings` のほか、次の項目を入れる。20秒(`send` は90秒)を超えたら失敗とする。
 
 | `method` | 必須 | 要求 | 応答 |
 |---|---|---|---|
@@ -189,6 +190,7 @@ terminal:
 | `start` | はい | `start` | `terminal`: 作った端末 |
 | `stop` | はい | `tab` | `{}`。そのタブの端末をすべて止め、一覧から消す。なければ何もしない |
 | `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title`。`group` のないものは、外のアプリに並んでいれば外す | `isComplete`: まだ反映できない分が残っていれば `false` |
+| `send` | `send: true` のとき | `tab` と `text` | `isSent`: AIが動き出したか許可を待っていて、送らなかったら `false`。文を入力し、送信まで行う |
 | `open` | `openLabel` があるとき | `tab` と `group`。TODDのタブでない端末なら `terminal` だけ | `{}`。外のアプリで、その端末を前面に出す |
 
 `start` の内容:

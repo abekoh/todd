@@ -45,6 +45,7 @@ public struct TaskFile {
             update("waiting", \.waiting) { $0.map { YAMLMapping.scalar($0.rawValue) } }
             update("workspaces", \.workspaces) { $0.isEmpty ? nil : Self.node($0, keeping: frontmatter[node: "workspaces"]) }
             update("github", \.github) { $0.isEmpty ? nil : .sequence(Node.Sequence($0.map(YAMLMapping.scalar), Tag(.seq), .block)) }
+            update("outputs", \.outputs) { $0.isEmpty ? nil : Self.node($0, keeping: frontmatter[node: "outputs"]) }
             update("registeredAt", \.registeredAt) { YAMLMapping.plain(Timestamp.format($0)) }
             update("doneAt", \.doneAt) { $0.map { YAMLMapping.plain(Timestamp.format($0)) } }
             parsedItem = newValue
@@ -81,6 +82,7 @@ public struct TaskFile {
         if changed.contains("github"), let invalid = item.github.first(where: { GitHubLink.normalized($0) == nil }) {
             throw ToddError(.invalidInput, "githubには、IssueかPRのURLを書いてください: \(invalid)")
         }
+        if changed.contains("outputs") { for output in item.outputs { _ = try WorkOutput.validURL(output.url) } }
         if item.group == StoredGroup.scheduled, item.scheduledOn == nil {
             throw ToddError(.invalidInput, "groupがscheduledのときは、scheduledOnに日付が要ります")
         }
@@ -99,6 +101,43 @@ public struct TaskFile {
             }
         default: throw ToddError(.failed, "frontmatterの github はリストで指定してください")
         }
+    }
+
+    private static func readOutputs(_ yaml: YAMLMapping) throws -> [WorkOutput] {
+        switch yaml[node: "outputs"] {
+        case nil: return []
+        case .scalar? where yaml["outputs"] == nil: return []
+        case .sequence(let sequence)?:
+            return try sequence.map {
+                guard case .mapping(let mapping) = $0, case let entry = YAMLMapping(mapping), let url = entry["url"] else {
+                    throw ToddError(.failed, "frontmatterの outputs の要素を読み取れません")
+                }
+                let confirmedAt = try entry["confirmedAt"].map { text in
+                    guard let date = Timestamp.parse(text) else { throw ToddError(.failed, "frontmatterの confirmedAt を読み取れません: \(text)") }
+                    return date
+                }
+                return WorkOutput(url: url, title: entry["title"] ?? url, repository: entry["repository"], confirmedAt: confirmedAt)
+            }
+        default: throw ToddError(.failed, "frontmatterの outputs はリストで指定してください")
+        }
+    }
+
+    /// 同じURLの要素に書かれた、TODDが知らない項目を残す。
+    private static func node(_ outputs: [WorkOutput], keeping old: Node?) -> Node {
+        let known = mappings(old)
+        return .sequence(Node.Sequence(outputs.map { output in
+            var yaml = known.first { $0["url"] == output.url } ?? YAMLMapping()
+            yaml["url"] = output.url
+            yaml["title"] = output.title
+            yaml["repository"] = output.repository
+            yaml[node: "confirmedAt"] = output.confirmedAt.map { YAMLMapping.plain(Timestamp.format($0)) }
+            return .mapping(yaml.node)
+        }, Tag(.seq), .block))
+    }
+
+    private static func mappings(_ node: Node?) -> [YAMLMapping] {
+        guard case .sequence(let sequence)? = node else { return [] }
+        return sequence.compactMap { if case .mapping(let mapping) = $0 { YAMLMapping(mapping) } else { nil } }
     }
 
     private static func readWorkspaces(_ yaml: YAMLMapping) throws -> [TaskWorkspace] {
@@ -122,10 +161,7 @@ public struct TaskFile {
 
     /// 同じリポジトリの要素に書かれた、TODDが知らない項目を残す。
     private static func node(_ workspaces: [TaskWorkspace], keeping old: Node?) -> Node {
-        var known: [YAMLMapping] = []
-        if case .sequence(let sequence)? = old {
-            known = sequence.compactMap { if case .mapping(let mapping) = $0 { YAMLMapping(mapping) } else { nil } }
-        }
+        let known = mappings(old)
         return .sequence(Node.Sequence(workspaces.map { workspace in
             var yaml = known.first { read($0).repository == workspace.repository } ?? YAMLMapping()
             for key in TaskWorkspace.keys where yaml[key.name] != workspace[keyPath: key.path] { yaml[key.name] = workspace[keyPath: key.path] }
@@ -161,6 +197,7 @@ public struct TaskFile {
             waiting: try optional("waiting") { WaitingState(rawValue: $0) },
             workspaces: try readWorkspaces(yaml),
             github: try readGitHub(yaml),
+            outputs: try readOutputs(yaml),
             registeredAt: registeredAt,
             doneAt: try optional("doneAt", Timestamp.parse)
         )

@@ -19,9 +19,12 @@ struct WorkAgent: Identifiable, Equatable {
     let phase: Phase
     /// 外のアプリで開ける端末があるか
     let hasTerminal: Bool
+    /// 完了を宣言したか
+    var hasDeclared = false
 
     var status: String {
-        switch phase {
+        if hasDeclared { return "完了を宣言しました" }
+        return switch phase {
         case .preparing: "準備しています"
         case .stuck, .running(.blocked): "許可か回答を待っています"
         case .running(.working): "作業中"
@@ -51,7 +54,7 @@ extension AppModel {
                 }
                 return WorkAgent(
                     id: tab.id, name: name, branch: item.workspaces[repository: repository]?.branch, repository: repository,
-                    phase: phase, hasTerminal: agent != nil
+                    phase: phase, hasTerminal: agent != nil, hasDeclared: tab.hasDeclaredCompletion
                 )
             }
             return [own].compactMap { $0 } + chat.sessions(of: item.id, repository: repository).map { session in
@@ -77,7 +80,7 @@ struct WorkSummary: View {
         if item.waiting != nil || !agents.isEmpty {
             HStack(spacing: 6) {
                 symbol.frame(width: 16)
-                Text(([item.waiting?.label].compactMap { $0 } + agents.map { describe($0, isOnly: agents.count == 1) }).joined(separator: " ・ "))
+                Text(([model.isCandidate(item) ? "完了の候補" : nil, item.waiting?.label].compactMap { $0 } + agents.map { describe($0, isOnly: agents.count == 1) }).joined(separator: " ・ "))
                     .lineLimit(1).truncationMode(.tail).textSelection(.enabled)
                     .help(agents.map { describe($0, isOnly: true) }.joined(separator: "\n"))
             }

@@ -101,6 +101,8 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         public let openLabel: String?
         /// 端末の中で動くプログラムが、自分の端末のIDを知る環境変数。オーナーが開いたAIの端末を開くために使う。
         let idVariable: String?
+        /// 動いているAIに文を送れるか
+        let send: Bool?
     }
 
     static let supportedProtocol = 1

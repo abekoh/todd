@@ -18,6 +18,8 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
     public var workspaces: [TaskWorkspace] = []
     /// このタスクで進めるGitHubのIssueとPRのURL。参考にするだけのものは、Linksに書く。
     public var github: [String] = []
+    /// PR以外の成果物
+    public var outputs: [WorkOutput] = []
     public var registeredAt: Date
     public var doneAt: Date?
 
