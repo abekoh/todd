@@ -128,6 +128,7 @@ public struct ChatRuntime: Sendable {
             let place = tab.repository.map { " (\(TaskWorkspace.label(of: $0, among: repositories)))" } ?? ""
             // 記録できなくても、起動したAIはそのまま使う。
             _ = try? tasks.addLog(task, from: "TODD", beginning + place)
+            if tab.kind == .work { tasks.notify(.started, task: task) }
         }
         var agent = RunningAgent(terminal, tab: tab)
         agent.notice = notice

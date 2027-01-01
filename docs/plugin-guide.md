@@ -6,7 +6,7 @@ TODDのプラグインは、`plugin.yaml` と実行ファイルを1つのフォ�
 
 | `kind` | 役割 |
 |---|---|
-| `timeline`(既定) | 外部のサービスなどから取得し、タイムラインに流す |
+| `timeline`(既定) | 外部のサービスなどから取得し、タイムラインに流す。[タスクの画面や操作を足す](#タスクの画面と操作を足す)こともできる |
 | `terminal` | AIの端末を動かす。herdr core以外のツールを使いたいときに作る |
 
 ## 手順
@@ -99,6 +99,8 @@ free=$(df -Pk -- "$volume" | awk 'NR == 2 { for (i = 2; i <= NF; i++) if ($i ~ /
 | `settings` | | オーナーが変えられる設定の一覧 |
 | `links` | | このプラグインが受け持つURLの一覧。タスクのLinksで、一致したリンクに `icon` を表示する |
 | `terminal` | | [端末のプラグイン](#端末のプラグイン)の任意の機能 |
+| `fetch` | | `false` なら、タイムラインの取得をしない。既定は `true` |
+| `frontmatter`、`actions`、`completion`、`view`、`events` | | [タスクの画面と操作を足す](#タスクの画面と操作を足す) |
 
 `settings` と `links` は次のように書く。
 
@@ -207,6 +209,156 @@ TODDは取得のたびにプロセスを起動し、標準入力に要求を書�
 
 `id` は `subject` に `#` と識別子を付けたURLとし、そうでないものは捨てる。`repository` と `branch` はPRのもとになったブランチで、どちらも省ける。
 
+## タスクの画面と操作を足す
+
+タイムラインのプラグインは、次の機能を `plugin.yaml` に宣言できる。どれも任意で、有効にしたプラグインのものだけが画面に出る。すべてを使う見本が [examples/plugins/sample-tracker](../examples/plugins/sample-tracker) にある。取得が要らなければ、`fetch: false` を書く。
+
+| 宣言 | できること | `method` |
+|---|---|---|
+| `actions` | タスク、Note、Daily Noteにボタンを置く | `action`、`choices` |
+| `completion` | 完了の画面にチェックボックスを置く | `complete` |
+| `view` | タスクの詳細のLogsの後ろに欄を、ツリーの行の題名の下に短い文字を出す | `view` |
+| `events` | 出来事の通知を受け取る | `event` |
+| `frontmatter` | タスクのfrontmatterに、専用のキーを持つ | (応答で書く) |
+
+```yaml
+fetch: false
+frontmatter: [jira]
+actions:
+  - id: create
+    label: JIRAの課題を作る
+    target: task          # task、note、daily
+    icon: plus.circle     # SF Symbols。省くと、プラグインのicon
+    unless: jira          # このキーがあるタスクには出さない
+    inputs:
+      - key: project
+        label: プロジェクト
+        type: choice
+        dynamic: true     # 選択肢を、開くときに取得する
+      - key: priority
+        label: 優先度
+        type: choice
+        choices: [high, normal, low]
+        default: normal
+completion:
+  label: JIRAも完了する
+  checked: true           # 初めから選んでおく。既定は false
+  onFailure: stop         # stop: 完了を止める(既定)。continue: 完了にして理由を見せる
+  when: jira              # このキーがあるタスクにだけ出す
+view:
+  title: JIRA             # 省くと、プラグインの名前
+  refresh: [open, interval]
+  when: jira
+events: [done, reopened]
+```
+
+| 項目 | 内容 |
+|---|---|
+| `frontmatter` | 英小文字で始め、英数字、`_`、`-` を64文字まで。TODDの項目名や、ほかのプラグインのキーは使えない |
+| `actions[].inputs` | `settings` と同じ書き方。`choice` では `dynamic: true` も使える |
+| `when`、`unless` | `frontmatter` に宣言したキー。`when` はキーがあるタスクにだけ、`unless` はないタスクにだけ出す。`daily` のボタンには指定できない |
+| `view.refresh` | `open` はタスクを開いたとき、`interval` は `fetchInterval` ごとに未完了のタスクをまとめて取得する。既定は `[open]` |
+| `events` | `created`(作成)、`moved`(グループや親の移動)、`started`(AIの作業の開始)、`done`(完了)、`reopened`(完了の取り消し)、`deleted`(削除)、`waiting`(待ち状態の変化) |
+
+ボタンの `label` と `inputs` の `label`、欄の `title` は40文字までである。
+
+### 要求
+
+どの要求にも `protocolVersion`、`method`、`settings` が入る。`method` ごとの項目は次のとおりである。
+
+| `method` | 要求 | 応答 |
+|---|---|---|
+| `choices` | `action` と、ボタンの対象(`task`、`note`、`daily`) | `choices`: 入力の `key` ごとの選択肢 |
+| `action` | `action`、`target`、`inputs` と、ボタンの対象 | [書き戻す内容](#書き戻す内容)と、`message`、`url` |
+| `complete` | `task` | [書き戻す内容](#書き戻す内容) |
+| `event` | `event`(`type` と `occurredAt`)と `task` | [書き戻す内容](#書き戻す内容) |
+| `view` | `tasks` | `tasks`: タスクごとの `id`、`badge`、`rows` |
+
+対象は、`task` のボタンなら `task`、`note` のボタンなら `task` と `note`、`daily` のボタンなら `daily` である。
+
+```json
+{
+  "protocolVersion": 1,
+  "method": "action",
+  "settings": {},
+  "action": "create",
+  "target": "task",
+  "inputs": { "project": "APP", "priority": "normal" },
+  "task": {
+    "id": "01900000-0000-7000-8000-000000000000",
+    "title": "検索を速くする",
+    "type": "coding",
+    "group": "today",
+    "groupName": "Today",
+    "done": false,
+    "registeredAt": "2026-12-12T00:15:00Z",
+    "github": [],
+    "links": [{ "url": "https://example.com/spec", "title": "仕様" }],
+    "sections": { "Context": "…", "Goal": "…", "Status": "", "Next Action": "" },
+    "data": { "jira": { "key": "APP-1" } }
+  }
+}
+```
+
+- `task` には、ほかに `parent`、`waiting`、`scheduledOn`、`doneAt` が、値があれば入る。
+- `data` は、自分が `frontmatter` に宣言したキーの内容である。ほかのキーは渡さない。
+- `view` で複数のタスクを渡すときは、`sections` を省く。1回に渡すのは200件までである。
+- `note` は `title` と `text`、`daily` は `date`(`2026-12-12`)と `text` を持つ。
+
+### 書き戻す内容
+
+プラグインは、タスクのファイルを直接書き換えない。応答で返すと、TODDが最新の内容に書き加える。
+
+```json
+{
+  "frontmatter": { "jira": { "key": "APP-2", "status": "To Do" } },
+  "links": [{ "url": "https://example.atlassian.net/browse/APP-2", "title": "APP-2 検索を速くする" }],
+  "logs": ["JIRAの課題 APP-2 を作った"],
+  "message": "APP-2 を作りました",
+  "url": "https://example.atlassian.net/browse/APP-2"
+}
+```
+
+| 項目 | 内容 |
+|---|---|
+| `frontmatter` | 宣言したキーごとの値。キーの値は丸ごと置き換わり、`null` はキーを消す。書かないキーは変わらない。1つのキーは、JSONで20,000バイトまで |
+| `links` | Linksに加える。同じURLがあれば加えない。`http`、`https`、`mailto` だけで、20件まで |
+| `logs` | Logsに1行ずつ加える。場所はプラグインの名前になる。10件まで、1件500文字まで |
+| `message`、`url` | `action` の結果として、オーナーに見せる。`complete` と `event` では使わない |
+
+何もなければ `{}` を返す。`daily` のボタンでは何も書き戻さず、`message` と `url` を見せるだけである。
+
+`view` の応答は次の形にする。`badge` はツリーの行に出す20文字までの文字、`rows` は欄の行で20行まで。`rows[].url` があれば、`text` はリンクになる。表示するものがないタスクは、応答に入れなくてよい。
+
+```json
+{ "tasks": [{ "id": "…", "badge": "APP-2", "rows": [{ "label": "状態", "text": "To Do", "url": "https://…" }] }] }
+```
+
+`choices` の応答は、文字列か、`value` と `label` の組を並べる。
+
+```json
+{ "choices": { "project": ["APP", { "value": "OPS", "label": "運用" }] } }
+```
+
+### 動くタイミングと失敗
+
+- 1回の実行は60秒まで(`choices` は30秒まで)である。失敗の伝え方は、取得と同じである。
+- 完了の操作は、チェックしたものを、タスクを完了にする前に行う。`onFailure: stop` のものから順に動かし、失敗すると完了にしない。完了はサブタスクにも及ぶので、`when` に合うタスクごとに呼ぶ。
+- 通知は、TODDの操作を待たせずに裏で行う。CLIやAIの操作でも知らせる。同期で伝わった変更と、外部のエディタでの編集は知らせない。失敗は理由をLogsと `todd plugin list` に出し、知らせ直さない。`deleted` の応答は書き戻さない。
+- 表示の取得結果はMacごとに保存する。失敗すると、前の内容を残して理由を添える。
+
+### CLIから使う
+
+AIや画面を使わないオーナーは、次のコマンドで操作する。
+
+```sh
+todd plugin actions <タスク>                        # そのタスクのボタンと完了の操作
+todd plugin run <id> <ボタンのID> --task <タスク> --choices   # 動的な選択肢
+todd plugin run <id> <ボタンのID> --task <タスク> --input project=APP
+todd plugin run <id> --completion --task <タスク>   # 完了の操作。完了にはしないので、task done を続ける
+todd plugin view <タスク>                           # 欄の内容を取り直して表示する
+```
+
 ## 端末のプラグイン
 
 `plugin.yaml` は次のように書く。`terminal` の中は任意の機能で、対応しなければ省く。
@@ -285,7 +437,7 @@ terminal:
 todd plugin check ./disk-space
 ```
 
-取り込まずに1回動かし、取得した件数、項目の例、誤り、注意を表示する。プラグインのフォルダを並べたフォルダを指定すると、`plugin.yaml` のあるものをすべて確かめる。`--json` を付けるとJSONで出力する。1つでも誤りがあれば、終了コードは1になる。
+取り込まずに1回動かし、取得した件数、項目の例、誤り、注意を表示する。`choices` と `view` は、確認用のタスクを渡して呼ぶ。外部のサービスを書き換えうる `action`、`complete`、`event` は呼ばないので、JSONを直接渡して確かめる。プラグインのフォルダを並べたフォルダを指定すると、`plugin.yaml` のあるものをすべて確かめる。`--json` を付けるとJSONで出力する。1つでも誤りがあれば、終了コードは1になる。
 
 注意は、失敗ではないが、意図と違うおそれがあるときに出る。項目が0件のとき、30日より前や `externalId` が空で保存されない項目があるとき、`externalId` が重なるとき、`url` や `events` が捨てられるとき、`default` が型に合わないとき、`hasMore` が `true` なのに `cursor` がないときである。
 

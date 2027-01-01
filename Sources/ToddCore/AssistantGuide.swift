@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 18
+    static let version = 19
     private static let marker = "todd-managed:"
 
     /// 同梱するスキルの名前
@@ -159,12 +159,15 @@ public enum AssistantGuide {
         todd task link <ID> --url "https://example.com" --title "仕様" --json
         todd timeline list --limit 20 --json     # メールなど、外部のサービスから集めた項目
         todd timeline show <項目のID> --json
+        todd plugin actions <ID> --json          # 連携するサービスの操作。JIRAの課題を作る、など
+        todd plugin run <プラグインのID> <ボタンのID> --task <ID> --json
         todd repository list --json              # リポジトリの索引。概要、利用技術、オーナーのメモ
         todd workspace set <ID> --repository github.com/example/app --branch add-login --json  # 作業する場所の記録
         todd workspace start <ID> --json         # 専用の作業場で、別のAIに作業させる
         todd workspace list --json
         ```
 
+        - `todd plugin run` は外部のサービスを書き換える。オーナーに頼まれたときだけ実行する。完了の操作(`--completion`)があるタスクを完了にするように頼まれたら、その操作も実行するかを確かめる。
         - オーナーが「このタスク」と言ったら、`todd current` で調べる。会話の途中で選択が変わることがあるので、そのたびに調べ直す。
         - タスクはIDか、一意に決まる末尾4文字以上で指定する。
         - 「Gmailのタイムライン項目 <ID>」のように書かれていたら、`todd timeline show` で読む。`summary` は抜粋なので、足りなければ `plugin` と `externalId` を手がかりに、元のサービスで読めるか調べる。読めなければ、抜粋から分かることだけを書く。

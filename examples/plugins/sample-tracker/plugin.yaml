@@ -1,0 +1,47 @@
+# すべての拡張点を使う見本。外部のサービスにはつながない。
+id: sample-tracker
+name: 見本の課題管理
+version: 0.1.0
+protocolVersion: 1
+icon: ticket
+executable: ./run
+requires: [jq]
+# タイムラインの取得はしない
+fetch: false
+settings:
+  - key: prefix
+    label: 課題番号の接頭辞
+    type: string
+    default: "SMP"
+frontmatter: [tracker]
+actions:
+  - id: create
+    label: 見本の課題を作る
+    target: task
+    unless: tracker
+    inputs:
+      - key: project
+        label: プロジェクト
+        type: choice
+        dynamic: true
+      - key: priority
+        label: 優先度
+        type: choice
+        choices: [high, normal, low]
+        default: normal
+  - id: publish
+    label: Noteを見本に公開
+    target: note
+  - id: summarize
+    label: Daily Noteを数える
+    target: daily
+completion:
+  label: 見本の課題も完了する
+  checked: true
+  onFailure: continue
+  when: tracker
+view:
+  title: 見本の課題
+  refresh: [open, interval]
+  when: tracker
+events: [created, moved, started, done, reopened, deleted, waiting]

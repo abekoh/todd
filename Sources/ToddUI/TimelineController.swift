@@ -60,8 +60,8 @@ final class TimelineController {
         }
     }
 
-    var enabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled == true } }
-    var disabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled != true } }
+    var enabledPlugins: [Plugin] { catalog.sources.filter { configuration(of: $0).enabled == true } }
+    var disabledPlugins: [Plugin] { catalog.sources.filter { configuration(of: $0).enabled != true } }
 
     /// 並べ替えられるタブのID。既定の順。
     var defaultTabs: [String] { (showToddEvents ? ["todd"] : []) + enabledPlugins.map(\.id) }
@@ -99,7 +99,7 @@ final class TimelineController {
         if tabOrder != snapshot.configuration.timelineTabs { tabOrder = snapshot.configuration.timelineTabs }
         if !showToddEvents, filter == .plugin("todd") { filter = .all }
         configure(snapshot.configuration.plugins)
-        let sources = Set(catalog.timeline.map(\.name))
+        let sources = Set(catalog.sources.map(\.name))
         do {
             _ = try await service.perform { [store] in try store.importLogs(from: $0, snapshot: snapshot, excluding: sources) }
         } catch {

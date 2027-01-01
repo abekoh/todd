@@ -36,6 +36,8 @@ struct TaskOutlineView: NSViewRepresentable {
     var drafts: [String: ChatController.DraftState] = [:]
     /// 作業のAIが動いているタスク
     var working: Set<String> = []
+    /// プラグインが行に出す文字
+    var badges: [String: String] = [:]
     var appearance = AppearanceConfiguration()
 
     func makeCoordinator() -> OutlineCoordinator { OutlineCoordinator(model: model) }
@@ -44,7 +46,7 @@ struct TaskOutlineView: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.appearance = appearance
-        context.coordinator.update(tree: tree, trash: trash, selection: selection, collapsed: collapsed, drafts: drafts, working: working)
+        context.coordinator.update(tree: tree, trash: trash, selection: selection, collapsed: collapsed, drafts: drafts, working: working, badges: badges)
     }
 }
 
@@ -58,6 +60,7 @@ final class OutlineCoordinator: NSObject {
     private var trash: [TrashNode] = []
     private var drafts: [String: ChatController.DraftState] = [:]
     private var working: Set<String> = []
+    private var badges: [String: String] = [:]
     private var roots: [OutlineRow] = []
     private var rows: [OutlineKey: OutlineRow] = [:]
     /// 閉じている行
@@ -96,16 +99,17 @@ final class OutlineCoordinator: NSObject {
         scrollView.drawsBackground = false
     }
 
-    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, collapsed: Set<String>? = nil, drafts: [String: ChatController.DraftState] = [:], working: Set<String> = []) {
+    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, collapsed: Set<String>? = nil, drafts: [String: ChatController.DraftState] = [:], working: Set<String> = [], badges: [String: String] = [:]) {
         isUpdating = true
         defer { isUpdating = false }
         let collapsed = collapsed ?? model.collapsedRows, isFolded = collapsed != self.collapsed
         self.collapsed = collapsed
-        if tree != self.tree || trash != self.trash || drafts != self.drafts || working != self.working {
+        if tree != self.tree || trash != self.trash || drafts != self.drafts || working != self.working || badges != self.badges {
             self.tree = tree
             self.trash = trash
             self.drafts = drafts
             self.working = working
+            self.badges = badges
             rebuild(tree)
             outline.reloadData()
             restoreExpansion(roots)
@@ -217,6 +221,11 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         (item as? OutlineRow)?.children.isEmpty == false
     }
 
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        guard case .task(let task) = (item as? OutlineRow)?.content, badges[task.id] != nil else { return outlineView.rowHeight }
+        return outlineView.rowHeight + 12
+    }
+
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { AccentRowView(accent: appearance.selection) }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -225,7 +234,7 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineCell ?? OutlineCell()
         cell.identifier = identifier
         cell.appearanceConfiguration = appearance
-        cell.show(row.content, model: model, drafts: drafts, working: working)
+        cell.show(row.content, model: model, drafts: drafts, working: working, badges: badges)
         return cell
     }
 
@@ -455,6 +464,7 @@ final class OutlineCell: NSTableCellView, ThemedCell {
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
     private let waiting = NSImageView()
+    let badge = NSTextField(labelWithString: "")
     /// AIが動いている間、待ち状態の記号の代わりに出す。
     let progress = NSProgressIndicator()
 
@@ -466,7 +476,16 @@ final class OutlineCell: NSTableCellView, ThemedCell {
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [icon, label, waiting, progress])
+        badge.font = .systemFont(ofSize: NSFont.labelFontSize)
+        badge.lineBreakMode = .byTruncatingTail
+        badge.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // プラグインの文字は、題名の真下に置く。
+        let text = NSStackView(views: [label, badge])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 0
+        text.setHuggingPriority(.defaultLow, for: .horizontal)
+        let stack = NSStackView(views: [icon, text, waiting, progress])
         stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -484,8 +503,15 @@ final class OutlineCell: NSTableCellView, ThemedCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState], working: Set<String>) {
-        draw = { [weak self, weak model] in if let self, let model { update(content, model, drafts, working) } }
+    func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState], working: Set<String>, badges: [String: String] = [:]) {
+        draw = { [weak self, weak model] in
+            guard let self, let model else { return }
+            update(content, model, drafts, working)
+            let text: String? = if case .task(let item) = content { badges[item.id] } else { nil }
+            badge.stringValue = text ?? ""
+            badge.isHidden = text == nil
+            badge.textColor = secondaryTextColor
+        }
         draw()
     }
 

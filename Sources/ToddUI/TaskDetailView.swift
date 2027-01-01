@@ -86,6 +86,9 @@ private struct FixedSections: View {
                         FoldingSection(model: model, name: SectionFolding.outputs) { OutputList(model: model, item: item) }
                     }
                 }
+                ForEach(model.plugins.views(of: item.id), id: \.plugin.id) { plugin, view in
+                    FoldingSection(model: model, name: plugin.manifest.view?.title ?? plugin.name) { PluginSection(model: model, view: view) }
+                }
             }
             // 上のボタンと同じ幅にそろえる。
             .padding(.horizontal, 12)
@@ -227,6 +230,7 @@ struct NotePane: View {
             HStack(spacing: 2) {
                 button(isReading ? "編集に切り替える" : "表示に切り替える", isReading ? "pencil" : "eye", hint: " (⇧⌘E)") { model.editor.toggleReading() }
                 button("別のウィンドウで開く", "macwindow.on.rectangle") { model.openNoteWindow() }
+                PluginNoteMenu(model: model)
             }
             .padding(3)
             .background(.regularMaterial, in: .capsule)

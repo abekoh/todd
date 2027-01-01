@@ -23,6 +23,8 @@ public struct PluginCheck: Encodable, Sendable {
     public private(set) var terminals: Int?
     /// 保存するときと同じ形に整えた、項目の例
     public private(set) var samples: [Item] = []
+    /// 外部のサービスを書き換えうるので、呼ばずに残した `method`
+    public private(set) var unchecked: [String]?
     /// 動きはするが、作った人の意図と違いそうなこと
     public private(set) var warnings: [String] = []
     public private(set) var error: String?
@@ -55,7 +57,11 @@ public struct PluginCheck: Encodable, Sendable {
             let settings = try plugin.settings(nil)
             switch plugin.manifest.type {
             case .timeline:
-                inspect(try PluginRunner.fetch(plugin, settings: settings, cursor: nil, environment: environment, timeout: timeout), now)
+                if plugin.fetches {
+                    inspect(try PluginRunner.fetch(plugin, settings: settings, cursor: nil, environment: environment, timeout: timeout), now)
+                }
+                // 外部のサービスを書き換えないように、読むだけの `choices` と `view` だけを呼ぶ。
+                try inspectExtensions(plugin, settings: settings, environment: environment, timeout: timeout, now: now)
             case .terminal:
                 terminals = try TerminalPlugin(plugin: plugin, settings: settings, environment: environment).terminals().count
             }
@@ -84,6 +90,28 @@ public struct PluginCheck: Encodable, Sendable {
         warn(result.events.count { $0.cleaned == nil }, "eventsの形式に合わないので捨てられます")
         if result.hasMore, result.cursor == nil {
             warnings.append("hasMoreがtrueなのにcursorがないので、同じ取得が繰り返されます")
+        }
+    }
+
+    private mutating func inspectExtensions(
+        _ plugin: Plugin, settings: [String: PluginValue], environment: [String: String], timeout: TimeInterval, now: Date
+    ) throws {
+        let sample = PluginTask.sample(now: now)
+        for action in plugin.manifest.actions ?? [] where action.hasDynamicInputs {
+            let choices = try PluginRunner.choices(plugin, action: action, context: .init(task: action.target == .daily ? nil : sample), settings: settings, environment: environment, timeout: timeout)
+            for input in action.inputs ?? [] where input.dynamic == true && choices[input.key]?.isEmpty != false {
+                warnings.append("\(action.id)の \(input.key) の選択肢がありません")
+            }
+        }
+        if plugin.manifest.view != nil {
+            _ = try PluginRunner.view(plugin, tasks: [sample], settings: settings, environment: environment, timeout: timeout)
+        }
+        let untested = [
+            plugin.manifest.actions?.isEmpty == false ? "action" : nil, plugin.manifest.completion != nil ? "complete" : nil,
+            plugin.manifest.events?.isEmpty == false ? "event" : nil,
+        ].compactMap(\.self)
+        if !untested.isEmpty {
+            unchecked = untested
         }
     }
 

@@ -229,7 +229,7 @@ public struct AgentCommand: Equatable, Sendable {
         let deny = ["Bash(todd hook:*)"] + (tab.kind == .work ? [] : ["Edit", "Write", "NotebookEdit"])
         var permissions = Settings.Permissions(allow: allow, deny: deny)
         // 任意のプログラムを動かす。チャットでは `todd` を確認なしで許しているので、これだけは尋ねる。作業のAIは、自分の許可の設定に従う。
-        if tab.kind != .work { permissions.ask.append("Bash(todd plugin check:*)") }
+        if tab.kind != .work { permissions.ask += ["Bash(todd plugin check:*)", "Bash(todd plugin run:*)", "Bash(todd plugin view:*)"] }
         let settings = Settings(permissions: permissions,
             hooks: tab.kind == .work ? nil : Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
         let encoder = JSONEncoder()

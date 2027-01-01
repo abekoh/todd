@@ -54,12 +54,18 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         public let type: Kind
         let `default`: PluginValue?
         public let choices: [String]?
+        /// 選択肢を、ダイアログを開くときにプラグインから取得するか。ボタンの入力だけに指定できる。
+        public let dynamic: Bool?
+
+        /// 宣言された既定の値
+        public var defaultText: String? { `default`?.text }
 
         /// いまの値。設定になければ既定の値で、それもなければ空にする。
         public func text(in configuration: PluginConfiguration) -> String { configuration.settings[key] ?? `default`?.text ?? "" }
 
-        /// 設定に書かれた文字列を、型に合わせて解釈する。
-        public func parse(_ text: String) throws -> PluginValue {
+        /// 設定に書かれた文字列を、型に合わせて解釈する。`fetched` は、動的な選択肢で取得した値。
+        public func parse(_ text: String, fetched: [String]? = nil) throws -> PluginValue {
+            let choices = dynamic == true ? fetched : choices
             let value: PluginValue? = switch type {
             // 長すぎる値は、確認のときに読みきれないので受け付けない。
             case .string: text.count <= 500 ? .string(text) : nil
@@ -105,6 +111,75 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         let send: Bool?
     }
 
+    /// タスク、Note、Daily Noteに置くボタン
+    public struct Action: Decodable, Equatable, Sendable, Identifiable {
+        public enum Target: String, Decodable, Sendable, CaseIterable { case task, note, daily }
+
+        public let id: String
+        public let label: String
+        public let target: Target
+        /// SF Symbolsの名前
+        public let icon: String?
+        /// この専用キーがあるタスクにだけ出す
+        let when: String?
+        /// この専用キーがあるタスクには出さない
+        let unless: String?
+        public let inputs: [Setting]?
+
+        public var hasDynamicInputs: Bool { inputs?.contains { $0.dynamic == true } == true }
+    }
+
+    /// 完了の画面のチェックボックス
+    public struct Completion: Decodable, Equatable, Sendable {
+        public enum Failure: String, Decodable, Sendable {
+            /// 失敗したら、タスクを完了にしない
+            case stop
+            /// 失敗しても、完了にして理由を見せる
+            case `continue`
+        }
+
+        public let label: String
+        /// 初めから選んでおくか
+        public let checked: Bool?
+        public let onFailure: Failure?
+        let when: String?
+    }
+
+    /// タスクの詳細の欄と、ツリーの行の表示
+    public struct Display: Decodable, Equatable, Sendable {
+        public enum Refresh: String, Decodable, Sendable {
+            /// タスクを開いたとき
+            case open
+            /// `fetchInterval` ごとに、未完了のタスクをまとめて
+            case interval
+        }
+
+        /// 欄の見出し。書かなければ、プラグインの名前
+        public let title: String?
+        let refresh: [Refresh]?
+        let when: String?
+
+        public var refreshes: [Refresh] { refresh ?? [.open] }
+    }
+
+    /// 通知を受け取れる出来事
+    public enum Event: String, Codable, Sendable, CaseIterable {
+        case created, moved, started, done, reopened, deleted, waiting
+
+        /// 画面に出す名前
+        var label: String {
+            switch self {
+            case .created: "作成"
+            case .moved: "移動"
+            case .started: "作業の開始"
+            case .done: "完了"
+            case .reopened: "完了の取り消し"
+            case .deleted: "削除"
+            case .waiting: "待ち状態の変化"
+            }
+        }
+    }
+
     static let supportedProtocol = 1
 
     public let id: String
@@ -124,6 +199,14 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
     let fetchInterval: Double?
     public let settings: [Setting]?
     let links: [Link]?
+    /// `false` なら、タイムラインの取得をしない
+    let fetch: Bool?
+    /// このプラグインだけが使う、frontmatterのキー
+    public let frontmatter: [String]?
+    public let actions: [Action]?
+    public let completion: Completion?
+    public let view: Display?
+    public let events: [Event]?
 
     public var type: Kind { kind ?? .timeline }
 }
@@ -136,6 +219,24 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     public let iconImage: URL?
     /// 端末を外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
     public var openLabel: String? { manifest.terminal?.openLabel }
+
+    /// タイムラインの取得をするか
+    public var fetches: Bool { manifest.type == .timeline && manifest.fetch != false }
+    /// このプラグインだけが使う、frontmatterのキー
+    public var dataKeys: [String] { manifest.frontmatter ?? [] }
+
+    /// 取得のほかに行うこと。有効にする前に、オーナーに見せる。何もなければ空。
+    public var extensionSummary: [String] {
+        var lines: [String] = []
+        let buttons = (manifest.actions ?? []).map(\.label)
+        if !buttons.isEmpty { lines.append("ボタン: \(buttons.joined(separator: "、"))") }
+        if let completion = manifest.completion { lines.append("完了の画面: \(completion.label)") }
+        if manifest.view != nil { lines.append("タスクの詳細とツリーの表示") }
+        if let events = manifest.events, !events.isEmpty { lines.append("通知: \(events.map(\.label).joined(separator: "、"))") }
+        if !dataKeys.isEmpty { lines.append("frontmatterのキー: \(dataKeys.joined(separator: "、"))") }
+        if !lines.isEmpty { lines.insert("有効にすると、タスクの内容がこのプラグインに渡る。", at: 0) }
+        return lines
+    }
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
@@ -152,7 +253,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     /// 値を引用符で囲み、紛らわしい文字は `\u{202E}` のような形で見せる。
     public func describe(_ configuration: PluginConfiguration?) -> String {
         let values = (try? settings(configuration).mapValues(\.text)) ?? configuration?.settings ?? [:]
-        return values.sorted { $0.key < $1.key }.map { "\(Self.visible($0.key)): \"\(Self.visible($0.value))\"" }
+        return (values.sorted { $0.key < $1.key }.map { "\(Self.visible($0.key)): \"\(Self.visible($0.value))\"" } + extensionSummary)
             .joined(separator: "\n")
     }
 
@@ -199,6 +300,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         guard manifest.protocolVersion == PluginManifest.supportedProtocol else {
             throw ToddError(.failed, "対応していないprotocolVersionです: \(manifest.protocolVersion)")
         }
+        try Self.validateExtensions(manifest)
         self.folder = folder.resolvingSymlinksInPath()
         let root = self.folder
         func file(_ path: String) -> URL? {
@@ -216,11 +318,78 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// TODDがfrontmatterで使うキー。プラグインの専用キーにはできない。
+    static let reservedKeys: Set<String> = [
+        "id", "title", "type", "parent", "group", "scheduledOn", "order", "waiting", "workspaces", "github", "outputs",
+        "registeredAt", "doneAt", "deletedAt",
+    ]
+
+    private static func validateExtensions(_ manifest: PluginManifest) throws {
+        func fail(_ message: String) -> ToddError { ToddError(.failed, message) }
+        func label(_ text: String, _ name: String) throws {
+            guard !text.isEmpty, text == TimelineStore.singleLine(text, limit: 40) else {
+                throw fail("\(name)は、改行や見えない文字を含まない40文字以内にしてください: \(visible(text))")
+            }
+        }
+        let keys = manifest.frontmatter ?? [], actions = manifest.actions ?? []
+        let hasExtensions = manifest.fetch != nil || !keys.isEmpty || !actions.isEmpty || manifest.completion != nil
+            || manifest.view != nil || manifest.events != nil
+        if manifest.type == .terminal, hasExtensions {
+            throw fail("fetch、frontmatter、actions、completion、view、eventsは、タイムラインのプラグインだけが指定できます")
+        }
+        for key in keys {
+            guard key.wholeMatch(of: /[a-z][A-Za-z0-9_-]{0,63}/) != nil else {
+                throw fail("frontmatterのキーは、英小文字で始め、英数字、_、- を64文字以内で使ってください: \(visible(key))")
+            }
+            guard !reservedKeys.contains(key) else { throw fail("frontmatterの \(key) はTODDが使用しています") }
+        }
+        guard Set(keys).count == keys.count else { throw fail("frontmatterに同じキーがあります") }
+        func declared(_ key: String?, _ name: String) throws {
+            guard let key, !keys.contains(key) else { return }
+            throw fail("\(name)には、frontmatterに宣言したキーを指定してください: \(visible(key))")
+        }
+
+        var ids: Set<String> = []
+        for action in actions {
+            guard action.id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,63}/) != nil else {
+                throw fail("actionsのidには英小文字、数字、- を使ってください: \(visible(action.id))")
+            }
+            guard ids.insert(action.id).inserted else { throw fail("actionsに同じidがあります: \(action.id)") }
+            try label(action.label, "actionsのlabel")
+            if action.target == .daily, action.when != nil || action.unless != nil {
+                throw fail("targetがdailyのactionsには、whenとunlessを指定できません")
+            }
+            try declared(action.when, "when")
+            try declared(action.unless, "unless")
+            var inputs: Set<String> = []
+            for input in action.inputs ?? [] {
+                guard inputs.insert(input.key).inserted else { throw fail("inputsに同じkeyがあります: \(visible(input.key))") }
+                guard input.key.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil else {
+                    throw fail("inputsのkeyには英数字、_、- を使ってください: \(visible(input.key))")
+                }
+                try label(input.label, "inputsのlabel")
+                if input.dynamic == true, input.type != .choice { throw fail("dynamicはchoiceだけに指定できます: \(input.key)") }
+                if input.type == .choice, input.dynamic != true, input.choices?.isEmpty != false {
+                    throw fail("choiceには、choicesかdynamic: trueが要ります: \(input.key)")
+                }
+            }
+        }
+        if manifest.settings?.contains(where: { $0.dynamic == true }) == true { throw fail("settingsにはdynamicを指定できません") }
+        if let completion = manifest.completion {
+            try label(completion.label, "completionのlabel")
+            try declared(completion.when, "completionのwhen")
+        }
+        if let view = manifest.view {
+            if let title = view.title { try label(title, "viewのtitle") }
+            try declared(view.when, "viewのwhen")
+        }
+    }
+
     /// 設定に書かれた値と既定値を合わせる。
     public func settings(_ configuration: PluginConfiguration?) throws -> [String: PluginValue] {
         var result: [String: PluginValue] = [:]
         for setting in manifest.settings ?? [] {
-            result[setting.key] = try configuration?.settings[setting.key].map(setting.parse) ?? setting.default
+            result[setting.key] = try configuration?.settings[setting.key].map { try setting.parse($0) } ?? setting.default
         }
         return result
     }
@@ -252,6 +421,8 @@ public struct PluginCatalog: Equatable, Sendable {
 
     /// タイムラインに流すプラグイン
     public var timeline: [Plugin] { plugins.filter { $0.manifest.type == .timeline } }
+    /// タイムラインの取得をするプラグイン
+    public var sources: [Plugin] { plugins.filter(\.fetches) }
     /// AIの端末を動かすプラグイン
     public var terminals: [Plugin] { plugins.filter { $0.manifest.type == .terminal } }
 
@@ -264,10 +435,21 @@ public struct PluginCatalog: Equatable, Sendable {
             for child in children.sorted(by: { $0.path < $1.path }) where child.hasDirectoryPath {
                 do {
                     let plugin = try Plugin(folder: child)
-                    if self[plugin.id] == nil { plugins.append(plugin) }
+                    guard self[plugin.id] == nil else { continue }
+                    try checkDataKeys(of: plugin)
+                    plugins.append(plugin)
                 } catch {
                     problems.append(FileProblem(kind: .invalid, file: child.path, taskId: nil, message: (error as? ToddError)?.message ?? "\(error)"))
                 }
+            }
+        }
+    }
+
+    /// ほかのプラグインが使うキーは使えない。同じ `id` のものは、置き換える相手なので比べない。
+    func checkDataKeys(of plugin: Plugin) throws {
+        for other in plugins where other.id != plugin.id {
+            if let key = plugin.dataKeys.first(where: other.dataKeys.contains) {
+                throw ToddError(.failed, "frontmatterの \(key) は、\(other.name)が使用しています")
             }
         }
     }

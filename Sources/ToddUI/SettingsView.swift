@@ -516,9 +516,9 @@ private struct PluginSettings: View {
             }
             ForEach(timeline.catalog.timeline) { plugin in
                 Section {
-                    Toggle(isOn: Binding { timeline.enabledPlugins.contains(plugin) } set: { model.enable(plugin, $0) }) {
+                    Toggle(isOn: Binding { timeline.configuration(of: plugin).enabled == true } set: { model.enable(plugin, $0) }) {
                         Label { Text(plugin.name) } icon: { PluginIcon(plugin: plugin) }
-                        Text("タイムラインに取り込み、内容を保存します。すべてのMacで有効になります。")
+                        Text(([plugin.fetches ? "タイムラインに取り込み、内容を保存します。すべてのMacで有効になります。" : "すべてのMacで有効になります。"] + plugin.extensionSummary).joined(separator: "\n"))
                     }
                     fields(plugin)
                     if !plugin.isBundled { management(plugin) }

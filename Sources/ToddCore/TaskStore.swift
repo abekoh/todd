@@ -105,6 +105,7 @@ public final class TaskStore: Sendable {
             log("タスクを作成した", in: &file)
             try reorder(&file, among: siblings, at: .last)
             try save(file)
+            notify(.created, file, snapshot)
             return item.id
         }
     }
@@ -533,6 +534,7 @@ public final class TaskStore: Sendable {
                 file.item.waiting = nil
                 logTransition(from: old, in: &file, snapshot)
                 try save(file)
+                notify(.done, file, snapshot)
             }
             return id
         }
@@ -564,6 +566,7 @@ public final class TaskStore: Sendable {
                 try Files.write(Data(try file.serialized().utf8), to: paths.trashFile(target), temporary: paths.temporary)
                 try moveAttachments(of: target, from: paths.attachments, to: paths.trashedAttachments)
                 try FileManager.default.removeItem(at: paths.taskFile(target))
+                notify(.deleted, file, snapshot)
             }
             try index.refresh()
         }
@@ -966,7 +969,64 @@ public final class TaskStore: Sendable {
             guard try file.serialized() != before else { return id }
             logTransition(from: old, in: &file, snapshot)
             try save(file)
+            for event in Self.events(from: old, to: file.item, snapshot) { notify(event, file, snapshot) }
             return id
+        }
+    }
+
+    private static func events(from old: TaskItem, to new: TaskItem, _ snapshot: TaskSnapshot) -> [PluginManifest.Event] {
+        if old.isDone != new.isDone { return [new.isDone ? .done : .reopened] }
+        var events: [PluginManifest.Event] = []
+        if new.parent != old.parent || (!new.isDone && snapshot.group(of: new) != snapshot.group(of: old)) { events.append(.moved) }
+        if new.waiting != old.waiting { events.append(.waiting) }
+        return events
+    }
+
+    /// 出来事を、受け取るプラグインに知らせる。知らせは後で行うので、ここでは記録だけする。失敗しても、操作は続ける。
+    func notify(_ event: PluginManifest.Event, _ file: TaskFile, _ snapshot: TaskSnapshot) {
+        try? PluginRecords.enqueue(event, file, snapshot, paths: paths, now: now())
+    }
+
+    /// 起動などの、ファイルを変えない出来事を知らせる。
+    func notify(_ event: PluginManifest.Event, task id: String) {
+        guard let snapshot = try? snapshot(), let file = try? file(id) else { return }
+        notify(event, file, snapshot)
+    }
+
+    // MARK: プラグイン
+
+    /// プラグインに渡すタスクの内容
+    public func pluginTask(_ id: String) throws -> PluginTask {
+        let snapshot = try snapshot()
+        return PluginTask(try file(id), snapshot)
+    }
+
+    /// タスクのfrontmatterにある、専用キーの名前
+    public func dataKeys(of id: String) throws -> Set<String> { Set(try file(id).frontmatter.keys) }
+
+    /// プラグインが返した結果を書く。最新のファイルを読んで、宣言されたキー、Links、Logsだけを変える。
+    @discardableResult
+    func apply(_ change: PluginChange, of plugin: Plugin, to id: String) throws -> TaskItem {
+        try update(id) { file, _ in
+            var rejected: [String] = []
+            for (key, value) in (change.frontmatter ?? [:]).sorted(by: { $0.key < $1.key }) {
+                guard plugin.dataKeys.contains(key) else {
+                    rejected.append(TimelineStore.singleLine(key, limit: 64))
+                    continue
+                }
+                let node = try value.node()
+                // 変わらないキーは、書かれたままの形を残す。
+                if file.frontmatter[node: key].map(JSONValue.init) != value.cleaned { file.frontmatter[node: key] = node }
+            }
+            for link in (change.links ?? []).prefix(20) {
+                guard let url = URL(string: link.url), ExternalLink.isAllowed(url) else { continue }
+                if file.body.section(.links)?.contains("](\(TaskBody.linkDestination(url.absoluteString)))") == true { continue }
+                let title = TimelineStore.singleLine(link.title ?? "", limit: 300)
+                try file.body.appendToSection(.links, "- " + TaskBody.link(url: url.absoluteString, title: title.isEmpty ? url.absoluteString : title))
+            }
+            var logs = (change.logs ?? []).prefix(10).map { TimelineStore.singleLine($0, limit: 500) }.filter { !$0.isEmpty }
+            if !rejected.isEmpty { logs.append("宣言していないキーは書かなかった: \(rejected.joined(separator: "、"))") }
+            for text in logs { try file.body.appendLog(entry(plugin.name, text)) }
         }
     }
 

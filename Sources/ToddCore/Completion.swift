@@ -117,6 +117,8 @@ public struct CompletionResult: Equatable, Sendable {
     public internal(set) var isCleaned = false
     public internal(set) var isDone = false
     public internal(set) var failure: String?
+    /// 完了にはできたが、プラグインの操作に失敗した理由
+    public internal(set) var warnings: [String] = []
 
     public init() {}
     public init(failure: String) { self.failure = failure }
@@ -194,9 +196,28 @@ extension ChatRuntime {
         }
     }
 
+    /// 端末のツールが使えないときの完了。プラグインの操作をしてから、完了にするだけにする。
+    public static func completeWithoutAgents(
+        _ id: String, includingSubtasks: Bool, plugins: [String], tasks: TaskStore, environment: [String: String]
+    ) -> CompletionResult {
+        var result = CompletionResult()
+        do {
+            let open = try tasks.snapshot().subtasks(of: id).filter { !$0.isDone }.map(\.id)
+            guard open.isEmpty || includingSubtasks else {
+                throw ToddError(.confirmationRequired, "未完了のサブタスクが増えています。画面を開き直して確かめてください")
+            }
+            result.warnings = try PluginHost(tasks: tasks, environment: environment).complete(open + [id], plugins: plugins)
+            try tasks.complete(id, includingSubtasks: includingSubtasks)
+            result.isDone = true
+        } catch {
+            result.failure = (error as? ToddError)?.message ?? error.localizedDescription
+        }
+        return result
+    }
+
     /// 作業のAIを終了し、選ばれていれば作業場を片付けてから、タスクを完了にする。
     /// `includingSubtasks` が `false` で未完了のサブタスクがあれば、何も変えずに失敗する。
-    public func complete(_ id: String, includingSubtasks: Bool, cleaning: Bool) -> CompletionResult {
+    public func complete(_ id: String, includingSubtasks: Bool, cleaning: Bool, plugins: [String] = []) -> CompletionResult {
         var result = CompletionResult()
         do {
             let ids = try targets(id).map(\.id)
@@ -205,6 +226,8 @@ extension ChatRuntime {
             }
             // AIを止めたあとで片付けられないと分かることを減らすため、先に調べる。
             if cleaning { for id in ids { _ = try cleanup(of: id, afterStopping: true) } }
+            // 失敗で完了を止めるときに、AIや作業場を変えないように、先に行う。
+            if !plugins.isEmpty { result.warnings = try PluginHost(tasks: tasks, environment: environment).complete(ids, plugins: plugins) }
             let tabs = try chats.tabs().filter { $0.kind == .work && $0.task.map(ids.contains) == true }
             let agents = tabs.isEmpty ? [:] : try agents()
             for tab in tabs {

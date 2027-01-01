@@ -18,12 +18,18 @@ final class CompletionReview: Identifiable {
     private(set) var isRunning = false
     /// 途中で失敗したときの、済んだことと理由
     private(set) var failed: CompletionResult?
+    /// プラグインのチェックボックス
+    let plugins: [(plugin: Plugin, completion: PluginManifest.Completion)]
+    var selectedPlugins: Set<String>
+    /// 完了にはできたが、失敗したプラグインの操作
+    private(set) var warnings: [String] = []
     private let chat: ChatController
 
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 
-    init(_ item: TaskItem, subtasks: [TaskItem], chat: ChatController) {
-        (self.item, self.subtasks, self.chat) = (item, subtasks, chat)
+    init(_ item: TaskItem, subtasks: [TaskItem], chat: ChatController, plugins: [(plugin: Plugin, completion: PluginManifest.Completion)] = []) {
+        (self.item, self.subtasks, self.chat, self.plugins) = (item, subtasks, chat, plugins)
+        selectedPlugins = Set(plugins.filter { $0.completion.checked == true }.map(\.plugin.id))
         pulls = ([item] + subtasks).flatMap(PullRequests.urls).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
@@ -55,12 +61,13 @@ final class CompletionReview: Identifiable {
         guard canComplete else { return false }
         isRunning = true
         failed = nil
-        let result = await chat.complete(item.id, includingSubtasks: !subtasks.isEmpty, cleaning: canClean && isCleaning)
+        let result = await chat.complete(item.id, includingSubtasks: !subtasks.isEmpty, cleaning: canClean && isCleaning, plugins: plugins.map(\.plugin.id).filter(selectedPlugins.contains))
         if !result.isDone {
             failed = result
             await checkCleanup()
         }
         isRunning = false
+        warnings = result.warnings
         return result.isDone
     }
 }
@@ -89,7 +96,9 @@ struct CompletionSheet: View {
                     Task {
                         let isDone = await review.complete()
                         await model.refresh()
-                        if isDone { dismiss() }
+                        guard isDone else { return }
+                        dismiss()
+                        if !review.warnings.isEmpty { model.errorMessage = review.warnings.joined(separator: "\n") }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -119,6 +128,14 @@ struct CompletionSheet: View {
             if !agents.isEmpty {
                 CompletionSection("作業のAI（TODDが始めたAIは終了します）") {
                     ForEach(agents) { Label("\($0.name): \($0.status)", systemImage: "terminal").lineLimit(1) }
+                }
+            }
+            ForEach(review.plugins, id: \.plugin.id) { plugin, completion in
+                CompletionSection(plugin.name) {
+                    Toggle(completion.label, isOn: Binding { review.selectedPlugins.contains(plugin.id) } set: {
+                        if $0 { review.selectedPlugins.insert(plugin.id) } else { review.selectedPlugins.remove(plugin.id) }
+                    })
+                    .disabled(review.isRunning)
                 }
             }
             cleanup

@@ -39,6 +39,7 @@ public struct MainView: View {
         .sheet(item: $model.grillRequest) { GrillSheet(model: model, item: $0) }
         .sheet(item: $model.groupName) { GroupNameSheet(model: model, request: $0) }
         .sheet(item: $model.completion) { CompletionSheet(model: model, review: $0) }
+        .sheet(item: Binding { model.plugins.request } set: { model.plugins.request = $0 }) { PluginActionSheet(model: model, request: $0) }
         .onChange(of: model.isShowingOtherSheet) { if !model.isShowingOtherSheet { Task { await model.openRequestedCompletion() } } }
         .alert(
             "完全に削除しますか？",
@@ -144,7 +145,7 @@ private struct SidebarView: View {
     let model: AppModel
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, collapsed: model.collapsedRows, drafts: model.chat.draftStates, working: model.chat.workingTasks, appearance: model.appearance)
+        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, collapsed: model.collapsedRows, drafts: model.chat.draftStates, working: model.chat.workingTasks, badges: model.plugins.badges, appearance: model.appearance)
             .background { if let sidebar { sidebar.ignoresSafeArea() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -364,6 +365,10 @@ private struct TaskActions: View {
                         .disabled(model.chat.unavailable != nil)
                 }
                 WorkActions(model: model, item: item)
+                ForEach(model.plugins.actions(.task, task: item.id), id: \.action.id) { plugin, action in
+                    Button(action.label, systemImage: action.icon ?? plugin.manifest.icon) { model.requestPlugin(plugin, action) }
+                        .help(plugin.name)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

@@ -82,5 +82,6 @@ todd task move <ID> --group today --json
 - 本文は `todd task section` で項目ごとに直す。`todd task edit --body-file` は、その間にオーナーが書いた内容を消すおそれがあるので使わない。
 - 完了、削除、移動は、オーナーがそのタスクについて頼んだときだけ行う。
 - ほかの操作は `todd task --help` で調べる。
+- 連携するサービスの操作(JIRAの課題を作る、など)は `todd plugin actions <ID>` で調べ、`todd plugin run` で実行する。外部を書き換えるので、オーナーに頼まれたときだけ行う。
 
 終わったら、作成または変更したタスクの題名と、変えた内容を短く伝える。
