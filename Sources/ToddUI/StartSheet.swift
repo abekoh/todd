@@ -57,8 +57,8 @@ struct StartSheet: View {
             hookWarning
             HStack {
                 Spacer()
-                Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start") {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(model.startLabel) {
                     model.startWork(
                         request.item, repositories: usesFolder ? nil : checked.map { ($0.repository, branch($0)) },
                         agent: options.agent, model: options.model, effort: options.effort
@@ -78,8 +78,8 @@ struct StartSheet: View {
             "リポジトリを取得しますか?", isPresented: Binding { cloning != nil } set: { if !$0 { cloning = nil } },
             presenting: cloning.map { ($0, repositories.url(of: $0)) }
         ) { repository, url in
-            Button("取得") { Task { await repositories.clone(repository, from: url) } }
-            Button("キャンセル", role: .cancel) {}
+            Button("Clone") { Task { await repositories.clone(repository, from: url) } }
+            Button("Cancel", role: .cancel) {}
         } message: { _, url in
             Text("次のURLから、ghqのフォルダに取得します。\n\n\(url)")
         }
@@ -90,7 +90,7 @@ struct StartSheet: View {
         _integrations = State(initialValue: IntegrationStatus(model))
     }
 
-    /// hookがなくても作業はできるが、停止の知らせと会話の再開が働かない。
+    /// hookがなくても作業はできるが、AIの状態の表示と会話の再開が働かない。
     @ViewBuilder private var hookWarning: some View {
         let needed: [Integrations.Item] = [.command, options.agent == .claude ? .claude : .codex] + (usesFolder ? [] : [.ignore])
         let missing = needed.filter { integrations.states[$0].map { $0 != .registered } ?? false }
@@ -98,11 +98,11 @@ struct StartSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label(missing == [.ignore]
                     ? "作業場に置く \(Integrations.markerName) が、Gitの対象から外れていません。このままでは、コミットに混ざることがあります。"
-                    : "\(options.agent.name)のhookが未登録です。このままでは、AIが止まっても通知が届かないことがあり、会話も再開できません。", systemImage: "exclamationmark.triangle")
+                    : "\(options.agent.name)のhookが未登録です。このままでは、AIの状態を正しく表示できないことがあり、会話も再開できません。", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("必要なものを登録") { Task { for item in missing { await integrations.change(item, isOn: true) } } }
-                    SettingsLink { Text("設定を開く…") }
+                    Button("Register") { Task { for item in missing { await integrations.change(item, isOn: true) } } }
+                    SettingsLink { Text("Open Settings…") }
                 }
                 .controlSize(.small)
                 if let error = integrations.error { Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -131,7 +131,7 @@ struct StartSheet: View {
                     TextField("ブランチ", text: $row.branch, prompt: Text(TaskWorkspace.standardBranch(for: request.item.id)))
                         .labelsHidden().frame(width: 200).disabled(row.isBranchFixed || row.isStarted)
                         .help("新しく作るブランチの名前。同じ名前があれば、その続きから始める")
-                    Button("外す", systemImage: "minus.circle") { rows.removeAll { $0.id == row.id } }
+                    Button("Remove", systemImage: "minus.circle") { rows.removeAll { $0.id == row.id } }
                         .labelStyle(.iconOnly).buttonStyle(.borderless).help("この一覧から外す")
                         // 記録してあるものは、始めないならチェックを外すだけでよい。
                         .disabled(request.rows.contains { $0.id == row.id && ($0.isBranchFixed || $0.isStarted) })
@@ -139,7 +139,7 @@ struct StartSheet: View {
                 status(row).font(.callout).foregroundStyle(.secondary).padding(.leading, 20)
             }
         }
-        Menu("リポジトリを追加", systemImage: "plus") {
+        Menu("Add Repository", systemImage: "plus") {
             ForEach(repositories.items.filter { item in !rows.contains { $0.id == item.id } }) { item in
                 Button(item.id) {
                     // 1つの変更を複数のリポジトリで行うことが多いので、同じブランチ名を初めに入れる。
@@ -163,7 +163,7 @@ struct StartSheet: View {
         } else if repositories.isLoaded, repositories.error == nil, !repositories.isLocal(row.repository) {
             HStack {
                 Label("このMacにありません", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                Button("取得…") { cloning = row.repository }.controlSize(.small)
+                Button("Clone…") { cloning = row.repository }.controlSize(.small)
             }
         } else if !isValid(row) {
             Label("ブランチの名前に使えない文字があります", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)

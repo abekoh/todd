@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+@testable import HcPlugin
 @testable import ToddCore
 @testable import ToddUI
 
@@ -38,11 +39,13 @@ private var products: URL { Bundle(for: Marker.self).bundleURL.deletingLastPathC
 extension Scratch {
     /// 端末のプラグインを追加する。
     @discardableResult
-    func addTerminal(_ id: String, executable: String, manifest: String) throws -> Plugin {
+    func addTerminal(_ id: String, executable: String, manifest: String, images: [URL] = []) throws -> Plugin {
         let folder = store.paths.plugins.appending(path: id, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try manifest.write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
-        try FileManager.default.copyItem(at: products.appending(path: executable), to: folder.appending(path: executable))
+        for source in [products.appending(path: executable)] + images {
+            try FileManager.default.copyItem(at: source, to: folder.appending(path: source.lastPathComponent))
+        }
         return try #require(PluginCatalog(paths: store.paths)[id])
     }
 
@@ -119,8 +122,11 @@ extension Scratch {
         let scratch = try Scratch()
         self.scratch = scratch
         let bin = try scratch.addAgent(), cli = products.appending(path: "todd").path
-        let manifest = try String(contentsOf: URL(filePath: #filePath).appending(path: "../../../Plugins/hc/plugin.yaml").standardizedFileURL, encoding: .utf8)
-        try scratch.addTerminal("hc", executable: "hc-plugin", manifest: manifest)
+        let bundled = URL(filePath: #filePath).appending(path: "../../../Plugins/hc").standardizedFileURL
+        try scratch.addTerminal(
+            "hc", executable: "hc-plugin", manifest: String(contentsOf: bundled.appending(path: "plugin.yaml"), encoding: .utf8),
+            images: [bundled.appending(path: "herdr.svg")]
+        )
         try scratch.store.updateConfiguration { $0.terminal = "hc" }
         // 本物のAIより先に、このスクリプトが見つかるようにする。
         let path = "\(bin.path):/usr/bin:/bin:\((TestCore.hc! as NSString).deletingLastPathComponent)"
@@ -354,12 +360,23 @@ extension Scratch {
         #expect(chat.selectedTab?.kind == .resident)
     }
 
-    @Test func handsWorkToTheOtherAppAndNotifies() async throws {
+    /// Herdr.appの代わりに、呼び出しを記録するだけの `herdr-app` を置く。
+    private func addHerdr() throws -> URL {
         let herdr = scratch.root.appending(path: "bin/herdr-app"), calls = scratch.root.appending(path: "herdr")
         try "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\(calls.path)'\n[ \"$1\" = ls ] && echo '{\"spaces\":[]}'\nexit 0\n".write(to: herdr, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: herdr.path)
+        return calls
+    }
+
+    private func labels(_ address: String) throws -> [String: String] {
+        try #require(HerdrCore(environment: TestCore.environment.merging(["PATH": (TestCore.hc! as NSString).deletingLastPathComponent]) { $1 })
+            .terminals().first { $0.address == address }?.labels)
+    }
+
+    @Test func handsWorkToTheOtherAppWithoutNotifying() async throws {
+        let calls = try addHerdr()
         func focused() -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "do pane.focus").count - 1 }
-        var alerts: [WorkAlert] = []
+        var alerts: [ChatAlert] = []
         chat.notify = { alerts.append($0) }
         let item = try scratch.store.add(title: "任せる"), other = try scratch.store.add(title: "裏で")
         await model.start()
@@ -367,30 +384,92 @@ extension Scratch {
         // 画面から始めたときだけ、外のアプリで開く。
         try ChatStore(paths: scratch.store.paths).startWork(other.id, agent: .claude, focus: false)
         #expect(await eventually { chat.workTab(of: other.id)?.session == "s" })
-        #expect(focused() == 0)
+        #expect(focused() == 0 && model.startLabel == "Start with Herdr" && chat.openLabel == "Open with Herdr")
+        #expect(chat.terminalTool.flatMap(PluginIcon.logo) != nil)
         model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
         #expect(await eventually { focused() == 1 && chat.workTab(of: item.id)?.session == "s" })
         let work = try #require(chat.workTab(of: item.id))
         try type("say", to: work)
-        #expect(await eventually { chat.agents[work.id]?.state == .working })
-        // 起動時の確認を待つ時間を、テストでは短くしている。その間に出た知らせは数えない。
-        alerts = []
+        #expect(await eventually { chat.agents[work.id]?.state == .working && chat.workingTasks == [item.id] })
         try type("ask", to: work)
-        #expect(await eventually { alerts.map(\.attention) == [.blocked] })
-        try type("say", to: work)
-        #expect(await eventually { chat.agents[work.id]?.state == .working })
+        #expect(await eventually { chat.agents[work.id]?.state == .blocked && chat.workingTasks.isEmpty })
+        #expect(model.workAgents(of: item).map(\.status) == ["許可か回答を待っています"])
 
-        // オーナーが止めたときは知らせず、会話の続きから再開できる。
-        chat.halt(work.id)
-        #expect(await eventually { chat.stopped[work.id] != nil && model.snapshot?[item.id]?.waiting == nil })
+        // 止まったら、理由を示し、会話の続きから再開できる。
+        try type("crash", to: work)
+        #expect(await eventually { chat.stopped[work.id] != nil && model.workAgents(of: item).first?.canResume == true })
         chat.resume(work.id)
         #expect(await eventually { chat.agents[work.id]?.isLive == true && starts().last?.contains("--resume s") == true })
-        #expect(!alerts.contains { $0.attention != .blocked })
-        #expect(await eventually { chat.workTab(of: item.id)?.hasStarted == true })
-        alerts = []
-        try type("crash", to: work)
-        #expect(await eventually { alerts.map(\.attention) == [.failed] })
-        #expect(alerts.allSatisfy { $0.id == work.id && $0.task == item.id } && focused() == 1)
+        #expect(!alerts.contains { $0.id == work.id } && focused() == 1)
+    }
+
+    @Test func notifiesWhenAChatStops() async throws {
+        var alerts: [ChatAlert] = [], isInFront = false
+        chat.notify = { alerts.append($0) }
+        chat.isInFront = { isInFront }
+        let item = try scratch.store.add(title: "決める")
+        await model.start()
+        defer { chat.stop() }
+        chat.startGrill(item.id, agent: .claude)
+        #expect(await eventually { chat.selectedTab?.kind == .grill && chat.selectedTab?.session == "s" })
+        let grill = try #require(tab(.grill))
+        func work() async throws {
+            try type("say", to: grill)
+            #expect(await eventually { chat.agents[grill.id]?.state == .working })
+            // 起動時の確認を待つ時間を、テストでは短くしている。その間に出た知らせは数えない。
+            alerts = []
+        }
+        try await work()
+        try type("ask", to: grill)
+        #expect(await eventually { alerts.map(\.attention) == [.blocked] })
+        #expect(alerts.first?.task == item.id && alerts.first?.message == "Grill: Claude Codeが回答か許可を待っています")
+        try await work()
+        try type("stop", to: grill)
+        #expect(await eventually { alerts.map(\.attention) == [.finished] })
+
+        // 見ているタブのことは知らせず、ほかのタブを見ていれば知らせる。
+        isInFront = true
+        try await work()
+        try type("ask", to: grill)
+        #expect(await eventually { chat.agents[grill.id]?.state == .blocked })
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(alerts.isEmpty)
+        chat.select(try #require(tab(.resident)?.id))
+        try await work()
+        try type("ask", to: grill)
+        #expect(await eventually { alerts.map(\.attention) == [.blocked] })
+
+        // 通知を押すと、タスクとタブを表示する。
+        model.openChat(grill.id, of: item.id)
+        #expect(model.selection == .task(item.id) && chat.selection == grill.id)
+
+        isInFront = false
+        try await work()
+        try type("finish", to: grill)
+        #expect(await eventually { tab(.grill) == nil })
+        #expect(alerts.isEmpty)
+
+        try type("say", .resident)
+        #expect(await eventually { tab(.resident)?.hasConversation == true })
+        try type("crash", .resident)
+        #expect(await eventually { alerts.map(\.attention) == [.failed] && alerts.first?.task == nil })
+    }
+
+    @Test func keepsChatsOutOfHerdr() async throws {
+        let calls = try addHerdr()
+        let item = try scratch.store.add(title: "並べる")
+        await model.start()
+        defer { chat.stop() }
+        model.startWork(item, repositories: nil, agent: .claude, model: nil, effort: nil)
+        #expect(await eventually { tab(.work)?.session == "s" && tab(.resident)?.session == "s" })
+        let resident = try #require(tab(.resident)), address = try #require(chat.agents[resident.id]?.id)
+        #expect(try labels(address) == ["todd.tab": resident.id])
+        #expect(try labels(#require(tab(.work).flatMap { chat.agents[$0.id]?.id }))["herdr.space"] == "todd-\(item.id)")
+        // 以前の版が並べたチャットは、動かしたまま外す。
+        try hc("label", address, "herdr.space=todd", "herdr.tab=todd-\(resident.id)", "todd.name=TODD / Claude Code", "where=TODD")
+        #expect(await eventually { (try? labels(address))?["herdr.space"] == nil && (try? labels(address))?["todd.name"] == nil })
+        #expect(try String(contentsOf: calls, encoding: .utf8).contains("do terminal.park {\"terminal\":\"\(address)\"}"))
+        #expect(chat.agents[resident.id]?.id == address && chat.agents[resident.id]?.isLive == true)
     }
 
     @Test func choosesTheAgentForEachConversation() async throws {

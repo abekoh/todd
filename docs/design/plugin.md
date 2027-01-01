@@ -52,7 +52,7 @@ links:
 - `kind` は、省くと `timeline` になる。
 - `icon` はSF Symbolsの名前で、タイムラインのタブと項目、設定画面、タスク詳細のLinks欄に使う。
 - `iconImage` に、プラグインのフォルダの中にある画像(SVGなど)を指定すると、`icon` の代わりに使う。サービスのロゴを見せるためにある。ロゴの多くは着色を禁じているので、配色の色では塗らない。画像はどれも1色とみなし、背景に合わせて黒か白で表示する。画像を読み取れなければ `icon` を使う。
-- `iconImage` の画像は、[simple-icons](https://github.com/simple-icons/simple-icons)から選ぶ。そこになければ、[devicon](https://github.com/devicons/devicon)の1色版(`*-plain.svg`)を使う。たとえばJiraにはsimple-iconsの `jira.svg` があるが、Slackはsimple-iconsにないので、deviconの `slack-plain.svg` を使う。画像はプラグインのフォルダに置き、SVGの先頭のコメントに出典のURLとライセンスを書く。
+- `iconImage` の画像は、[simple-icons](https://github.com/simple-icons/simple-icons)から選ぶ。そこになければ、[devicon](https://github.com/devicons/devicon)の1色版(`*-plain.svg`)を使う。どちらにもなければ、[dashboard-icons](https://github.com/homarr-labs/dashboard-icons)の1色の画像を使う。たとえばJiraにはsimple-iconsの `jira.svg` があるが、Slackはsimple-iconsにないので、deviconの `slack-plain.svg` を使う。画像はプラグインのフォルダに置き、SVGの先頭のコメントに出典のURLとライセンスを書く。
 - `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。設定画面でオーナーが変えた値は、有効なプラグインにはすぐに反映する。端末のプラグインには、切り替えを確認してから反映する。
 - `executable` には、プラグインのフォルダの中にある実行ファイルだけを指定できる。
 - `requires` のコマンドが見つからなければ、実行せずに失敗とする。`setup` に導入の方法を書いておくと、失敗の理由に添える。
@@ -159,16 +159,17 @@ version: 0.1.0
 protocolVersion: 1
 kind: terminal
 icon: terminal
+iconImage: ./herdr.svg
 executable: ./hc-plugin
 requires: [hc]
 setup: herdr core(https://herdr.dev)をインストールしてください
 terminal:
   arrange: true
-  openLabel: Herdrで開く
+  openLabel: Open with Herdr
   idVariable: HC_TERMINAL_ID
 ```
 
-`idVariable` は、端末の中で動くプログラムが自分の端末のIDを知る環境変数の名前である。オーナーが自分で開いたAIの端末を、通知から開くために使う。
+`idVariable` は、端末の中で動くプログラムが自分の端末のIDを知る環境変数の名前である。オーナーが自分で開いたAIの端末を、外のアプリで開くために使う。
 
 ### 選択
 
@@ -187,7 +188,7 @@ terminal:
 | `list` | はい | なし | `terminals`: TODDが作った端末の一覧。終わったものも含む |
 | `start` | はい | `start` | `terminal`: 作った端末 |
 | `stop` | はい | `tab` | `{}`。そのタブの端末をすべて止め、一覧から消す。なければ何もしない |
-| `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title` | `isComplete`: まだ反映できない分が残っていれば `false` |
+| `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title`。`group` のないものは、外のアプリに並んでいれば外す | `isComplete`: まだ反映できない分が残っていれば `false` |
 | `open` | `openLabel` があるとき | `tab` と `group`。TODDのタブでない端末なら `terminal` だけ | `{}`。外のアプリで、その端末を前面に出す |
 
 `start` の内容:
@@ -195,10 +196,10 @@ terminal:
 ```json
 {
   "tab": "タブのID",
-  "group": { "id": "todd", "name": "TODD" },
-  "name": "todd-resident-1a2b3c4d",
+  "group": { "id": "todd-<タスクのID>", "name": "タスク名" },
+  "name": "todd-work-1a2b3c4d",
   "command": ["/usr/local/bin/claude", "--model", "sonnet"],
-  "folder": "/Users/me/todd",
+  "folder": "/Users/me/workspaces/2026-01-01_タスク名",
   "environment": { "TODD_TAB_ID": "タブのID" },
   "unsetEnvironment": ["CLAUDECODE"],
   "size": { "cols": 100, "rows": 24 }
@@ -221,11 +222,11 @@ terminal:
 
 - 端末は、TODDやプラグインが終了しても動き続けなければならない。
 - `isLive` は、起動したコマンドが動いているかを表す。
-- `wasKilled` は、終わった端末が外から止められたものかを表す。`true` なら異常終了の通知を出さない。省いてもよい。
+- `wasKilled` は、終わった端末が外から止められたものかを表す。`true` なら異常終了とみなさない。省いてもよい。
 - `state` は `idle`(まだ応答していない)、`working`、`blocked`(許可や回答を待っている)、`done`(応答を終えた)のどれかとする。分からなければ省く。省かれたら、TODDがAIのhookの記録から判断する。
 - `attach` は、端末の表示と入力をつなぐコマンドで、必ず返す。TODDはチャットの表示に、内蔵の端末でこれを実行する。このコマンドが終わっても、AIは止めない。
 - `unsetEnvironment` は、ツールが起動元から引き継いでいても、AIには渡さない環境変数である。
-- `group` は、外のアプリで端末をまとめる単位を表す。worktreeなら、もとのリポジトリの `name` と `folder` を持つ `parent` が付く。
+- `group` は、外のアプリで端末をまとめる単位を表す。worktreeなら、もとのリポジトリの `name` と `folder` を持つ `parent` が付く。TODDだけで見るチャットには付けないので、その端末は外のアプリに並べない。
 
 ### Herdrプラグイン
 
@@ -233,9 +234,10 @@ terminal:
 
 - 呼び出しには `hc connect` を使い、APIに1行のJSONを送る。`hc run` には環境変数を渡す引数がなく、`hc ls` の出力にはラベルが含まれないためである。
 - `hc` が起動する常駐プロセスは、呼び出し元の出力を開いたままにする。パイプでは読み終わらないので、ファイルで受け取る。
-- `herdr.space` と `herdr.tab` のラベルも付けるので、端末はHerdr.appにも現れる。名前は、Herdr.appが端末を表示したあとに `herdr-app do` で付ける。タスクのタイトルが変わったときだけ付け直すので、オーナーがHerdrで付けた名前は、それまで残る。
-- Herdr.appは、もとのリポジトリを開いたスペースがあるときだけ、worktreeのスペースをその下に並べる。そのため、worktreeの端末を初めて並べるときと「Herdrで開く」のときに、リポジトリのスペースがなければ作る。オーナーが閉じたスペースは、それまで開き直さない。
-- 「Herdrで開く」は、Herdr.appが動いていなければ起動する。オーナーが画面から外した端末は、元の場所に戻してから前面に出す。
+- 作業の端末には `herdr.space` と `herdr.tab` のラベルも付けるので、Herdr.appに現れる。名前は、Herdr.appが端末を表示したあとに `herdr-app do` で付ける。タスクのタイトルが変わったときだけ付け直すので、オーナーがHerdrで付けた名前は、それまで残る。
+- 以前の版は、チャットにも同じラベルを付けていた。残っていれば、`herdr-app do terminal.park` で端末を動かしたまま画面から外し、ラベルを消す。オーナーが自分でHerdr.appに出した端末は外さない。
+- Herdr.appは、もとのリポジトリを開いたスペースがあるときだけ、worktreeのスペースをその下に並べる。そのため、worktreeの端末を初めて並べるときと「Open with Herdr」のときに、リポジトリのスペースがなければ作る。オーナーが閉じたスペースは、それまで開き直さない。
+- 「Open with Herdr」は、Herdr.appが動いていなければ起動する。オーナーが画面から外した端末は、元の場所に戻してから前面に出す。
 - Herdr.appでタブやスペースを閉じると、AIも終了する。TODDの記録は残り、会話を再開できる。
 - Herdr.appが表示した端末は、AIが異常終了すると、同じ端末のままシェルに置き換わる。起動したコマンドで見分け、AIが終了したものとして返す。
 

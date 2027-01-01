@@ -16,10 +16,6 @@ struct ChatView: View {
                     .frame(maxHeight: .infinity)
                 }
                 .scrollIndicators(.never)
-                if let label = chat.openLabel, let tab = chat.selectedTab, chat.agents[tab.id] != nil {
-                    Button(label, systemImage: "arrow.up.forward.app") { chat.openOutside(tab.id) }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).help(label)
-                }
                 if chat.terminalPlugins.count > 1 { terminalMenu }
                 Menu("チャットを追加", systemImage: "plus") {
                     ForEach(ChatAgent.allCases, id: \.self) { agent in
@@ -122,9 +118,6 @@ private struct TabButton: View {
         .help(help)
         .contextMenu {
             Button("新しい会話") { model.chat.reset(tab.id, agent: model.agentForNewConversation(in: tab)) }
-            if let label = model.chat.openLabel, model.chat.agents[tab.id] != nil {
-                Button(label) { model.chat.openOutside(tab.id) }
-            }
             if tab.kind != .resident { Button("閉じる") { model.chat.close(tab.id) } }
         }
     }

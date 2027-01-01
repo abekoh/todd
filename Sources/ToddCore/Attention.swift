@@ -1,4 +1,4 @@
-/// 作業のAIが止まり、オーナーに知らせる理由。
+/// チャットのAIが止まり、オーナーに知らせる理由。
 public enum Attention: String, Sendable {
     /// 許可か回答を待っている
     case blocked
@@ -20,7 +20,7 @@ public struct AttentionTracker: Sendable {
         let state: State
         /// hookが数えた、AIが動き出した回数。問い合わせの間に動いて止まったことにも気付くために使う。
         let resumes: Int
-        /// オーナーが止めたか
+        /// 知らせなくてよいか。オーナーが止めたときと、用件を終えて閉じるか、起動し直すときに使う。
         let isQuiet: Bool
     }
 
@@ -60,31 +60,18 @@ public struct AttentionTracker: Sendable {
 }
 
 extension AttentionTracker.Observation {
-    /// TODDが起動したAI。`isStuck` は、起動時の確認で止まっていそうか。
+    /// `isStuck` は、起動時の確認で止まっていそうか。
     public init(_ tab: ChatTab, _ agent: RunningAgent, isStuck: Bool) {
         let state: State = switch agent.state {
         case .working: .working
         case .blocked: .stopped(.blocked)
         // hookが届いているのに終わりが届いていなければ、もうすぐ届くか、オーナーが中断したかのどちらかである。
-        case .done: tab.hasStarted && tab.isWorking ? .unknown : .stopped(tab.outcome == .failed ? .failed : .finished)
+        // 終わりを宣言せずに止まった作成は、失敗として知らせる。
+        case .done: tab.hasStarted && tab.isWorking ? .unknown : .stopped(tab.outcome == .failed || tab.hasFailed ? .failed : .finished)
         case .idle: .unknown
         case nil: isStuck ? .stopped(.blocked) : .unknown
         }
-        self.init(id: tab.id, state: state, resumes: tab.resumes, isQuiet: tab.outcome == .interrupted && agent.state == .done)
-    }
-
-    /// 作業場でオーナーが自分で開いたAI
-    public init(_ session: AgentSession) {
-        let state: State = if session.hasCrashed {
-            session.isWorking ? .stopped(.failed) : .unknown
-        } else {
-            switch session.state {
-            case .working: .working
-            case .blocked: .stopped(.blocked)
-            case .done: .stopped(session.outcome == .failed ? .failed : .finished)
-            case .idle, nil: .unknown
-            }
-        }
-        self.init(id: session.id, state: state, resumes: session.resumes, isQuiet: session.outcome == .interrupted)
+        let isQuiet = agent.state == .done && (tab.outcome == .interrupted || tab.isFinished || tab.wantsRestart || tab.needsReload)
+        self.init(id: tab.id, state: state, resumes: tab.resumes, isQuiet: isQuiet)
     }
 }

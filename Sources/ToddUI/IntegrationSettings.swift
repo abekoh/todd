@@ -63,7 +63,7 @@ struct IntegrationSettings: View {
                 Text("タスクの作成と更新、Grill、内容の作成、優先度の整理の4つを、まとめて登録します。スキルは todd コマンドを使うので、両方を登録してください。")
             }
             Section {
-                row(.claude, "Claude Code", "作業場で動くAIの状態を受け取り、止まったら通知します。")
+                row(.claude, "Claude Code", "作業場で動くAIの状態を受け取り、タスクの待ち状態に反映します。")
                 row(.codex, "Codex", "登録したあとで、Codexの /hooks を開き、TODDのhookを信頼してください。信頼するまでは届きません。")
             } header: {
                 Text("AIのhook")

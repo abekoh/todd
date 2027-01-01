@@ -153,7 +153,7 @@ import Testing
 
         let cell = OutlineCell()
         cell.appearanceConfiguration = latte
-        cell.show(.day(LocalDate(year: 2026, month: 1, day: 1)), model: model, drafts: [:])
+        cell.show(.day(LocalDate(year: 2026, month: 1, day: 1)), model: model, drafts: [:], working: [])
         func color() -> NSColor? { cell.label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
         #expect(color() == latte.secondaryText)
         cell.backgroundStyle = .emphasized

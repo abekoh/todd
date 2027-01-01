@@ -60,7 +60,7 @@ public struct AgentSession: Codable, Equatable, Identifiable, Sendable, Fetchabl
     public let agent: ChatAgent
     /// 作業場の場所
     let workspace: String
-    /// 端末のプラグインでの端末のID。プラグインの外で開いたAIなら `nil`。
+    /// 端末のプラグインでの端末のID。外のアプリで開くために使う。プラグインの外で開いたAIなら `nil`。
     public var terminal: String?
     var process: Int?
     var processStartedAt: Int?

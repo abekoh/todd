@@ -152,7 +152,7 @@ private struct SidebarView: View {
     let model: AppModel
 
     var body: some View {
-        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, collapsed: model.collapsedRows, drafts: model.chat.draftStates, appearance: model.appearance)
+        TaskOutlineView(model: model, tree: model.tree, trash: model.trash, selection: model.selection, collapsed: model.collapsedRows, drafts: model.chat.draftStates, working: model.chat.workingTasks, appearance: model.appearance)
             .background { if let sidebar { sidebar.ignoresSafeArea() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -210,7 +210,6 @@ private struct DetailView: View {
                 TaskHeader(model: model, item: item).id(item.id)
                 if let state = model.chat.draftStates[item.id] { DraftStatus(model: model, item: item, state: state) }
                 TaskDetailView(model: model, item: item).padding(.top, 10)
-                WorkspaceList(model: model, item: item)
                 Divider()
                 TaskActions(model: model, item: item)
             }
@@ -300,6 +299,22 @@ private struct TaskHeader: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            heading
+            WorkSummary(model: model, item: item)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 16)
+        .onAppear { title = item.title }
+        .onDisappear(perform: commit)
+        .onChange(of: isFocused) { if !isFocused { commit() } }
+        .onChange(of: item.title) { old, new in
+            // 入力の途中でなければ、ほかで変わったタイトルに合わせる。
+            if !isFocused || title == old { title = new }
+        }
+    }
+
+    private var heading: some View {
         HStack(spacing: 10) {
             let type = model.typeDefinition(item.type)
             Menu {
@@ -319,19 +334,6 @@ private struct TaskHeader: View {
                 .font(.title2.bold())
                 .focused($isFocused)
                 .onSubmit(commit)
-
-            if let state = item.waiting {
-                Label(state.label, systemImage: state.symbol).font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 16)
-        .onAppear { title = item.title }
-        .onDisappear(perform: commit)
-        .onChange(of: isFocused) { if !isFocused { commit() } }
-        .onChange(of: item.title) { old, new in
-            // 入力の途中でなければ、ほかで変わったタイトルに合わせる。
-            if !isFocused || title == old { title = new }
         }
     }
 
@@ -354,7 +356,7 @@ private struct TaskActions: View {
         ScrollView(.horizontal) {
             HStack {
                 if item.isDone {
-                    Button("完了を取り消す", systemImage: "arrow.uturn.backward") { model.reopen(item.id) }
+                    Button("Reopen", systemImage: "arrow.uturn.backward") { model.reopen(item.id) }.help("完了を取り消す")
                 } else if targets.isEmpty {
                     Button("Done", systemImage: "checkmark") { model.complete(item) }
                 } else {
@@ -368,35 +370,12 @@ private struct TaskActions: View {
                         .help("AIの質問に答えて、方針と完了条件を詰める")
                         .disabled(model.chat.unavailable != nil)
                 }
-                workspaceButtons
+                WorkActions(model: model, item: item)
             }
             .padding(12)
         }
         .scrollIndicators(.never)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var workspaceButtons: some View {
-        let chat = model.chat
-        if chat.cleaning.contains(item.id) {
-            ProgressView().controlSize(.small)
-            Text("片付け中").font(.callout).foregroundStyle(.secondary)
-        } else {
-            let tab = chat.workTab(of: item.id)
-            if !item.isDone {
-                Group {
-                    if tab == nil {
-                        Button("Start", systemImage: "play") { model.requestStart(item) }.help("専用の作業場を作り、AIに作業を依頼する")
-                    } else {
-                        Button("作業場を追加", systemImage: "plus") { model.requestStart(item) }.help("別のリポジトリでも、AIに作業を依頼する")
-                    }
-                }
-                .disabled(chat.unavailable != nil)
-            } else if tab != nil || chat.workspaces[item.id]?.contains(where: { $0.repository != nil }) == true {
-                Button("片付け", systemImage: "trash") { chat.clean(item.id) }
-                    .help("AIを止めてworktreeを消す。未コミットの変更があれば中止し、ブランチとフォルダは残す")
-            }
-        }
     }
 }
 

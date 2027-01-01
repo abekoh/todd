@@ -34,7 +34,7 @@ mise run install
 
 - **todd コマンド**: `~/.local/bin/todd` にリンクを作る。`~/.local/bin` にPATHを通しておく。
 - **Claude CodeとCodexのスキル**: どのフォルダで開いたAIにも、TODDのタスクの作成や整理を頼めるようにする。
-- **Claude CodeとCodexのhook**: 作業のAIが止まったときの通知に使う。Codexでは、登録したあとに `/hooks` を開いて信頼する。
+- **Claude CodeとCodexのhook**: 作業のAIの状態を受け取り、待ち状態の判定と会話の再開に使う。Codexでは、登録したあとに `/hooks` を開いて信頼する。
 - **.todd**: 作業場に置く目印を、Gitの対象から外す。
 
 CLIでの変更は、開いているアプリにすぐ反映される。
@@ -75,7 +75,7 @@ AIの端末は [herdr core](https://herdr.dev) の `hc` コマンドで動かす
 
 AIにはClaude CodeまたはCodexを使う。どちらもあらかじめインストールしてログインしておく。既定はClaude Codeで、`todd config set agent codex` で切り替えられる。
 
-Herdr.appを開くと、TODDが起動したAIがそこにも表示され、続きを操作できる。TODDの「Herdrで開く」でも開ける。Herdr.appでタブを閉じると、AIも終了する。
+Herdr.appを開くと、TODDが起動した作業のAIが表示され、続きを操作できる。TODDの「Open with Herdr」でも開ける。チャットはTODDにだけ表示する。Herdr.appでタブを閉じると、AIも終了する。
 
 `hc` を使う部分はプラグインになっていて、別のツールに替えられる。作り方は [プラグイン設計](docs/design/plugin.md#端末プラグイン) にある。追加したプラグインには、`todd plugin use <id>` で切り替える。
 
@@ -101,15 +101,15 @@ AIに守らせたいことは、データのフォルダの `instructions.md` �
 
 ## 作業
 
-作業は、チャットではなく、タスクごとの作業場で別のAIが行う。始めるには、タスクの詳細で「Start」を押すか、常駐チャットで頼む。リポジトリは[ghq](https://github.com/x-motemen/ghq)で管理しているものから選び、1つのタスクで複数を使える。
+作業は、チャットではなく、タスクごとの作業場で別のAIが行う。始めるには、タスクの詳細で「Start with Herdr」を押すか、常駐チャットで頼む。リポジトリは[ghq](https://github.com/x-motemen/ghq)で管理しているものから選び、1つのタスクで複数を使える。
 
-リポジトリを選ぶと、新しいブランチのworktreeを `~/worktrees/github.com/example/app/<ブランチ>` のような場所に作り、リポジトリごとに別のAIが作業する。選ばなければ、`~/workspaces/` にタスク用のフォルダを作る。AIの端末はHerdr.appで開く。確認や質問で止まるか、応答を終えると、macOSの通知が届き、ツリーではオーナー待ちになる。通知をクリックすると、その端末が開く。同じ作業場で自分で開いたAIからも届く。
+リポジトリを選ぶと、新しいブランチのworktreeを `~/worktrees/github.com/example/app/<ブランチ>` のような場所に作り、リポジトリごとに別のAIが作業する。選ばなければ、`~/workspaces/` にタスク用のフォルダを作る。AIの端末はHerdr.appで開く。確認や質問で止まるか、応答を終えると、ツリーではオーナー待ちになる。同じ作業場で自分で開いたAIも同じである。作業のAIについてはmacOSの通知を出さないので、必要ならHerdrの側で設定する。TODDが通知するのは、Grillや作成などのチャットのAIが止まったときである。
 
 「タスク」メニューの「リポジトリの索引を更新」を実行すると、各リポジトリの概要と利用技術を `~/todd/repositories.yaml` にまとめる。AIはこの索引を読んで、タスクの作業場を提案する。要約のために、READMEなどの抜粋を、非公開のリポジトリの分もClaudeに送る。
 
-AIの種類、モデル、effortは「Start」の画面で選べる。モデルとeffortを選ばなければ、Claude Codeの `settings.json` など、AI自身の設定に従う。
+AIの種類、モデル、effortは、Startの画面で選べる。モデルとeffortを選ばなければ、Claude Codeの `settings.json` など、AI自身の設定に従う。
 
-タスクを完了すると「片付け」ボタンが現れ、worktreeを削除できる。未コミットの変更があれば中止し、ブランチは残す。
+タスクを完了すると「Clean Up」ボタンが現れ、worktreeを削除できる。未コミットの変更があれば中止し、ブランチは残す。
 
 ## タイムライン
 
