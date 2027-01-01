@@ -183,13 +183,16 @@ public final class AppModel {
     }
 
     private func load() async {
+        // 読んでいる間に書き込みが終わった操作も重ね、書き込む前に読んだ内容で画面が戻らないようにする。
+        let unsaved = layoutChanges
         do {
             let (snapshot, problems, deleted) = try await service.perform { try $0.outlineSnapshot() }
             if deleted != deletedTasks { (deletedTasks, trash) = (deleted, TrashNode.tree(of: deleted)) }
             let tree = snapshot.tree()
             self.snapshot = snapshot
             var layout = snapshot.configuration.layout
-            for change in layoutChanges { change.apply(&layout) }
+            let added = layoutChanges.filter { change in !unsaved.contains { $0.id == change.id } }
+            for change in unsaved + added { change.apply(&layout) }
             if layout != self.layout { self.layout = layout }
             if tree != self.tree { self.tree = tree }
             if problems != self.problems { self.problems = problems }
@@ -226,10 +229,10 @@ public final class AppModel {
                 for change in applied { change(&configuration.layout) }
             }
         }
-        // 読み直すまで残し、書き込む前に読んだ内容で画面が戻らないようにする。
-        await refresh()
+        // 先に外し、書き込んだあとにほかのMacが変えた分を、読み直したときに打ち消さないようにする。
         let saved = Set(changes.map(\.id))
         layoutChanges.removeAll { saved.contains($0.id) }
+        await refresh()
     }
 
     /// ファイルを読み直し、作業のAIの状態も問い合わせる。
