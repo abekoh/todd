@@ -28,6 +28,8 @@ cp Resources/Ghostty-LICENSE "$app/Contents/Resources/"
 # 名前を変えたスキルなどが残らないように、写し直す。
 rm -rf "$app/Contents/Resources/skills"
 cp -R Resources/skills "$app/Contents/Resources/skills"
+rm -rf "$app/Contents/Resources/herdr"
+cp -R Resources/herdr "$app/Contents/Resources/herdr"
 rm -rf "$app/Contents/Resources/plugins"
 mkdir -p "$app/Contents/Resources/plugins"
 for plugin in gmail github hc; do

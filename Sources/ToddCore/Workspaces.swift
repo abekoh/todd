@@ -63,9 +63,23 @@ public struct Workspaces: Sendable {
 
     /// `.todd` が指すタスクに、その場所が作業場として記録されていれば返す。
     func confirmed(_ marker: WorkMarker, at folder: String) throws -> Workspace? {
-        try tasks.snapshot()[marker.task].flatMap { item in
-            local(item).first { $0.repository == marker.repository && LocalPath.canonical($0.path) == folder }
+        try tasks.snapshot()[marker.task].flatMap { matches(marker, at: folder, $0) }
+    }
+
+    private func matches(_ marker: WorkMarker, at folder: String, _ item: TaskItem) -> Workspace? {
+        local(item).first { $0.repository == marker.repository && LocalPath.canonical($0.path) == folder }
+    }
+
+    /// フォルダを含む作業場のタスク。`.todd` は誰でも置けるので、タスクの記録と合うものだけを返す。
+    public func owners(of folders: [String]) throws -> [String: TaskItem] {
+        let snapshot = try tasks.snapshot()
+        var result: [String: TaskItem] = [:]
+        for folder in folders {
+            guard let found = WorkMarker.find(from: folder), let item = snapshot[found.marker.task],
+                  matches(found.marker, at: found.folder, item) != nil else { continue }
+            result[folder] = item
         }
+        return result
     }
 
     private func make(_ task: String, repository: String?) throws -> (workspace: Workspace, notice: String?) {

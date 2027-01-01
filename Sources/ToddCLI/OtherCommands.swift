@@ -18,12 +18,17 @@ struct Select: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "TODDで選択中のタスクを変える")
 
     @Argument(help: "タスク") var task: String
+    @Flag(help: "TODDを前面に出す") var open = false
     @OptionGroup var output: OutputOptions
 
     func run() throws {
         let context = try Context()
         let item = try context.resolve(task, try context.store.snapshot())
-        try context.store.selectTask(item.id)
+        if open {
+            try AppBundle.open(context) { try context.store.selectTask(item.id) }
+        } else {
+            try context.store.selectTask(item.id)
+        }
         try context.write(item, output)
     }
 }

@@ -137,22 +137,28 @@ struct CompletionCommand: ParsableCommand {
 
         func run() throws {
             let context = try Context(), id = try context.openTask(task)
-            let bundle = Self.bundle
-            // アプリの外でビルドした `todd` からは、どのアプリを開くか決められない。
-            if bundle == nil { _ = try runningChats(context) }
-            try context.store.requestCompletion(id)
-            guard let bundle else { return }
-            // 裏にあるアプリが自分で前面に出ることは、macOSが断ることがあるので、開く操作として頼む。
-            let process = try Process.run(URL(filePath: "/usr/bin/open"), arguments: [bundle.path])
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw ToddError(.failed, "TODDを開けません: \(bundle.path)") }
+            try AppBundle.open(context) { try context.store.requestCompletion(id) }
         }
+    }
+}
 
-        /// この `todd` を同梱しているアプリ
-        private static var bundle: URL? {
-            let path = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0])).resolvingSymlinksInPath()
-            let bundle = path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            return bundle.pathExtension == "app" ? bundle : nil
-        }
+/// この `todd` を同梱しているアプリ
+enum AppBundle {
+    /// アプリへの頼みごとを記録してから、前面に出す。
+    static func open(_ context: Context, _ request: () throws -> Void) throws {
+        // アプリの外でビルドした `todd` からは、どのアプリを開くか決められない。
+        if url == nil { _ = try runningChats(context) }
+        try request()
+        guard let url else { return }
+        // 裏にあるアプリが自分で前面に出ることは、macOSが断ることがあるので、開く操作として頼む。
+        let process = try Process.run(URL(filePath: "/usr/bin/open"), arguments: [url.path])
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw ToddError(.failed, "TODDを開けません: \(url.path)") }
+    }
+
+    private static var url: URL? {
+        let path = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+        let bundle = path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return bundle.pathExtension == "app" ? bundle : nil
     }
 }

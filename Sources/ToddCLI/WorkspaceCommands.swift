@@ -5,7 +5,7 @@ import ToddCore
 struct WorkspaceCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "workspace", abstract: "タスクの作業場の操作",
-        subcommands: [List.self, Set.self, Unset.self, Start.self, Open.self, Finish.self, Clean.self]
+        subcommands: [List.self, Locate.self, Set.self, Unset.self, Start.self, Open.self, Finish.self, Clean.self]
     )
 
     struct List: ParsableCommand {
@@ -18,6 +18,23 @@ struct WorkspaceCommand: ParsableCommand {
             let items = try Context().workspaces.all().sorted { $0.key < $1.key }
                 .flatMap { task, workspaces in workspaces.map { Item(task: task, path: $0.path, repository: $0.repository) } }
             try output.write(items, text: items.map { "\($0.task.suffix(8))  \($0.path)" }.joined(separator: "\n"))
+        }
+    }
+
+    struct Locate: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "フォルダがどのタスクの作業場にあるかを調べる",
+            discussion: "上のフォルダへ \(Integrations.markerName) を探し、タスクの記録と合うものだけを返します。見つからないフォルダは出力しません。"
+        )
+        @Argument(help: "フォルダ。複数指定できる") var folders: [String]
+        @OptionGroup var output: OutputOptions
+
+        private struct Item: Encodable { let folder: String, task: String, title: String, done: Bool }
+
+        func run() throws {
+            let owners = try Context().workspaces.owners(of: folders)
+            let items = folders.compactMap { folder in owners[folder].map { Item(folder: folder, task: $0.id, title: $0.title, done: $0.isDone) } }
+            try output.write(items, text: items.map { "\($0.task.suffix(8))  \($0.title)  \($0.folder)" }.joined(separator: "\n"))
         }
     }
 

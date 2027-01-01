@@ -75,6 +75,8 @@ import Testing
         try hook("UserPromptSubmit", in: elsewhere)
         // `.todd` を写しても、タスクに記録のない場所では使わない。
         try FileManager.default.copyItem(atPath: path + "/.todd", toPath: elsewhere + "/.todd")
+        let owners = try runtime.workspaces.owners(of: [path, elsewhere, "/"])
+        #expect(owners[path]?.id == task && owners[elsewhere] == nil && owners["/"] == nil)
         try hook("UserPromptSubmit", in: elsewhere)
         // AIがさらに起動したAI
         try hook("UserPromptSubmit", in: path, process: AgentProcess(id: 1, startedAt: 0, isNested: true))

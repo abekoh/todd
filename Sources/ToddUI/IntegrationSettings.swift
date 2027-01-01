@@ -75,6 +75,13 @@ struct IntegrationSettings: View {
             } header: {
                 Text("Git")
             }
+            Section {
+                row(.herdr, "TODDのmod", "スペースからタスクを開くマークと、成果物の確認と完了のカードを加えます。")
+            } header: {
+                Text("Herdr.app")
+            } footer: {
+                Text("いまのレイアウトを複製して切り替えるので、Herdr.appを開いてから登録してください。解除すると、もとのレイアウトに戻ります。modは todd コマンドを使うので、両方を登録してください。")
+            }
             if let error = status.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
             }
