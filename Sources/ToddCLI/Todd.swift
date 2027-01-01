@@ -60,7 +60,7 @@ enum Main {
             Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self, Instructions.self,
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
-        if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self, TaskCommand.Deliverable.List.self, TaskCommand.Deliverable.Add.self, WorkspaceCommand.Finish.self] }
+        if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self, TaskCommand.Deliverable.List.self, TaskCommand.Deliverable.Add.self, WorkspaceCommand.Finish.self, PluginCommand.Check.self] }
         if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
         if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, TaskCommand.Link.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {

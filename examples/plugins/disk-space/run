@@ -1,0 +1,34 @@
+#!/bin/sh
+# ディスクの空き容量を、1日に1つの項目としてタイムラインに流す。
+set -eu
+
+request=$(cat)
+volume=$(printf '%s' "$request" | /usr/bin/jq -r '.settings.volume // "/"')
+# 前回の空き容量(KB)。初回はcursorがnullなので、空になる。
+previous=$(printf '%s' "$request" | /usr/bin/jq -r '.cursor.free // empty')
+
+if [ ! -d "$volume" ]; then
+    echo "ボリュームが見つかりません: $volume" >&2
+    exit 1
+fi
+# ファイルシステムの名前に空白が入ることがあるので、使用率の1つ前の列を読む。
+free=$(df -Pk -- "$volume" | awk 'NR == 2 { for (i = 2; i <= NF; i++) if ($i ~ /%$/) { print $(i - 1); exit } }')
+
+# 同じ日はexternalIdが同じなので、項目は増えずに新しい内容へ書き換わる。
+/usr/bin/jq -n \
+    --arg id "$volume $(date +%Y-%m-%d)" \
+    --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg volume "$volume" \
+    --argjson free "$free" \
+    --argjson previous "${previous:-null}" '
+    def gb: . / 1048576 * 10 | round / 10 | tostring + "GB";
+    {
+        items: [{
+            externalId: $id,
+            occurredAt: $now,
+            title: "\($volume) の空き容量は \($free | gb)",
+            summary: (if $previous then "前回は \($previous | gb)" else "初めての取得" end)
+        }],
+        cursor: { free: $free },
+        hasMore: false
+    }'

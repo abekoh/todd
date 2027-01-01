@@ -83,6 +83,7 @@
 | `todd instructions` | AI向けの指示。本文の書き方と、`instructions.md` の全文を出力する。AIのどのタブからも使える |
 | `todd hook [--agent claude\|codex]` | AIのhookから呼ばれる内部用のコマンド。`--agent` は、設定画面で登録したhookが付ける |
 | `todd plugin list` | プラグインの一覧、設定、最後のエラー |
+| `todd plugin check <フォルダ>` | 作ったプラグインを、取り込まずに1回動かして確かめる。直下に `plugin.yaml` がなければ、1階層下のものをすべて確かめる。何も保存しない。誤りがあれば終了コード1にする。Claude Codeのチャットからは確認し、Codexのチャットからは使えない |
 | `todd plugin enable\|disable <id>` | 有効にする、無効にする。すべてのMacに反映する。有効にするときは設定を見せて確認する。Codexのチャットからは有効にできない |
 | `todd plugin use <id>` | AIの端末を動かすプラグインを切り替える。止めるAIを見せて確認する。Claude Codeのチャットからは選ぶだけで、アプリが確認して切り替える。Codexのチャットからは使えない |
 | `todd plugin set <id> <key> [<value>]` | 設定を変える。値を省くと既定に戻す |

@@ -173,6 +173,10 @@ import Testing
 
         let asked = try #require((settings["permissions"] as? [String: [String]])?["ask"])
         #expect(Set(["Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]).isSubset(of: asked))
+        // 作業のAIには、プラグインの確認の実行を尋ねない。
+        #expect(asked.contains("Bash(todd plugin check:*)"))
+        let work = try chats.startWork("task", agent: .claude)
+        #expect(!AgentCommand(work, cli: cli, paths: paths).arguments[1].contains("plugin check"))
 
         tab.hasConversation = true
         arguments = AgentCommand(tab, cli: cli, paths: paths).arguments

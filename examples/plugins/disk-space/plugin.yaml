@@ -1,0 +1,13 @@
+id: disk-space
+name: ディスクの空き容量
+version: 0.1.0
+protocolVersion: 1
+icon: internaldrive
+executable: ./run
+requires: [jq]
+fetchInterval: 3600
+settings:
+  - key: volume
+    label: 調べるボリュームのパス
+    type: string
+    default: "/"

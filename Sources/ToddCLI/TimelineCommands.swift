@@ -189,7 +189,7 @@ struct TimelineCommand: ParsableCommand {
 struct PluginCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "plugin", abstract: "プラグインの操作",
-        subcommands: [List.self, Enable.self, Disable.self, Use.self, Set.self]
+        subcommands: [List.self, Check.self, Enable.self, Disable.self, Use.self, Set.self]
     )
 
     private struct Description: Encodable {
@@ -252,6 +252,47 @@ struct PluginCommand: ParsableCommand {
         func run() throws {
             let timeline = try Timeline()
             try PluginCommand.write(timeline, timeline.catalog.plugins, output)
+        }
+    }
+
+    struct Check: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "作ったプラグインを、取り込まずに1回動かして確かめる",
+            discussion: "フォルダの直下にplugin.yamlがなければ、1階層下のフォルダにあるプラグインをすべて確かめます。取得したものは保存しません。"
+        )
+        @Argument(help: "プラグインのフォルダか、プラグインのフォルダを並べたフォルダ") var folder: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            try Self.authorize()
+            let environment = ProcessInfo.processInfo.environment
+            let checks = try PluginCheck.sources(in: URL(filePath: (folder as NSString).expandingTildeInPath)).map { PluginCheck($0, environment: environment) }
+            try output.write(checks, text: checks.map(Self.text).joined(separator: "\n\n"))
+            let failures = checks.count { $0.error != nil }
+            if failures > 0 { throw ToddError(.failed, "\(checks.count)個のうち\(failures)個のプラグインに問題があります") }
+        }
+
+        /// 任意のプログラムを動かすので、確認なしで `todd` を実行できるチャットのCodexからは断る。
+        /// チャットのClaude Codeにはツールの許可で確認し、作業のAIは、自分の許可の設定に従う。
+        private static func authorize() throws {
+            guard let id = currentTab else { return }
+            let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
+            guard let tab, tab.kind == .work || tab.agent == .claude else {
+                throw ToddError(.invalidInput, "このAIからの操作では、オーナーの確認を挟めません。ターミナルで todd plugin check を実行するように、オーナーに頼んでください")
+            }
+        }
+
+        private static func text(_ check: PluginCheck) -> String {
+            var lines = [check.id.map { "\($0)  \(check.name ?? "") \(check.version ?? "") [\(check.kind == .terminal ? "端末用" : "タイムライン用")]" } ?? check.folder]
+            if let items = check.items { lines.append("  項目: \(items)件\(check.hasMore == true ? "(続きあり)" : "")、出来事: \(check.events ?? 0)件") }
+            if let terminals = check.terminals { lines.append("  端末: \(terminals)個(listだけを確かめた)") }
+            for item in check.samples {
+                lines.append("  - \(item.occurredAt.formatted(Date.ISO8601FormatStyle(timeZone: .current))) \(item.title)\(item.author.map { " - \($0)" } ?? "")")
+                lines += [item.url, item.summary.isEmpty ? nil : item.summary].compactMap(\.self).flatMap { $0.split(separator: "\n").map { "    \($0)" } }
+            }
+            lines += check.warnings.map { "  注意: \($0)" }
+            lines.append(check.error.map { "  エラー: \($0.replacing("\n", with: "\n    "))" } ?? "  問題なし")
+            return lines.joined(separator: "\n")
         }
     }
 
