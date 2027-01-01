@@ -3,7 +3,7 @@ import Foundation
 /// 同期フォルダに置く、AI向けの指示とスキル。
 public enum AssistantGuide {
     /// 内容を変えたら増やす。版の違うTODDを使うMacどうしで、書き換え合わないようにするために使う。
-    static let version = 16
+    static let version = 17
     private static let marker = "todd-managed:"
 
     /// 同梱するスキルの名前
@@ -93,6 +93,8 @@ public enum AssistantGuide {
         - 進めた作業は `todd task log` で1文にして書く。日時と、操作した場所は自動で付く。作成、移動、完了、作業の開始などはTODDが記録するので、書かない。
         - 固定項目とNoteの中で、`---` だけの行を使わない。次のNoteとの区切りになる。
         - 長い調査の結果や手順は、固定項目に詰め込まず、`todd task note set` で別のNoteにする。印と見出しは自動で付く。書き換えてよいのは `#ai-generated` のNoteだけで、オーナーのNoteは、頼まれたときだけ `--owner` を付けて書き換える。
+        - NoteはふだんMarkdownで書く。図は、言語を `mermaid` にしたコードブロックで書くと、画面に図として出る。
+        - 操作できる画面や、Markdownでは表せない配置が役立つときだけ、NoteをHTMLにする。本文を `<!DOCTYPE html>` で始めると、Note全体が1枚のページとして表示される。CSS、JavaScript、画像はページの中に含める。外部への通信は止められ、CDNのライブラリや外部の画像は読み込めない。リンクは `<a href>` で書く。HTMLの中でも、`---` だけの行は次のNoteとの区切りになる。
         - 本文の `../attachments/` で始まるリンクは、添付ファイルを指す。本文のファイル(`tasks/<ID>.md` か `daily/<日付>.md`)からの相対パスで、空白や括弧などはパーセントエンコードしてある。`todd task show` の `path` をもとに場所を求めて読む。
         - 確かめていないことを、事実として書かない。
         """

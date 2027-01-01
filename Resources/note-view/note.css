@@ -1,0 +1,60 @@
+/* 色は、TODDの配色に合わせて note.js が :root に設定する。 */
+:root {
+  color-scheme: light;
+  --code-keyword: #a626a4; --code-string: #3f7d2a; --code-number: #a35200; --code-comment: #7a7f87;
+  --code-title: #2f5fd0; --code-type: #96690a; --code-variable: #c0392b; --code-deletion: #b3261e;
+}
+:root[data-dark] {
+  color-scheme: dark;
+  --code-keyword: #d19af0; --code-string: #a5d68c; --code-number: #f0b27a; --code-comment: #8b919b;
+  --code-title: #86b4ff; --code-type: #ecd07c; --code-variable: #f59a94; --code-deletion: #ff9a93;
+}
+
+html { background: var(--background); color: var(--text); font: 14px/1.7 -apple-system, sans-serif; }
+body { margin: 0; }
+#note { box-sizing: border-box; max-width: 920px; margin: 0 auto; padding: 12px 16px 40px; overflow-wrap: anywhere; }
+#note > :first-child > :first-child { margin-top: 0; }
+
+h1, h2, h3, h4, h5, h6 { margin: 1.5em 0 0.5em; line-height: 1.35; }
+h1 { font-size: 1.5em; }
+h2 { font-size: 1.25em; padding-bottom: 0.2em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.1em; }
+h4, h5, h6 { font-size: 1em; }
+p, ul, ol, blockquote, pre, table, figure { margin: 0.7em 0; }
+ul, ol { padding-left: 1.7em; }
+li > ul, li > ol, li > p { margin: 0.2em 0; }
+li.task { list-style: none; }
+li.task > input, li.task > p > input { margin: 0 0.45em 0 -1.35em; vertical-align: -1px; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+blockquote { margin-left: 0; padding-left: 1em; border-left: 3px solid var(--border); color: var(--secondary); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 1.5em 0; }
+img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 4px; }
+.missing { color: var(--secondary); }
+
+code { font: 0.92em/1.5 ui-monospace, monospace; background: var(--field); border-radius: 4px; padding: 0.15em 0.35em; }
+pre { background: var(--field); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+pre code { background: none; padding: 0; overflow-wrap: normal; }
+
+/* 表だけを横に動かせるようにする。 */
+.table { overflow-x: auto; margin: 0.7em 0; }
+.table table { margin: 0; border-collapse: collapse; }
+th, td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; min-width: 3em; }
+th { background: var(--field); }
+
+.diagram { overflow-x: auto; text-align: center; margin: 0.7em 0; }
+.diagram svg { max-width: 100%; height: auto; }
+.diagram-error { border: 1px solid var(--attention); border-radius: 6px; padding: 8px 12px; margin: 0.7em 0; }
+.diagram-error > p { margin: 0 0 0.5em; color: var(--attention); white-space: pre-wrap; }
+.diagram-error > pre { margin: 0; }
+
+.hljs-keyword, .hljs-literal, .hljs-operator.hljs-word, .hljs-doctag, .hljs-meta .hljs-keyword { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-quote { color: var(--code-string); }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link, .hljs-meta { color: var(--code-number); }
+.hljs-comment { color: var(--code-comment); }
+.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--code-title); }
+.hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-attribute, .hljs-selector-tag { color: var(--code-type); }
+.hljs-variable, .hljs-template-variable, .hljs-attr, .hljs-params .hljs-variable, .hljs-tag { color: var(--code-variable); }
+.hljs-deletion { color: var(--code-deletion); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: bold; }

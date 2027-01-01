@@ -58,10 +58,16 @@ import Testing
                 try await Task.sleep(for: .milliseconds(20))
             }
         }
+        /// 比率を記憶しても、線が動くのは次に配置するときなので、次につかむ前に待つ。
+        func dividerIsAt(_ x: Double) -> Bool {
+            func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+            return views(window.contentView!).contains { $0 is NSScrollView && abs($0.convert($0.bounds, to: nil).minX - x) <= 1 }
+        }
         func ratio() -> Double { scratch.defaults.double(forKey: "taskDetailRatio") }
 
         try await drag(from: 500.5 + offset, to: 300.5 + offset)
         #expect(await eventually { abs(ratio() - 0.3) < 0.001 })
+        #expect(await eventually { dividerIsAt(301) })
         try await drag(from: 300.5 + offset, to: 950 + offset)
         #expect(await eventually { abs(ratio() - 0.8) < 0.001 })
 

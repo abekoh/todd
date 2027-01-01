@@ -272,7 +272,7 @@ public struct PluginCatalog: Sendable {
     fileprivate static var bundled: URL? { bundledResource("plugins") }
 
     /// アプリの `Contents/Resources` にあるフォルダ。アプリの外で動いていれば `nil`。
-    static func bundledResource(_ name: String) -> URL? {
+    public static func bundledResource(_ name: String) -> URL? {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         return contents.lastPathComponent == "Contents" ? contents.appending(path: "Resources/\(name)", directoryHint: .isDirectory) : nil
