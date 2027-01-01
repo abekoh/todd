@@ -70,19 +70,34 @@ extension AppModel {
     var startLabel: String { chat.openLabel == nil ? "Start" : "Start with \(chat.terminalTool?.name ?? "")" }
 }
 
-/// タスク名の下に、待ち状態と、AIの状態や止まった理由を1行で示す。
+/// タスク名の下に、待ち状態と、AIの状態や止まった理由を1行で示す。待ち状態は×で「なし」に変えられる。
 struct WorkSummary: View {
     let model: AppModel
     let item: TaskItem
+    private var isWorking: Bool { model.chat.workingTasks.contains(item.id) }
 
     var body: some View {
         let agents = model.workAgents(of: item)
+        let states = [model.isCandidate(item) ? "完了の候補" : nil, item.waiting?.label].compactMap { $0 }
         if item.waiting != nil || !agents.isEmpty {
             HStack(spacing: 6) {
                 symbol.frame(width: 16)
-                Text(([model.isCandidate(item) ? "完了の候補" : nil, item.waiting?.label].compactMap { $0 } + agents.map { describe($0, isOnly: agents.count == 1) }).joined(separator: " ・ "))
-                    .lineLimit(1).truncationMode(.tail).textSelection(.enabled)
-                    .help(agents.map { describe($0, isOnly: true) }.joined(separator: "\n"))
+                // 幅が足りないときは、×が隠れないように、AIの状態の側を省略する。
+                if !states.isEmpty {
+                    Text(states.joined(separator: " ・ ")).lineLimit(1).fixedSize().textSelection(.enabled)
+                }
+                if item.waiting.canClear(isWorking: isWorking) {
+                    Button("待ち状態を解除", systemImage: "xmark") { model.setWaiting(item.id, nil) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .imageScale(.small)
+                        .help("待ち状態を解除")
+                }
+                if !agents.isEmpty {
+                    Text((states.isEmpty ? "" : "・ ") + agents.map { describe($0, isOnly: agents.count == 1) }.joined(separator: " ・ "))
+                        .lineLimit(1).truncationMode(.tail).textSelection(.enabled)
+                        .help(agents.map { describe($0, isOnly: true) }.joined(separator: "\n"))
+                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -90,7 +105,7 @@ struct WorkSummary: View {
     }
 
     @ViewBuilder private var symbol: some View {
-        if model.chat.workingTasks.contains(item.id), item.waiting.showsProgress {
+        if item.waiting.showsProgress(isWorking: isWorking) {
             ProgressView().controlSize(.small).accessibilityLabel("作業中")
         } else if let waiting = item.waiting {
             Image(systemName: waiting.symbol)

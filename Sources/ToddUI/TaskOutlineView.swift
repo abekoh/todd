@@ -436,7 +436,10 @@ extension WaitingState {
 
 extension WaitingState? {
     /// AIが動いていれば、記号の代わりに進行中の表示を出すか。ほかの理由で待っているなら、そちらを優先する。
-    var showsProgress: Bool { self == nil || self == .ai }
+    func showsProgress(isWorking: Bool) -> Bool { isWorking && (self == nil || self == .ai) }
+
+    /// 見出しの×で「なし」に変えられるか。進行中の表示は「なし」にしても残るので、その間は出さない。
+    func canClear(isWorking: Bool) -> Bool { self != nil && !showsProgress(isWorking: isWorking) }
 }
 
 /// 種類のアイコン、名前、待ち状態のアイコンを並べた行
@@ -546,7 +549,7 @@ final class OutlineCell: NSTableCellView, ThemedCell {
         }
         // 手で付けただけのAI待ちと、ほかのMacで動くAIは、動いていることを確かめられないので、記号のままにする。
         let isBusy = if case .task(let item) = content {
-            drafts[item.id].map { $0 == .running } ?? (working.contains(item.id) && item.waiting.showsProgress)
+            drafts[item.id].map { $0 == .running } ?? item.waiting.showsProgress(isWorking: working.contains(item.id))
         } else { false }
         progress.isHidden = !isBusy
         if isBusy {

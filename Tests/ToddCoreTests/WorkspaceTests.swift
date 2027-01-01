@@ -308,6 +308,13 @@ import Testing
         try tasks.setWaiting(item.id, .others)
         try expect("done", .others)
         try expect("working", .ai)
+        try expect("done", .owner)
+        // 「なし」に変えた値も同じように保ち、次に止まったらまた知らせる。
+        try tasks.setWaiting(item.id, nil)
+        try expect("done", nil)
+        try expect("working", .ai)
+        try expect("done", .owner)
+        try expect("working", .ai)
         try expect(nil, live: false, .owner)
 
         try tasks.complete(item.id)
