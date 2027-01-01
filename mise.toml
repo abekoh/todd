@@ -27,6 +27,9 @@ run = "scripts/install.sh"
 description = "すべてのテストを実行する"
 run = '''
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+# シェルの設定によっては、自分で入れたhcが先に見つかるので、固定した版を先頭に置く。
+hc=$(mise where http:hc)
+export PATH="$hc:$PATH"
 scripts/build-ghostty.sh
 swift test
 '''
