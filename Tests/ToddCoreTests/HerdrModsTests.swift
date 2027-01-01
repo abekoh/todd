@@ -78,7 +78,7 @@ import Testing
         let spaces = try text("mods/todd-side/spaces.js"), main = try text("mods/todd-side/main.js")
         #expect(spaces.contains("new Marks(cx)") && spaces.contains("this.marks.mark(w, task, t)"))
         #expect(main == "openOverlay({ mod: \"todd-side\" }); svg(\"mods/todd-side/a.svg\"); svg(\"mods/workspace-chrome/b.svg\")")
-        #expect(exists("mods/todd-side/todd.js") && exists("mods/todd-side/marks.js") && exists("mods/todd-card/main.js") && exists("mods/todd-card/todd.svg"))
+        #expect(exists("mods/todd-side/todd.js") && exists("mods/todd-side/marks.js") && exists("mods/todd-side/check.svg") && exists("mods/todd-card/main.js") && exists("mods/todd-card/todd.svg"))
         #expect(!exists("mods/todd-side/patches.json") && !exists("mods/todd-side/gpui-kit.d.ts"))
 
         let layout = try OrderedJSON(Data(text("layouts/todd.json").utf8)), children = try #require(layout["children"]?.elements)
