@@ -60,6 +60,7 @@ final class ChatController {
     /// 設定のウィンドウを操作しているか
     @ObservationIgnored var isSettingsActive: () -> Bool = { false }
     @ObservationIgnored var timelineReference: (String) -> String? = { _ in nil }
+    @ObservationIgnored var taskReference: (String) -> String? = { _ in nil }
 
     @ObservationIgnored private let paths: ToddPaths
     @ObservationIgnored private let tasks: TaskStore
@@ -466,12 +467,18 @@ final class ChatController {
         terminals[id] = ChatTerminal(
             executable: executable, arguments: Array(agent.attach.dropFirst()), environment: runtime.environment, folder: paths.dataRoot,
             openLink: { [weak self] in self?.openLink($0) },
-            reference: { [weak self] in self?.timelineReference($0) },
+            reference: { [weak self] in self?.dropReference($0) },
             typed: { [weak self] in self?.typed(id) },
             resized: { [weak self] in self?.lastSize = $0 },
             // 接続が切れただけなら、次の問い合わせでつなぎ直す。AIが終わったかどうかも、そこで分かる。
             ended: { [weak self] in self?.detach(id) }
         )
+    }
+
+    /// 端末に落とされたものを、AIに伝える文字列にする。
+    func dropReference(_ pasteboard: NSPasteboard) -> String? {
+        pasteboard.string(forType: .toddTimeline).flatMap(timelineReference)
+            ?? pasteboard.string(forType: .toddTask).flatMap(taskReference)
     }
 
     private func detach(_ id: String) { terminals.removeValue(forKey: id)?.close() }

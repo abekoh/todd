@@ -177,6 +177,8 @@ import Testing
         // 件名に記号があっても、リンクは元の項目を指す。
         let tasks = try TaskStore(paths: paths)
         let task = try store.addTask(from: a, to: tasks)
+        #expect(try store.sources(of: task.id) == [a.id])
+        #expect(try store.sources(of: "ほかのタスク").isEmpty)
         #expect(try store.resolve(a.id).task == task.id)
         let links = try tasks.body(of: task.id).referenceLinks
         #expect(links.map(\.url?.absoluteString) == ["https://example.com/a"] && links.map(\.title) == [a.title])

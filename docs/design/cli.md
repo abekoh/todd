@@ -57,7 +57,7 @@
 | `todd daily attach <file>... [--date DATE]` | Daily Noteへの添付。日付の既定は今日。出力は `task attach` と同じ |
 | `todd timeline list [--plugin P] [--favorite] [--limit N]` | タイムラインの一覧。既定は100件まで。`--plugin todd` で各タスクのLogsから取り込んだ項目に絞る |
 | `todd timeline show\|favorite\|unfavorite <item>` | 項目の操作 |
-| `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに書かせるには、続けて `todd draft start` を使う |
+| `todd timeline task <item> [--title T]` | 件名とリンクの入ったタスクをDraftに作る。AIに下書きさせるには、続けて `todd draft start` を使う |
 | `todd timeline fetch [--plugin P]` | すぐに取得する |
 | `todd workspace list` | このMacにある作業場の一覧 |
 | `todd workspace locate <folder>...` | フォルダがどのタスクの作業場にあるか。タスクの記録と合わないものは出力しない |
@@ -75,8 +75,8 @@
 | `todd grill start <task> [--prompt-file F] [--agent claude\|codex] [--model M] [--effort E]` | Grillの開始。`F` には追加の依頼を書く |
 | `todd grill read <task> --repository R...` | GrillのAIが、ghqで管理しているリポジトリを読めるようにする。TODDのタブでは、質問中のGrillからだけ使える。TODDの外では、場所を返すだけになる |
 | `todd grill finish <task>` | Grillの終了宣言。TODDの外では、Logsに書くだけになる |
-| `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
-| `todd draft finish <task>` | 内容作成の終了宣言。TODDの外では、Logsに書くだけになる |
+| `todd draft start <task> [--prompt-file F]` | AIによる下書きの開始。タイトル、種類、リポジトリ、Linksを整えさせ、本文は書かせない。依頼を省くと、前回の依頼を使う |
+| `todd draft finish <task>` | 下書きか内容作成の終了宣言。TODDの外では、Logsに書くだけになる |
 | `todd chat list` | チャットタブの一覧 |
 | `todd chat new [--agent claude\|codex]` | 手動のタブを開く |
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |

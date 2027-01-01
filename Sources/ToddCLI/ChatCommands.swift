@@ -101,11 +101,11 @@ struct GrillCommand: ParsableCommand {
 
 struct DraftCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "draft", abstract: "AIによる内容作成の開始と終了宣言", subcommands: [Start.self, Finish.self]
+        commandName: "draft", abstract: "AIによる下書きの開始と終了宣言", subcommands: [Start.self, Finish.self]
     )
 
     struct Start: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "タスクの内容をAIに書かせる")
+        static let configuration = CommandConfiguration(abstract: "タスクの題名、種類、リポジトリ、LinksをAIに整えさせる。本文は書かせない")
         @Argument(help: "タスク") var task: String
         @Option(help: "依頼を書いたファイル。- なら標準入力。省略すると、前回の依頼を使う") var promptFile: String?
         @OptionGroup var output: OutputOptions
@@ -121,14 +121,15 @@ struct DraftCommand: ParsableCommand {
     }
 
     struct Finish: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "作成の終わりを宣言する。内容を書いたAIが使う。TODDの外では、Logsに書くだけになる")
+        static let configuration = CommandConfiguration(abstract: "作成の終わりを宣言する。下書きか、内容を書いたAIが使う。TODDの外では、Logsに書くだけになる")
         @Argument(help: "タスク") var task: String
 
         func run() throws {
             let context = try Context()
             let id = try context.id(task)
             if let currentTab { try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: id) }
-            try context.store.addLog(id, from: "TODD", "AIが内容を書いた")
+            // TODDのタブで動くのは下書きのAIだけで、本文は書かない。
+            try context.store.addLog(id, from: "TODD", currentTab == nil ? "AIが内容を書いた" : "AIが下書きした")
         }
     }
 }

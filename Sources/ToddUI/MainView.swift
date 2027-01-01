@@ -359,7 +359,7 @@ private struct TaskActions: View {
                     }
                 }
                 if !item.isDone {
-                    Button("Grill", systemImage: "questionmark.bubble") { model.requestGrill(item) }
+                    Button("Grill", systemImage: "flame") { model.requestGrill(item) }
                         .help("AIの質問に答えて、方針と完了条件を詰める")
                         .disabled(model.chat.unavailable != nil)
                 }
@@ -377,7 +377,6 @@ private struct NewTaskSheet: View {
     let model: AppModel
     let request: NewTaskRequest
     @State private var title = ""
-    @State private var prompt = ""
     @State private var options = AgentOptions()
     @Environment(\.dismiss) private var dismiss
 
@@ -390,16 +389,15 @@ private struct NewTaskSheet: View {
             } else if let entry = request.entry, let url = entry.url {
                 Label(url, systemImage: "link").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            TextField("タイトル(任意)", text: $title).onSubmit { if canCreate { create() } }
-            TextField(request.entry == nil ? "Prompt(任意)。書くと、AIがタスクの内容を作ります" : "Prompt(任意)。AIが項目をもとにタスクの内容を作ります", text: $prompt, axis: .vertical)
-                .lineLimit(4...10)
-                .disabled(isChatUnavailable)
+            TextField(request.entry == nil ? "タイトル" : "タイトル(任意)", text: $title).onSubmit { if canCreate { create() } }
             AgentPickers(
                 options: $options,
-                standard: "「既定」では、GrillはClaude Codeの settings.json に従い、AIでの作成は\(AgentCommand.defaultModel.capitalized)の\(AgentCommand.defaultEffort)を使います。"
+                standard: request.entry == nil
+                    ? "Grillで使います。「既定」では、Claude Codeの settings.json に従います。"
+                    : "「既定」では、GrillはClaude Codeの settings.json に従い、AIでの作成は\(AgentCommand.defaultModel.capitalized)の\(AgentCommand.defaultEffort)を使います。"
             ).disabled(isChatUnavailable)
             HStack {
-                Button("Grill", systemImage: "questionmark.bubble") { add(.grill) }
+                Button("Grill", systemImage: "flame") { add(.grill) }
                     .help("タスクを作り、AIの質問に答えて内容を詰める")
                     .disabled(isChatUnavailable)
                 Spacer()
@@ -417,14 +415,13 @@ private struct NewTaskSheet: View {
         if let parent = request.parent { return "「\(parent.title)」のサブタスクを追加" }
         return request.entry == nil ? "タスクを追加" : "タイムライン項目からタスクを追加"
     }
-    /// タイムライン項目からは、Promptがなくても、AIが項目をもとに内容を書く。
-    private var usesAI: Bool { !isBlank(prompt) || (request.entry != nil && !isChatUnavailable) }
-    private var canCreate: Bool { !isBlank(title) || !isBlank(prompt) || request.entry != nil }
-    private func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+    /// タイムライン項目からは、AIが項目をもとに題名などを整える。
+    private var usesAI: Bool { request.entry != nil && !isChatUnavailable }
+    private var canCreate: Bool { !title.allSatisfy(\.isWhitespace) || request.entry != nil }
     private func create() { add(usesAI ? .draft : .none) }
 
     private func add(_ assist: AppModel.Assist) {
-        model.addTask(title: title, parent: request.parent?.id, from: request.entry, request: prompt, assist: assist, options: options)
+        model.addTask(title: title, parent: request.parent?.id, from: request.entry, assist: assist, options: options)
         dismiss()
     }
 }

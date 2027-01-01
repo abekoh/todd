@@ -104,6 +104,9 @@ public struct ChatRuntime: Sendable {
             }
         }
         let folder = workspace?.path ?? tasks.paths.dataRoot.path
+        // 調べられなくても、AIは起動する。
+        let sources = [.draft, .grill].contains(tab.kind)
+            ? tab.task.flatMap { task in try? TimelineStore(paths: tasks.paths).sources(of: task) } ?? [] : []
         // Codexは、信頼したフォルダの .codex に書かれたコマンドを実行する。同期フォルダには別の端末からも書き込める。
         if tab.agent == .codex, workspace?.repository == nil,
            FileManager.default.fileExists(atPath: URL(filePath: folder).appending(path: ".codex").path) {
@@ -115,7 +118,7 @@ public struct ChatRuntime: Sendable {
         try begin()
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added, sources: sources).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))

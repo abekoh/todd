@@ -215,14 +215,14 @@ extension Scratch {
     @Test func draftClosesOnSuccessAndStaysOnFailure() async throws {
         await model.start()
         defer { chat.stop() }
-        model.addTask(title: "", parent: nil, request: "仕様を調べる\n詳しく", assist: .draft)
-        #expect(await eventually { model.selectedTask?.title == "仕様を調べる" })
+        model.addTask(title: "", parent: nil, assist: .draft)
+        #expect(await eventually { model.selectedTask?.title == "新しいタスク" })
         #expect(await eventually { starts().contains { $0.contains("todd-draft") } && tab(.draft) == nil })
         #expect(chat.selectedTab?.kind == .resident)
 
-        model.addTask(title: "二つ目", parent: nil, request: "失敗", assist: .draft)
+        let task = try scratch.store.add(title: "二つ目").id
+        chat.startDraft(task, agent: .claude, request: "失敗")
         #expect(await eventually { chat.draftStates.values.first == .failed })
-        let task = try #require(model.selectedTask?.id)
         #expect(chat.draftStates[task] == .failed)
         // やり直すと、前回の依頼がもう一度渡る。
         let failed = try #require(tab(.draft)?.id)
@@ -233,7 +233,7 @@ extension Scratch {
     @Test func showsWhenTheAgentAsksBeforeStarting() async throws {
         await model.start()
         defer { chat.stop() }
-        model.addTask(title: "確認", parent: nil, request: "信頼", assist: .draft)
+        chat.startDraft(try scratch.store.add(title: "確認").id, agent: .claude, request: "信頼")
         #expect(await eventually { tab(.draft).map(chat.isWaitingToStart) == true })
         #expect(chat.selectedTab.map(chat.isWaitingToStart) == false)
         try type("yes", .draft)
@@ -569,7 +569,7 @@ extension Scratch {
         #expect(await eventually { tab(.work) == nil })
 
         // 書き終えた作成のタブは、見ている間も閉じられる。
-        model.addTask(title: "書く", parent: nil, request: "信頼", assist: .draft)
+        chat.startDraft(try scratch.store.add(title: "書く").id, agent: .claude, request: "信頼")
         #expect(await eventually { tab(.draft).map { chat.agents[$0.id] != nil } == true })
         chat.select(try #require(tab(.draft)?.id))
         try type("yes", .draft)

@@ -10,7 +10,7 @@ final class ChatTerminal {
 
     init(
         executable: String, arguments: [String], environment: [String: String], folder: URL,
-        openLink: @escaping (URL) -> Void, reference: @escaping (String) -> String?, typed: @escaping () -> Void,
+        openLink: @escaping (URL) -> Void, reference: @escaping (NSPasteboard) -> String?, typed: @escaping () -> Void,
         resized: @escaping (TerminalSize) -> Void, ended: @escaping () -> Void
     ) {
         view.openLink = openLink
@@ -39,7 +39,7 @@ final class ChatTerminalView: NSView {
     private(set) var surface: ghostty_surface_t?
     private var id: Int?
     var openLink: (URL) -> Void = { _ in }
-    fileprivate var reference: (String) -> String? = { _ in nil }
+    fileprivate var reference: (NSPasteboard) -> String? = { _ in nil }
     var typed: () -> Void = {}
     fileprivate var resized: (TerminalSize) -> Void = { _ in }
     fileprivate var ended: (() -> Void)?
@@ -52,7 +52,7 @@ final class ChatTerminalView: NSView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.toddTimeline])
+        registerForDraggedTypes([.toddTimeline, .toddTask])
         setAccessibilityLabel("チャット")
     }
 
@@ -158,12 +158,11 @@ final class ChatTerminalView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.string(forType: .toddTimeline) == nil ? [] : .copy
+        reference(sender.draggingPasteboard) == nil ? [] : .copy
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let surface, let id = sender.draggingPasteboard.string(forType: .toddTimeline),
-              let text = reference(id) else { return false }
+        guard let surface, let text = reference(sender.draggingPasteboard) else { return false }
         let input = text + " "
         ghostty_surface_text(surface, input, UInt(input.utf8.count))
         window?.makeFirstResponder(self)
