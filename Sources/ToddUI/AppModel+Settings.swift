@@ -25,6 +25,13 @@ extension AppModel {
         run { try $0.moveGroup(id, before: target) }
     }
 
+    /// タイムラインのタブをドラッグで並べ替えた結果を、すべてのMacで使うように保存する。
+    func moveTimelineTab(_ id: String, to target: String) {
+        let shown = timeline.defaultTabs
+        guard id != target, shown.contains(id), shown.contains(target) else { return }
+        configure { $0.moveTimelineTab(id, to: target, shown: shown) }
+    }
+
     func saveType(_ type: TypeDefinition, isNew: Bool) { run { try isNew ? $0.addType(type) : $0.updateType(type) } }
     func deleteType(_ id: String) { run { try $0.deleteType(id) } }
 

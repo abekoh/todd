@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ToddCore
+import UniformTypeIdentifiers
 
 extension TimelineEntry {
     static let taskSymbol = "checkmark.square"
@@ -8,6 +9,15 @@ extension TimelineEntry {
 
 extension NSPasteboard.PasteboardType {
     static let toddTimeline = NSPasteboard.PasteboardType("dev.todd.timeline")
+}
+
+/// 並べ替えるためにドラッグしているタブ。タイムライン項目や文字列のドロップ先が受け取らないように、専用の型にする。
+struct TimelineTabDrag: Codable, Transferable {
+    let id: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "dev.todd.timeline-tab"))
+    }
 }
 
 struct TimelineView: View {
@@ -54,10 +64,15 @@ struct TimelineView: View {
                 HStack(spacing: 2) {
                     tab(.all, "All") { Text("All") }
                     tab(.favorites, "お気に入り") { Image(systemName: "star.fill") }
-                    if timeline.showToddEvents {
-                        tab(.plugin("todd"), "TODD") { Image(systemName: TimelineEntry.taskSymbol) }
+                    ForEach(timeline.tabs, id: \.self) { id in
+                        movableTab(id)
+                            .draggable(TimelineTabDrag(id: id))
+                            .dropDestination(for: TimelineTabDrag.self) { items, _ in
+                                guard let source = items.first?.id, source != id else { return false }
+                                model.moveTimelineTab(source, to: id)
+                                return true
+                            }
                     }
-                    ForEach(timeline.enabledPlugins) { plugin in tab(.plugin(plugin.id), plugin.name) { PluginIcon(plugin: plugin) } }
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -72,6 +87,15 @@ struct TimelineView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
         .frame(height: 40)
+    }
+
+    /// TODDかプラグインのタブ
+    @ViewBuilder private func movableTab(_ id: String) -> some View {
+        if let plugin = timeline.enabledPlugins.first(where: { $0.id == id }) {
+            tab(.plugin(id), plugin.name) { PluginIcon(plugin: plugin) }
+        } else {
+            tab(.plugin(id), "TODD") { Image(systemName: TimelineEntry.taskSymbol) }
+        }
     }
 
     private func tab(_ filter: TimelineFilter, _ name: String, @ViewBuilder label: () -> some View) -> some View {

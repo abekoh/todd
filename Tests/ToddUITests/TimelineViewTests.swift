@@ -140,6 +140,31 @@ import Testing
         #expect(timeline.visible.contains { $0.id == event.id })
     }
 
+    @Test func reordersTabsAndKeepsHiddenOnes() async throws {
+        await model.start()
+        defer { timeline.stop() }
+        let tasks = scratch.store
+        model.enable(try #require(timeline.catalog["sample"]), true)
+        #expect(await eventually { timeline.tabs == ["todd", "sample"] })
+        model.moveTimelineTab("sample", to: "todd")
+        #expect(await eventually { timeline.tabs == ["sample", "todd"] })
+        // あとから有効にしたものは末尾に足す。
+        model.enable(try #require(timeline.catalog["other"]), true)
+        #expect(await eventually { timeline.tabs == ["sample", "todd", "other"] })
+        model.moveTimelineTab("sample", to: "other")
+        #expect(await eventually { timeline.tabs == ["todd", "other", "sample"] })
+        // 無効にしたプラグインと非表示のTODDは、戻したときに同じ位置に出る。
+        try tasks.enablePlugin("other", false)
+        try tasks.updateConfiguration { $0.showToddEvents = false }
+        await model.refresh()
+        #expect(timeline.tabs == ["sample"])
+        try tasks.enablePlugin("other", true)
+        try tasks.updateConfiguration { $0.showToddEvents = true }
+        await model.refresh()
+        #expect(timeline.tabs == ["todd", "other", "sample"])
+        #expect(try tasks.configuration().timelineTabs == ["todd", "other", "sample"])
+    }
+
     @Test func fetchesAfterThePluginIsEnabled() async throws {
         let first = try await startWithEntries()
         defer { timeline.stop() }
