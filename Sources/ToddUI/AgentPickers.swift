@@ -15,6 +15,7 @@ struct AgentPickers: View {
     @Binding var options: AgentOptions
     /// Claude Codeでの「既定」の説明
     var standard = "「既定」では、Claude Codeの settings.json に従います。"
+    @State private var codexModels: [CodexModel] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -28,16 +29,36 @@ struct AgentPickers: View {
                         Divider()
                         ForEach(["haiku", "sonnet", "opus", "fable"], id: \.self) { Text($0.capitalized).tag(Optional($0)) }
                     }
-                    Picker("effort", selection: $options.effort) {
+                    effortPicker(AgentCommand.efforts)
+                } else {
+                    Picker("モデル", selection: $options.model) {
                         Text("既定").tag(String?.none)
                         Divider()
-                        ForEach(AgentCommand.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                        ForEach(codexModels) { Text($0.name).tag(Optional($0.slug)) }
                     }
+                    effortPicker(CodexModel.efforts(of: options.model, in: codexModels))
                 }
             }
             .fixedSize()
-            Text(options.agent == .claude ? standard : "モデルとeffortは、Codexの設定に従います。")
+            Text(options.agent == .claude ? standard : "「既定」では、Codexの設定に従います。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: options.model) {
+            guard options.agent == .codex, let effort = options.effort else { return }
+            if !CodexModel.efforts(of: options.model, in: codexModels).contains(effort) { options.effort = nil }
+        }
+        .task(id: options.agent) {
+            guard options.agent == .codex, codexModels.isEmpty else { return }
+            let environment = await AgentEnvironment.shared.value
+            codexModels = await Task.detached { CodexModel.load(environment: environment) }.value
+        }
+    }
+
+    private func effortPicker(_ efforts: [String]) -> some View {
+        Picker("effort", selection: $options.effort) {
+            Text("既定").tag(String?.none)
+            Divider()
+            ForEach(efforts, id: \.self) { Text($0).tag(Optional($0)) }
         }
     }
 }

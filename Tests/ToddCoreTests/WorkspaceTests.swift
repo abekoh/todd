@@ -379,6 +379,8 @@ import Testing
         #expect(arguments(tab)[2...5] == ["--model", "opus", "--effort", "high"])
         #expect(throws: ToddError.self) { try chats.startWork("b", agent: .claude, model: "--x") }
         #expect(throws: ToddError.self) { try chats.startWork("b", agent: .claude, effort: "none") }
+        #expect(throws: ToddError.self) { try chats.startWork("b", agent: .claude, effort: "ultra") }
+        #expect(throws: ToddError.self) { try chats.startWork("b", agent: .codex, effort: "Ultra!") }
         tab.model = "--dangerously-skip-permissions"
         #expect(!arguments(tab).contains("--model") && !arguments(tab).contains("--effort"))
         // 選ばなければ、Claude Codeの設定に従う。
@@ -407,6 +409,9 @@ import Testing
         let codex = try chats.startWork("c", agent: .codex, model: "gpt-5", effort: "high")
         #expect(arguments(codex).starts(with: ["--no-daemon"]) && !arguments(codex).contains("--add-dir"))
         #expect(arguments(codex).contains(#"model_reasoning_effort="high""#))
+        // Claude Codeにはないeffortでも、モデルと一緒に渡る。
+        let ultra = try chats.startWork("d", agent: .codex, model: "gpt-6-sol", effort: "ultra")
+        #expect(arguments(ultra).contains("gpt-6-sol") && arguments(ultra).contains(#"model_reasoning_effort="ultra""#))
         // 作成をやり直すときは、同じAIならモデルも引き継ぐ。
         var draft = try chats.startDraft("d", agent: .claude, model: "opus", request: "書く")
         try chats.processEnded(draft.id)

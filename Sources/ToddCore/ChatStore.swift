@@ -179,7 +179,7 @@ public final class ChatStore: Sendable {
     /// Grillを始める。同じタスクのGrillが開いていれば、それを前面に出す。
     @discardableResult
     public func startGrill(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
-        try AgentCommand.validate(model: model, effort: effort)
+        try AgentCommand.validate(agent, model: model, effort: effort)
         return try write { db in
             if var tab = try find(.grill, task, db), tab.isOngoingGrill {
                 tab.wantsFocus = true
@@ -193,7 +193,7 @@ public final class ChatStore: Sendable {
     /// AIに内容を書かせる。失敗した作成があれば、同じ依頼でやり直す。モデルとeffortも、AIが同じなら引き継ぐ。
     @discardableResult
     public func startDraft(_ task: String, agent: ChatAgent, model: String? = nil, effort: String? = nil, request: String? = nil) throws -> ChatTab {
-        try AgentCommand.validate(model: model, effort: effort)
+        try AgentCommand.validate(agent, model: model, effort: effort)
         return try write { db in
             var (request, model, effort) = (request, model, effort)
             if var old = try find(.draft, task, db) {
@@ -212,7 +212,7 @@ public final class ChatStore: Sendable {
     /// タスクの作業を始める。AIは作業場ごとに1つとし、すでにあれば、それを前面に出す。
     @discardableResult
     public func startWork(_ task: String, repository: String? = nil, agent: ChatAgent, model: String? = nil, effort: String? = nil, focus: Bool = true) throws -> ChatTab {
-        try AgentCommand.validate(model: model, effort: effort)
+        try AgentCommand.validate(agent, model: model, effort: effort)
         return try write { db in
             if var tab = try find(.work, task, repository: repository, db) {
                 tab.wantsFocus = tab.wantsFocus || focus
