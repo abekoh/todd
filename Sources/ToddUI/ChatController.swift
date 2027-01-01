@@ -223,7 +223,7 @@ final class ChatController {
         if pending != pendingTerminal { pendingTerminal = pending }
         if let following = switchRequest?.following, following != pending { switchRequest = nil }
         guard let pending else { return declined = nil }
-        if switchRequest == nil { await follow(pending, asking: pending != declined) }
+        if switchRequest == nil { await follow(pending) }
     }
 
     private func reconnect() async {
@@ -234,14 +234,15 @@ final class ChatController {
     }
 
     /// `config.yaml` に合わせて切り替える。動いているAIがあれば、止めてよいかを確かめる。
-    private func follow(_ next: TerminalSelection.Choice, asking: Bool) async {
+    private func follow(_ next: TerminalSelection.Choice) async {
         guard let environment, launching.isEmpty else { return }
         let runtime = ChatRuntime(tasks: tasks, chats: store, cli: cli, environment: environment), changes = changes
         let running = try? await background { try runtime.runningNames() }
         // 問い合わせている間にAIを起動していたら、次の同期で調べ直す。
         guard switchRequest == nil, pendingTerminal == next, launching.isEmpty, changes == self.changes else { return }
         let request = request(next.plugin, following: next, running: running, isFromSettings: isSettingsActive())
-        if running == [] { await perform(request) } else if asking { switchRequest = request }
+        // 同期は重なって動くので、問い合わせている間に見送られていないかを、ここで確かめる。
+        if running == [] { await perform(request) } else if next != declined { switchRequest = request }
     }
 
     private func request(_ id: String, following: TerminalSelection.Choice?, running: [String]?, isFromSettings: Bool) -> SwitchRequest {

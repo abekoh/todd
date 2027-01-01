@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    # macOS 27が必要。macos-latestはmacOS 26なので使えない。
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gitleaksで全履歴を調べる。
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        with:
+          version: 2026.12.23
+
+      # hcがないとチャットのテストが飛ばされるので、ここで止める。
+      - name: Check tools
+        run: |
+          mise exec -- hc --version
+          echo "XCODE_KEY=$(xcodebuild -version | tr -s ' \n' '-')" >> "$GITHUB_ENV"
+
+      - name: Lint
+        run: mise run lint
+
+      - name: Install Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Restore GhosttyKit
+        id: ghostty
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/todd/ghostty
+          key: ghostty-${{ runner.arch }}-${{ env.XCODE_KEY }}-${{ hashFiles('scripts/build-ghostty.sh') }}
+
+      - name: Build GhosttyKit
+        run: mise exec -- scripts/build-ghostty.sh
+
+      # あとのテストが失敗しても残るように、ビルドの直後に保存する。
+      - name: Save GhosttyKit
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/todd/ghostty
+          key: ${{ steps.ghostty.outputs.cache-primary-key }}
+
+      - name: Build
+        run: mise run build debug
+
+      - name: Test
+        run: mise run test

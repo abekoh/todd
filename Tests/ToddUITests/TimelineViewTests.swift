@@ -54,16 +54,18 @@ import Testing
         await model.refresh()
         let event = try #require(timeline.visible.first)
         let terminal = ChatTerminal(
-            executable: "/bin/cat", arguments: [], environment: [:], folder: scratch.store.paths.dataRoot,
+            executable: "/bin/sh", arguments: ["-c", "echo ready; exec cat"], environment: [:], folder: scratch.store.paths.dataRoot,
             openLink: { _ in }, reference: model.chat.timelineReference, typed: {}, resized: { _ in }, ended: {}
         )
         defer { terminal.close() }
         let view = terminal.view
         let drag = FakeDrag(files: [], at: .zero, in: view)
         drag.draggingPasteboard.setString(event.id, forType: .toddTimeline)
+        // loginの起動メッセージが入力の途中に混ざらないように、catが動くまで待つ。
+        #expect(await eventually { view.screenText()?.contains("ready") == true })
         #expect(view.draggingEntered(drag) == .copy)
         #expect(view.performDragOperation(drag))
-        // loginの起動メッセージを除く。改行を送るとcatが同じ文字列をもう一度出力する。
+        // 改行を送るとcatが同じ文字列をもう一度出力する。
         let input = "TODDのタイムライン項目 \(event.id)"
         #expect(await eventually { view.screenText()?.contains(input) == true })
         view.insertText("続き", replacementRange: NSRange(location: NSNotFound, length: 0))
