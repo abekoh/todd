@@ -72,7 +72,7 @@ extension Scratch {
             hook() {
                 printf '{"hook_event_name":"%s","session_id":"s"}' "$1" | todd hook
                 [ -f '\(root.path)/reports' ] || return 0
-                case "$1" in SessionStart|Stop) printf '\\033]7501;state=idle\\007' ;; UserPromptSubmit) printf '\\033]7501;state=working\\007' ;; esac
+                case "$1" in SessionStart) printf '\\033]7501;state=idle\\007' ;; Stop) printf '\\033]7501;state=done\\007' ;; UserPromptSubmit) printf '\\033]7501;state=working\\007' ;; esac
             }
             # 指示文は長いので記録しない。
             line="start $PWD"; skip=
