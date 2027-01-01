@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # PRでは、前の実行を取り消す。mainでは、マージごとにリリースするので、コミットごとに分けて取り消さない。
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -18,6 +19,8 @@ jobs:
     # macOS 27が必要。macos-latestはmacOS 26なので使えない。
     runs-on: xcode-27
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
@@ -66,3 +69,83 @@ jobs:
 
       - name: Test
         run: mise run test
+
+      # 版は、マージした日(日本時間)にする。再実行しても変わらない。
+      - name: Decide version
+        id: version
+        if: github.event_name == 'push'
+        run: echo "version=$(TZ=Asia/Tokyo git show -s --format=%cd --date=format-local:%Y.%-m.%-d HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build dmg
+        if: github.event_name == 'push'
+        env:
+          TODD_VERSION: ${{ steps.version.outputs.version }}
+          TODD_BUILD: ${{ github.run_number }}
+        run: mise run dmg
+
+      - name: Upload dmg
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dmg
+          path: .build/TODD.dmg
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  release:
+    name: release
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.test.outputs.version }}
+      RUN_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dmg
+
+      - name: Create release
+        run: |
+          tag="v$VERSION-$RUN_NUMBER"
+
+          # 再実行のときは、前に作ったものを消して作り直す。タグは同じコミットを指すので残す。
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes
+          fi
+
+          # PRの一覧は、1つ前の実行番号のリリースから数える。
+          previous=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '
+            [.[].tagName | select(test("^v[0-9.]+-[0-9]+$")) | {tag: ., run: (split("-")[1] | tonumber)}
+              | select(.run < (env.RUN_NUMBER | tonumber))] | max_by(.run) | .tag // ""')
+
+          cat > notes.md <<'EOF'
+          ## インストール
+
+          Apple Silicon搭載のMacと、macOS 27以降が必要です。
+
+          1. `TODD.dmg` をダウンロードして開き、TODDをApplicationsに入れます。
+          2. TODDを開きます。公証していないため、初回は警告が出て開けません。
+          3. システム設定の「プライバシーとセキュリティ」で「このまま開く」を押します。
+          EOF
+
+          gh release create "$tag" TODD.dmg \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
+            --notes-file notes.md \
+            --generate-notes \
+            ${previous:+--notes-start-tag "$previous"} \
+            --latest=false
+
+      # 古い実行が後から終わっても、Latestは実行番号がいちばん大きいリリースにする。
+      - name: Mark latest
+        run: |
+          latest=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '
+            [.[].tagName | select(test("^v[0-9.]+-[0-9]+$"))] | max_by(split("-")[1] | tonumber)')
+          gh release edit "$latest" --latest
