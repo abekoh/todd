@@ -320,6 +320,19 @@ final class Fixture {
         #expect(throws: ToddError.self) { try store.deleteGroup(.builtIn(.draft)) }
     }
 
+    @Test func timelineTabsAreOrderedByTheSavedOrder() throws {
+        #expect(Configuration.ordered(["todd", "github", "gmail"], by: []) == ["todd", "github", "gmail"])
+        // このMacにないプラグインのIDは、動かしても残す。
+        try store.updateConfiguration { $0.timelineTabs = ["gmail", "elsewhere", "todd"] }
+        try store.updateConfiguration { $0.moveTimelineTab("github", to: "gmail", shown: ["todd", "github", "gmail"]) }
+        let tabs = try store.configuration().timelineTabs
+        #expect(tabs == ["github", "gmail", "elsewhere", "todd"])
+        #expect(Configuration.ordered(["todd", "new", "gmail", "github"], by: tabs) == ["github", "gmail", "todd", "new"])
+        #expect(try String(contentsOf: fixture.paths.config, encoding: .utf8) == "timelineTabs:\n- github\n- gmail\n- elsewhere\n- todd\n")
+        try "timelineTabs: [gmail, todd, gmail]\n".write(to: fixture.paths.config, atomically: true, encoding: .utf8)
+        #expect(try store.configuration().timelineTabs == ["gmail", "todd"])
+    }
+
     @Test func configurationKeepsUnknownKeys() throws {
         try FileManager.default.createDirectory(at: fixture.paths.dataRoot, withIntermediateDirectories: true)
         try "appearance:\n  theme: dark\n".write(to: fixture.paths.config, atomically: true, encoding: .utf8)

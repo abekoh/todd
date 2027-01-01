@@ -23,6 +23,7 @@ final class TimelineController {
     @ObservationIgnored private var snapshot: TaskSnapshot?
     private(set) var showToddEvents = true
     var filter = TimelineFilter.all
+    private var tabOrder: [String] = []
 
     private(set) var catalog: PluginCatalog
     @ObservationIgnored private let loadCatalog: @Sendable () -> PluginCatalog
@@ -62,6 +63,11 @@ final class TimelineController {
     var enabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled == true } }
     var disabledPlugins: [Plugin] { catalog.timeline.filter { configuration(of: $0).enabled != true } }
 
+    /// 並べ替えられるタブのID。既定の順。
+    var defaultTabs: [String] { (showToddEvents ? ["todd"] : []) + enabledPlugins.map(\.id) }
+    /// 並べ替えられるタブのIDを、表示する順に並べたもの。
+    var tabs: [String] { Configuration.ordered(defaultTabs, by: tabOrder) }
+
     func configuration(of plugin: Plugin) -> PluginConfiguration {
         configurations[plugin.id] ?? PluginConfiguration()
     }
@@ -90,6 +96,7 @@ final class TimelineController {
     func updateTasks(_ snapshot: TaskSnapshot, service: TaskService) async {
         self.snapshot = snapshot
         showToddEvents = snapshot.configuration.showToddEvents
+        if tabOrder != snapshot.configuration.timelineTabs { tabOrder = snapshot.configuration.timelineTabs }
         if !showToddEvents, filter == .plugin("todd") { filter = .all }
         configure(snapshot.configuration.plugins)
         let sources = Set(catalog.timeline.map(\.name))

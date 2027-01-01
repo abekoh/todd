@@ -163,6 +163,115 @@ import Testing
         #expect(timeline.visible.contains { $0.id == event.id })
     }
 
+    @Test func reordersTabsAndKeepsHiddenOnes() async throws {
+        await model.start()
+        defer { timeline.stop() }
+        let tasks = scratch.store
+        model.enable(try #require(timeline.catalog["sample"]), true)
+        #expect(await eventually { timeline.tabs == ["todd", "sample"] })
+        model.moveTimelineTab("sample", to: "todd")
+        #expect(await eventually { timeline.tabs == ["sample", "todd"] })
+        // あとから有効にしたものは末尾に足す。
+        model.enable(try #require(timeline.catalog["other"]), true)
+        #expect(await eventually { timeline.tabs == ["sample", "todd", "other"] })
+        model.moveTimelineTab("sample", to: "other")
+        #expect(await eventually { timeline.tabs == ["todd", "other", "sample"] })
+        // 無効にしたプラグインと非表示のTODDは、戻したときに同じ位置に出る。
+        try tasks.enablePlugin("other", false)
+        try tasks.updateConfiguration { $0.showToddEvents = false }
+        await model.refresh()
+        #expect(timeline.tabs == ["sample"])
+        try tasks.enablePlugin("other", true)
+        try tasks.updateConfiguration { $0.showToddEvents = true }
+        await model.refresh()
+        #expect(timeline.tabs == ["todd", "other", "sample"])
+        #expect(try tasks.configuration().timelineTabs == ["todd", "other", "sample"])
+    }
+
+    /// 見出しはタイトルバーの帯に重なる。マウスのイベントを送ってタブを動かし、
+    /// ポインタがタブの上にある間は、ウィンドウを動かせないことを確かめる。
+    @Test func draggingATabInTheTitleBarReordersIt() async throws {
+        await model.start()
+        defer { timeline.stop() }
+        model.enable(try #require(timeline.catalog["sample"]), true)
+        #expect(await eventually { timeline.tabs == ["todd", "sample"] })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 500), styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        defer { window.close() }
+        let host = NSHostingView(rootView: TimelineView(model: model) {}.ignoresSafeArea())
+        window.contentView = host
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+
+        /// 1回の操作は、途中で待たずに送る。待つと、並行して走るドラッグのテストのイベントが間に入り、両方が失敗する。
+        func send(_ events: [(NSEvent.EventType, NSPoint)]) async throws {
+            for (type, point) in events {
+                window.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+                )))
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        func drag(_ from: NSPoint, to: NSPoint) async throws {
+            let moves = (1...5).map { (NSEvent.EventType.leftMouseDragged, NSPoint(x: from.x + (to.x - from.x) * Double($0) / 5, y: from.y)) }
+            try await send([(.leftMouseDown, from)] + moves + [(.leftMouseUp, to)])
+        }
+        func click(_ point: NSPoint) async throws { try await send([(.leftMouseDown, point), (.leftMouseUp, point)]) }
+        /// 見出しを左から順に押し、切り替わったタブの中心を調べる。
+        func center(_ id: String) async throws -> NSPoint {
+            let y = (window.contentView?.bounds.height ?? 0) - 20
+            var hits: [Double] = []
+            for x in stride(from: 4.0, to: 260, by: 4) {
+                timeline.filter = .all
+                try await click(NSPoint(x: x, y: y))
+                if timeline.filter == .plugin(id) { hits.append(x) }
+            }
+            timeline.filter = .all
+            let first = try #require(hits.first), last = try #require(hits.last)
+            return NSPoint(x: (first + last) / 2, y: y)
+        }
+
+        let todd = try await center("todd"), sample = try await center("sample")
+        #expect(todd.x < sample.x)
+        func tracker(in view: NSView) -> WindowMoveBlocker.Tracker? {
+            view as? WindowMoveBlocker.Tracker ?? view.subviews.lazy.compactMap { tracker(in: $0) }.first
+        }
+        let blocker = try #require(tracker(in: host))
+        blocker.updateTrackingAreas()
+        #expect(blocker.trackingAreas.count == 1)
+        // 絵の外の余白を掴んでも、範囲に入る。
+        let area = blocker.convert(blocker.bounds, to: nil)
+        for tab in [todd, sample] {
+            #expect(area.contains(NSPoint(x: tab.x - 12, y: tab.y)) && area.contains(NSPoint(x: tab.x + 12, y: tab.y)))
+        }
+        let hover = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: todd, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        blocker.mouseEntered(with: hover)
+        #expect(!window.isMovable)
+        blocker.mouseExited(with: hover)
+        #expect(window.isMovable)
+        try await drag(todd, to: sample)
+        #expect(await eventually { timeline.tabs == ["sample", "todd"] })
+        #expect(timeline.filter == .plugin("todd"))
+        try await Task.sleep(for: .milliseconds(200))
+        // 左へ戻す。
+        try await drag(try await center("todd"), to: try await center("sample"))
+        #expect(await eventually { timeline.tabs == ["todd", "sample"] })
+        // 動かさずに押して離せば、切り替えになる。
+        try await click(todd)
+        #expect(await eventually { timeline.filter == .plugin("todd") })
+        try await click(sample)
+        #expect(await eventually { timeline.filter == .plugin("sample") })
+    }
+
     @Test func fetchesAfterThePluginIsEnabled() async throws {
         let first = try await startWithEntries()
         defer { timeline.stop() }

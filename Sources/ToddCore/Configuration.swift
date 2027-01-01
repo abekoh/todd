@@ -151,6 +151,9 @@ public struct Configuration: Equatable, Sendable {
     public var groups = BuiltInGroup.allCases.map { GroupDefinition(id: .builtIn($0), name: $0.displayName) }
     /// 追加した種類。組み込みの種類は含まない。
     public var customTypes: [TypeDefinition] = []
+    /// オーナーが並べ替えた、タイムラインのタブのID(`todd` かプラグインのID)。並べ替えていなければ空。
+    /// このMacにないプラグインや、表示していないタブのIDも、位置を保つために残す。
+    public var timelineTabs: [String] = []
 
     /// 設定を書いたプラグイン。キーはプラグインのID。
     public var plugins: [String: PluginConfiguration] = [:]
@@ -158,6 +161,20 @@ public struct Configuration: Equatable, Sendable {
     public init() {}
 
     public var types: [TypeDefinition] { TypeDefinition.builtIn + customTypes }
+
+    /// 表示するタブを並べた順。`shown` は表示するタブのIDを既定の順で渡す。保存した順にないものは末尾に置く。
+    public static func ordered(_ shown: [String], by order: [String]) -> [String] {
+        let saved = order.filter(shown.contains)
+        return saved + shown.filter { !saved.contains($0) }
+    }
+
+    /// タブを `target` の位置へ動かす。右へ動かすと `target` の後ろに、左へ動かすと前に入る。
+    public mutating func moveTimelineTab(_ id: String, to target: String, shown: [String]) {
+        var tabs = timelineTabs + shown.filter { !timelineTabs.contains($0) }
+        guard id != target, let source = tabs.firstIndex(of: id), let destination = tabs.firstIndex(of: target) else { return }
+        tabs.insert(tabs.remove(at: source), at: destination)
+        timelineTabs = tabs
+    }
 
     /// 名前か識別子でグループを探す。名前の大文字と小文字は区別しない。
     public func group(named name: String) -> GroupDefinition? {
@@ -200,6 +217,10 @@ public struct Configuration: Equatable, Sendable {
                 }
                 self.plugins[id] = plugin
             }
+        }
+        if case .sequence(let tabs)? = yaml[node: "timelineTabs"] {
+            // 手で書いて重なったIDは、先のものを使う。
+            for id in tabs.compactMap(\.string) where !timelineTabs.contains(id) { timelineTabs.append(id) }
         }
         if let groups = yaml[node: "groups"] {
             self.groups = try Self.readGroups(groups)
@@ -252,6 +273,9 @@ public struct Configuration: Equatable, Sendable {
                 }
                 return .mapping(Node.Mapping(entry, Tag(.map), .block))
             }, Tag(.seq), .block))
+        }
+        if timelineTabs != old.timelineTabs {
+            yaml[node: "timelineTabs"] = .sequence(Node.Sequence(timelineTabs.map(YAMLMapping.scalar), Tag(.seq), .block))
         }
         if customTypes != old.customTypes {
             yaml[node: "types"] = Self.sequence(customTypes.map {
