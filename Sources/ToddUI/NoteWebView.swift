@@ -89,6 +89,11 @@ class NoteWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    func cancelLoading() {
+        stopLoading()
+        finishLoading(.failure(CancellationError()))
+    }
+
     private func finishLoading(_ result: Result<Void, any Error>) {
         homeLoad?.resume(with: result)
         homeLoad = nil

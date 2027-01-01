@@ -292,6 +292,23 @@ private func attempts(_ server: CountingServer) -> [(name: String, html: String)
         #expect(view.html == nil)
     }
 
+    /// 読み込みの途中で画面から外れても、戻ったあとの表示が止まらない。
+    @Test func drawsDiagramsAfterHTML() async throws {
+        defer { window.close() }
+        show("本文")
+        #expect(await becomes("本文", "document.querySelector('p').textContent"))
+        show("<html><p>a</p></html>", id: "b")
+        #expect(await becomes("a", "document.querySelector('p').textContent"))
+        show("<html><p>b</p></html>", id: "d")
+        #expect(await eventually { view.html != nil })
+        window.contentView = nil
+        #expect(view.html == nil)
+        window.contentView = view
+        show("```mermaid\nflowchart LR\n  A[始め] --> B\n```", id: "c", isDark: true)
+        #expect(await becomes("true", "document.querySelector('.diagram svg') !== null"))
+        #expect(await eventually { view.markdown?.isHidden == false })
+    }
+
     @Test func asksBeforeOpeningLinksInHTML() async throws {
         defer { window.close() }
         show("<html><a id=a href='https://example.com/?q=1'>a</a><a id=b href='#c'>b</a></html>")

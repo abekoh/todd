@@ -68,6 +68,8 @@ final class NoteDisplayView: NSView {
                 do {
                     try await display(content)
                     message.isHidden = true
+                } catch is CancellationError {
+                    continue
                 } catch {
                     // 読み込みの途中で次の内容に替わったときは、次の結果を待つ。
                     if content == self.content { show(error) }
@@ -122,7 +124,7 @@ final class NoteDisplayView: NSView {
 
     private func discardHTML() {
         guard let html else { return }
-        html.stopLoading()
+        html.cancelLoading()
         html.removeFromSuperview()
         self.html = nil
         shown = nil
