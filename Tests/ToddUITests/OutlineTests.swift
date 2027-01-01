@@ -416,6 +416,14 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(try isBusy(nil, working: false, draft: .running) && !isBusy(nil, working: true, draft: .failed))
     }
 
+    /// 見出しの×は、待ち状態があり、進行中の表示が出ていないときだけ出す。
+    @Test func clearsWaitingOnlyWithoutProgress() {
+        func canClear(_ waiting: WaitingState?, working: Bool) -> Bool { waiting.canClear(isWorking: working) }
+        #expect(canClear(.ai, working: false) && canClear(.others, working: false) && canClear(.owner, working: false))
+        #expect(canClear(.owner, working: true) && canClear(.others, working: true) && !canClear(.ai, working: true))
+        #expect(!canClear(nil, working: false) && !canClear(nil, working: true))
+    }
+
     @Test func clickingGroupNamesTogglesThem() async throws {
         let parent = try scratch.store.add(title: "親")
         try scratch.store.add(title: "子", to: .parent(parent.id))
