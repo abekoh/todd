@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import ToddCore
 @testable import ToddUI
@@ -13,10 +14,20 @@ import Testing
     init() throws {
         scratch = try Scratch()
         let paths = scratch.store.paths
-        let folder = paths.plugins.appending(path: "sample", directoryHint: .isDirectory)
+        try Self.addPlugin("sample", to: paths)
+        try Self.addPlugin("other", to: paths)
+        model = try AppModel(
+            store: scratch.store, defaults: scratch.defaults,
+            chat: ChatController(tasks: scratch.store, loadEnvironment: { [:] }),
+            timeline: TimelineController(paths: paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] })
+        )
+    }
+
+    private static func addPlugin(_ id: String, to paths: ToddPaths) throws {
+        let folder = paths.plugins.appending(path: id, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try """
-            id: sample
+            id: \(id)
             name: 見本
             version: 0.1.0
             protocolVersion: 1
@@ -31,11 +42,6 @@ import Testing
             echo '{"externalId":"b","occurredAt":"2026-01-01T00:00:00Z","title":"古い"},{"externalId":"c","occurredAt":"'$now'","title":"リンクなし"}]}'
             """.write(to: run, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
-        model = try AppModel(
-            store: scratch.store, defaults: scratch.defaults,
-            chat: ChatController(tasks: scratch.store, loadEnvironment: { [:] }),
-            timeline: TimelineController(paths: paths, loadEnvironment: { ["PATH": "/usr/bin:/bin"] })
-        )
     }
 
     private func entry(_ id: String) -> TimelineEntry? { timeline.entries.first { $0.externalId == id } }
@@ -152,7 +158,7 @@ import Testing
         // ほかのMacで無効にすると、取得を止め、すべての表示に戻る。
         try scratch.store.enablePlugin("sample", false)
         await model.refresh()
-        #expect(timeline.filter == .all && timeline.disabledPlugins.count == 1)
+        #expect(timeline.filter == .all && timeline.disabledPlugins.count == 2)
         #expect(timeline.visible.count == 2)
     }
 
@@ -167,20 +173,204 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
         }
         try replace("#!/bin/sh\necho 失敗 >&2; exit 1\n")
-        timeline.fetchNow()
-        #expect(await eventually { timeline.error(of: plugin) == "失敗" && timeline.fetching.isEmpty })
+        timeline.refresh()
+        #expect(await eventually { timeline.error(of: plugin) == "失敗" && !timeline.isRefreshing })
         timeline.dismissError(of: plugin)
         #expect(timeline.error(of: plugin) == nil)
         // 自動の取得が同じ理由で失敗しても、閉じたままにする。
         _ = try? timeline.store.fetch(plugin, nil, environment: ["PATH": "/usr/bin:/bin"], force: true)
         await timeline.reload()
         #expect(timeline.statuses["sample"]?.failures == 2 && timeline.error(of: plugin) == nil)
-        timeline.fetchNow()
+        timeline.refresh()
         #expect(await eventually { timeline.statuses["sample"]?.failures == 3 && timeline.error(of: plugin) == "失敗" })
-        #expect(await eventually { timeline.fetching.isEmpty })
+        #expect(await eventually { !timeline.isRefreshing })
         try replace(working)
-        timeline.fetchNow()
+        timeline.refresh()
         #expect(await eventually { timeline.statuses["sample"]?.error == nil && timeline.fetching.isEmpty })
+    }
+
+    /// 2つのプラグインを有効にし、実行されるたびに `runs` に1行書くスクリプトに替える。
+    private func startWithTwoPlugins(_ body: String = "echo 失敗 >&2; exit 1") async throws -> (sample: Plugin, other: Plugin) {
+        await model.start()
+        let plugins = (try #require(timeline.catalog["sample"]), try #require(timeline.catalog["other"]))
+        model.enable(plugins.0, true)
+        model.enable(plugins.1, true)
+        #expect(await eventually { timeline.statuses["sample"]?.attemptedAt != nil && timeline.statuses["other"]?.attemptedAt != nil && timeline.fetching.isEmpty })
+        for plugin in [plugins.0, plugins.1] {
+            try "#!/bin/sh\necho x >> '\(plugin.folder.path)/runs'\n\(body)\n".write(to: plugin.executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: plugin.executable.path)
+        }
+        return plugins
+    }
+
+    private func runs(_ plugin: Plugin) -> Int {
+        ((try? String(contentsOf: plugin.folder.appending(path: "runs"), encoding: .utf8)) ?? "").count { $0 == "\n" }
+    }
+
+    @Test func refreshesOnlyTheVisibleTab() async throws {
+        let (sample, other) = try await startWithTwoPlugins()
+        defer { timeline.stop() }
+        func refresh(_ filter: TimelineFilter) async {
+            timeline.filter = filter
+            timeline.refresh()
+            #expect(timeline.isRefreshing)
+            #expect(await eventually { !timeline.isRefreshing })
+        }
+        await refresh(.all)
+        #expect(runs(sample) == 1 && runs(other) == 1)
+        #expect(timeline.error(of: sample) == "失敗" && timeline.error(of: other) == "失敗")
+
+        // 閉じたエラーは、更新したプラグインの分だけまた表示する。
+        timeline.dismissError(of: sample)
+        timeline.dismissError(of: other)
+        await refresh(.plugin("sample"))
+        #expect(runs(sample) == 2 && runs(other) == 1)
+        #expect(timeline.error(of: sample) == "失敗" && timeline.error(of: other) == nil)
+
+        await refresh(.favorites)
+        #expect(runs(sample) == 3 && runs(other) == 2)
+
+        // TODDのタブでは、タスクのLogsだけを読み直す。
+        let task = try scratch.store.add(title: "調査")
+        try scratch.store.addLog(task.id, from: "TODD", "再開")
+        await refresh(.plugin("todd"))
+        #expect(timeline.visible.contains { $0.summary == "再開" })
+        #expect(runs(sample) == 3 && runs(other) == 2)
+    }
+
+    @Test func waitsForTheRunningFetchInsteadOfFetchingTwice() async throws {
+        let (sample, other) = try await startWithTwoPlugins("while [ ! -e \"$(dirname \"$0\")/go\" ]; do sleep 0.05; done; echo 失敗 >&2; exit 1")
+        defer { timeline.stop() }
+        // ほかのタブで始めた取得も、自動の取得と同じ扱いになる。
+        timeline.refresh()
+        #expect(await eventually { runs(sample) == 1 && runs(other) == 1 })
+        timeline.filter = .plugin("sample")
+        #expect(!timeline.isRefreshing && timeline.fetching == ["sample", "other"])
+        timeline.refresh()
+        timeline.refresh()
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(timeline.isRefreshing && runs(sample) == 1)
+        // 自分の対象が終われば、ほかのプラグインを待たずに閉じる。
+        try Data().write(to: sample.folder.appending(path: "go"))
+        #expect(await eventually { !timeline.isRefreshing })
+        #expect(runs(sample) == 1 && timeline.fetching == ["other"])
+        timeline.filter = .all
+        #expect(timeline.isRefreshing)
+        try Data().write(to: other.folder.appending(path: "go"))
+        #expect(await eventually { !timeline.isRefreshing && timeline.fetching.isEmpty })
+        #expect(runs(other) == 1)
+    }
+
+    @Test func pullingPastTheThresholdAndReleasingRefreshes() {
+        let view = TimelineScrollView()
+        var count = 0
+        view.refresh = { count += 1 }
+        func pull(_ deltas: [CGFloat], from position: CGFloat = 0, end: NSEvent.Phase = .ended) {
+            view.track(.began, delta: 0, position: position)
+            for delta in deltas { view.track(.changed, delta: delta, position: position) }
+            view.track(end, delta: 0, position: position)
+            #expect(view.pull.distance == 0)
+        }
+        let far = Pull.threshold
+        pull([far - 1])
+        #expect(count == 0)
+        // どれだけ引き下げたあとでも、戻せば取り消せる。
+        pull([far * 5, -far / 2])
+        #expect(count == 0)
+        pull([far], end: .cancelled)
+        #expect(count == 0)
+        // 先頭に届くまでの動きと、慣性は数えない。
+        pull([far + 99], from: 100)
+        #expect(count == 0)
+        view.track(.began, delta: 0, position: 0)
+        view.track([], delta: far * 2, position: 0)
+        view.track(.ended, delta: 0, position: 0)
+        #expect(count == 0)
+        pull([far / 2, far / 2])
+        #expect(count == 1)
+        view.isRefreshing = true
+        pull([far * 2])
+        view.isRefreshing = false
+        view.canRefresh = false
+        pull([far * 2])
+        #expect(count == 1)
+    }
+
+    /// トラックパッドと同じイベントを流し、項目のないタブでも、本物の一覧の動きで始まることを確かめる。
+    @Test func pullingAnEmptyListWithTheTrackpadRefreshes() async throws {
+        let (sample, _) = try await startWithTwoPlugins("sleep 0.3; exit 1")
+        defer { timeline.stop() }
+        timeline.filter = .favorites
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: TimelineView(model: model) {})
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        let content = try #require(window.contentView)
+        // 空の案内に隠れず、表がイベントを受け取る。
+        let hit = try #require(content.hitTest(NSPoint(x: 160, y: 250)))
+        let view = try #require(hit as? TimelineScrollView ?? hit.enclosingScrollView as? TimelineScrollView)
+
+        func scroll(_ phase: Int64, _ delta: Int32) async throws {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            hit.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        func pull(_ count: Int) async throws {
+            try await scroll(1, 0)
+            for _ in 0..<count { try await scroll(2, 20) }
+        }
+        try await pull(3)
+        try await scroll(4, 0)
+        #expect(!timeline.isRefreshing)
+        try await Task.sleep(for: .milliseconds(500))
+        try await pull(10)
+        #expect(view.pull.isReady)
+        try await scroll(4, 0)
+        #expect(timeline.isRefreshing && view.pull.distance == 0)
+        #expect(await eventually { view.contentView.bounds.minY == -RefreshIndicator.height })
+        #expect(await eventually { !timeline.isRefreshing && view.contentView.bounds.minY == 0 })
+        #expect(runs(sample) == 1)
+    }
+
+    @Test func refreshingKeepsTheReadingPosition() {
+        let coordinator = TimelineCoordinator(model: model), view = coordinator.scrollView, table = coordinator.table
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        func entries(_ range: Range<Int>) -> [TimelineEntry] {
+            range.map { TimelineEntry(
+                id: "\($0)", plugin: "sample", externalId: "\($0)", occurredAt: Date(), title: "件名", summary: "抜粋", author: "山田",
+                url: nil, isFavorite: false, task: nil
+            ) }
+        }
+        coordinator.update(entries(10..<40))
+        view.layoutSubtreeIfNeeded()
+        var top: CGFloat { view.contentView.bounds.minY }
+
+        // 先頭では表示の分だけ下がり、項目が増えても、終われば先頭に戻る。
+        view.isRefreshing = true
+        #expect(top == -RefreshIndicator.height)
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        #expect(coordinator.expanded == "10" && top == -RefreshIndicator.height)
+        coordinator.update(entries(5..<40))
+        #expect(top == -RefreshIndicator.height)
+        view.isRefreshing = false
+        #expect(top == 0)
+
+        // 途中を読んでいるときは、同じ項目が同じ位置に残る。
+        table.deselectAll(nil)
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 10).minY + 7))
+        let position = top
+        view.isRefreshing = true
+        #expect(top == position)
+        coordinator.update(entries(3..<40))
+        #expect(top == table.rect(ofRow: 12).minY + 7)
+        view.isRefreshing = false
+        #expect(top == table.rect(ofRow: 12).minY + 7)
     }
 
     @Test func dropsCreateTasksOrAddLinks() async throws {
