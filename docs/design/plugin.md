@@ -21,107 +21,37 @@
 | チャットのClaude Code | ツールの許可で確認する。`todd plugin set` も同じである |
 | チャットのCodex | 断る。コマンド単位の許可を渡せず、確認なしで実行されるためである |
 
-## マニフェスト
+## マニフェストと通信
 
-`plugin.yaml` に書く。
+`plugin.yaml` の書き方と、標準入出力でやり取りするJSONの形式は、[プラグインの作り方](../plugin-guide.md)にある。ここには、TODDの側の扱いだけを書く。
 
-```yaml
-id: gmail
-name: Gmail
-version: 0.1.0
-protocolVersion: 1
-icon: envelope
-iconImage: ./gmail.svg
-executable: ./gmail-plugin
-requires: [gws]
-fetchInterval: 300
-settings:
-  - key: query
-    label: 検索条件
-    type: string
-    default: "in:inbox"
-  - key: account
-    label: ブラウザーで開くときのアカウントの番号
-    type: number
-    default: 0
-links:
-  - pattern: "https://mail.google.com/*"
-    label: Gmail
-```
-
-- `kind` は、省くと `timeline` になる。
-- `icon` はSF Symbolsの名前で、タイムラインのタブと項目、設定画面、タスク詳細のLinks欄に使う。
-- `iconImage` に、プラグインのフォルダの中にある画像(SVGなど)を指定すると、`icon` の代わりに使う。サービスのロゴを見せるためにある。ロゴの多くは着色を禁じているので、配色の色では塗らない。画像はどれも1色とみなし、背景に合わせて黒か白で表示する。画像を読み取れなければ `icon` を使う。
-- `iconImage` の画像は、[simple-icons](https://github.com/simple-icons/simple-icons)から選ぶ。そこになければ、[devicon](https://github.com/devicons/devicon)の1色版(`*-plain.svg`)を使う。どちらにもなければ、[dashboard-icons](https://github.com/homarr-labs/dashboard-icons)の1色の画像を使う。たとえばJiraにはsimple-iconsの `jira.svg` があるが、Slackはsimple-iconsにないので、deviconの `slack-plain.svg` を使う。画像はプラグインのフォルダに置き、SVGの先頭のコメントに出典のURLとライセンスを書く。
-- `settings` から設定画面を作る。型は `string`、`number`、`boolean`、`choice` とする。設定画面でオーナーが変えた値は、有効なプラグインにはすぐに反映する。端末のプラグインには、切り替えを確認してから反映する。
-- `executable` には、プラグインのフォルダの中にある実行ファイルだけを指定できる。
-- `requires` のコマンドが見つからなければ、実行せずに失敗とする。`setup` に導入の方法を書いておくと、失敗の理由に添える。
-- `fetchInterval` の単位は秒で、最短は60秒とする。
-- `links` は、プラグインが受け持つURLを決める。Linksでは、一致したリンクにプラグインの `icon` を表示する。
-
-## 通信
-
-TODDは実行のたびにプロセスを起動し、標準入力にJSONを1つ書いて閉じる。プラグインは標準出力にJSONを1つ書いて終了する。失敗したら、標準エラー出力に理由を書き、0以外の終了コードで終わる。
-
-### タイムラインのプラグイン
-
-要求:
-
-```json
-{
-  "protocolVersion": 1,
-  "method": "fetch",
-  "settings": { "query": "in:inbox" },
-  "cursor": null
-}
-```
-
-応答:
-
-```json
-{
-  "items": [
-    {
-      "externalId": "18c2f0a1b2c3d4e5",
-      "occurredAt": "2026-12-12T09:15:00+09:00",
-      "title": "設計レビューのお願い",
-      "summary": "本文の抜粋",
-      "author": "送信者",
-      "url": "https://mail.google.com/..."
-    }
-  ],
-  "events": [
-    {
-      "id": "https://github.com/example/app/pull/12#event-1",
-      "subject": "https://github.com/example/app/pull/12",
-      "label": "PR app#12",
-      "text": "をマージした(octocat)",
-      "occurredAt": "2026-12-12T09:15:00Z",
-      "repository": "github.com/example/app",
-      "branch": "feature/login"
-    }
-  ],
-  "cursor": "次回の取得位置",
-  "hasMore": false
-}
-```
-
-- `events` は、IssueやPRの節目の出来事である。省いてもよい。TODDは30日間残し、[紐づいたタスク](../spec.md#githubとの紐づけ)のLogsに書く。`id` は `subject` に `#` と識別子を付けたURLとし、そうでないものは捨てる。`repository` と `branch` はPRのもとになったブランチで、タスクの作業場と比べるために使う。
-
-- `cursor` の中身はプラグインが自由に決める。TODDは保存し、次の要求にそのまま渡す。
-- `hasMore` が `true` なら、続きを取得するためにすぐ次の要求を送る。1回で取りきれない量を、60秒の制限の中で分けて取得するためにある。
-- 同じ `externalId` の項目は、新しい内容で更新する。
-- 終了コードが0以外、JSONの形式が不正、または60秒を超えた場合は失敗とする。`cursor` は進めず、標準エラー出力をタイムラインの上部と `todd plugin list` に表示する。
-- 失敗が続く間は、実行間隔を最大1時間まで延ばす。
-- Gmailプラグインは、Gmailの1分あたりの利用上限に達したら、取得できた分だけを返し、残りを次の定期実行で取得する。1件も取得できなければ失敗とする。
-- 件名、抜粋、送信者は外部から来た文字列なので、制御文字と見えない文字を取り除いて保存する。`url` は `http`、`https`、`mailto` 以外なら捨てる。
+- タイムラインのプラグインの取得に失敗したら、`cursor` は進めず、理由をタイムラインの上部と `todd plugin list` に表示する。失敗が続く間は、実行間隔を最大1時間まで延ばす。
+- `hasMore` による続きの取得は、終わらないプラグインに備えて、1回の実行で50回までとする。
 - GUIとCLIが同時に取得しようとしても、同じプラグインは1つずつ動かす。
+- `events` は30日間残し、[紐づいたタスク](../spec.md#githubとの紐づけ)のLogsに書く。`repository` と `branch` は、タスクの作業場と比べるために使う。
+- 設定画面でオーナーが変えた値は、有効なプラグインにはすぐに反映する。端末のプラグインには、切り替えを確認してから反映する。
+
+## 取り込む前の確認
+
+`todd plugin check <フォルダ>` は、作ったプラグインを、取り込まずに1回動かす。マニフェストの検査、起動の方法、応答の解釈には、本番と同じ処理を使う。別に作ると、確認に通ったのに本番では動かないことが起こるためである。設定は既定の値を使い、結果はタイムラインにも `cursor` にも保存しない。端末のプラグインでは `list` だけを呼ぶ。AIを起動したり止めたりしないためである。
+
+フォルダの直下に `plugin.yaml` があれば1つのプラグインとみなし、なければ1階層下の、`plugin.yaml` があるフォルダをすべて調べる。フォルダの名前は `id` と違っていてもよい。同梱のものと同じ `id` は、追加しても動かないので誤りとする。
+
+このコマンドは任意のプログラムを動かすので、実行できるAIを限る。
+
+| 実行するAI | 扱い |
+|---|---|
+| チャットのClaude Code | ツールの許可で、オーナーに確認する |
+| チャットのCodex、内容を作成するAI | 断る。前者はコマンド単位の許可を渡せず、後者はオーナーの見ていないところで進むためである |
+| 作業のAI、TODDの外のAI | TODDからは制限しない。もともと自分の許可の設定に従って、プログラムを動かせるためである |
 
 ## Gmailプラグイン
 
 `gws gmail users messages` を呼び出し、検索条件に合うメールを5分ごとに取得する。既定の条件は受信トレイとする。初回は直近30日分を対象にする。
 
 1回の要求で取得するのは、新しい順に200件までとする。続きがあれば `hasMore` で知らせる。30日分をまとめて取得すると、メールが多い場合に60秒を超えるためである。取得済みのメールは `cursor` に記録し、次回は1日前から調べ直して、まだ取得していないものだけを読む。
+
+Gmailの1分あたりの利用上限に達したら、取得できた分だけを返し、残りを次の定期実行で取得する。1件も取得できなければ失敗とする。
 
 取得するのは件名、送信者、日時、抜粋である。本文は取得しない。既読などの状態も変えない。
 
@@ -150,27 +80,7 @@ IssueかPRの1件を、1つの項目にする。`externalId` はURLで、`occurr
 
 ## 端末プラグイン
 
-AIの端末を動かす。`plugin.yaml` は次のように書く。`terminal` の中は任意の機能で、対応しなければ省く。
-
-```yaml
-id: hc
-name: Herdr
-version: 0.1.0
-protocolVersion: 1
-kind: terminal
-icon: terminal
-iconImage: ./herdr.svg
-executable: ./hc-plugin
-requires: [hc]
-setup: herdr core(https://herdr.dev)をインストールしてください
-terminal:
-  arrange: true
-  openLabel: Open with Herdr
-  idVariable: HC_TERMINAL_ID
-  send: true
-```
-
-`idVariable` は、端末の中で動くプログラムが自分の端末のIDを知る環境変数の名前である。オーナーが自分で開いたAIの端末を、外のアプリで開くために使う。
+AIの端末を動かす。マニフェスト、要求、応答の形式は、[プラグインの作り方](../plugin-guide.md#端末のプラグイン)にある。
 
 ### 選択
 
@@ -179,56 +89,6 @@ terminal:
 動いているAIは、起動したプラグインでしか止められない。そのため、使用中のプラグインと設定を `TODD-settings/terminal-in-use.json` に記録し、`config.yaml` が変わっても、[切り替える](ai-and-herdr.md#ツールの切り替え)まではそちらを使う。
 
 画面の選択肢は、端末プラグインが2つ以上あるときに出る。`todd plugin use` でも切り替えられ、確認の方法は `todd plugin enable` と同じである。ただし、チャットのAIが実行したときは `config.yaml` に書くだけで、切り替えはアプリが行う。コマンドの中でAIを止めると、実行しているAI自身も途中で止まるためである。
-
-### 要求と応答
-
-要求には `protocolVersion`、`method`、`settings` のほか、次の項目を入れる。20秒(`send` は90秒)を超えたら失敗とする。
-
-| `method` | 必須 | 要求 | 応答 |
-|---|---|---|---|
-| `list` | はい | なし | `terminals`: TODDが作った端末の一覧。終わったものも含む |
-| `start` | はい | `start` | `terminal`: 作った端末 |
-| `stop` | はい | `tab` | `{}`。そのタブの端末をすべて止め、一覧から消す。なければ何もしない |
-| `arrange` | `arrange: true` のとき | `tabs`: 動いているタブの `tab`、`group`、`title`。`group` のないものは、外のアプリに並んでいれば外す | `isComplete`: まだ反映できない分が残っていれば `false` |
-| `send` | `send: true` のとき | `tab` と `text` | `isSent`: AIが動き出したか許可を待っていて、送らなかったら `false`。文を入力し、送信まで行う |
-| `open` | `openLabel` があるとき | `tab` と `group`。TODDのタブでない端末なら `terminal` だけ | `{}`。外のアプリで、その端末を前面に出す |
-
-`start` の内容:
-
-```json
-{
-  "tab": "タブのID",
-  "group": { "id": "todd-<タスクのID>", "name": "タスク名" },
-  "name": "todd-work-1a2b3c4d",
-  "command": ["/usr/local/bin/claude", "--model", "sonnet"],
-  "folder": "/Users/me/workspaces/2026-01-01_タスク名",
-  "environment": { "TODD_TAB_ID": "タブのID" },
-  "unsetEnvironment": ["CLAUDECODE"],
-  "size": { "cols": 100, "rows": 24 }
-}
-```
-
-端末1つの内容:
-
-```json
-{
-  "id": "t1",
-  "tab": "タブのID",
-  "isLive": true,
-  "exitCode": null,
-  "wasKilled": false,
-  "state": "working",
-  "attach": ["/usr/local/bin/hc", "attach", "t1"]
-}
-```
-
-- 端末は、TODDやプラグインが終了しても動き続けなければならない。
-- `isLive` は、起動したコマンドが動いているかを表す。
-- `wasKilled` は、終わった端末が外から止められたものかを表す。`true` なら異常終了とみなさない。省いてもよい。
-- `state` は `idle`(まだ応答していない)、`working`、`blocked`(許可や回答を待っている)、`done`(応答を終えた)のどれかとする。分からなければ省く。省かれたら、TODDがAIのhookの記録から判断する。
-- `attach` は、端末の表示と入力をつなぐコマンドで、必ず返す。TODDはチャットの表示に、内蔵の端末でこれを実行する。このコマンドが終わっても、AIは止めない。
-- `unsetEnvironment` は、ツールが起動元から引き継いでいても、AIには渡さない環境変数である。
-- `group` は、外のアプリで端末をまとめる単位を表す。worktreeなら、もとのリポジトリの `name` と `folder` を持つ `parent` が付く。TODDだけで見るチャットには付けないので、その端末は外のアプリに並べない。
 
 ### Herdrプラグイン
 

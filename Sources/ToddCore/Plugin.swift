@@ -168,7 +168,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         }.joined()
     }
 
-    init(folder: URL) throws {
+    /// `isSource` は、取り込む前のフォルダを調べるときに指定する。置くときに `id` の名前に変えるので、フォルダの名前は問わない。
+    init(folder: URL, isSource: Bool = false) throws {
         guard let yaml = try Files.readText(folder.appending(path: "plugin.yaml")) else {
             throw ToddError(.failed, "plugin.yamlがありません")
         }
@@ -178,8 +179,11 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             throw ToddError(.failed, "plugin.yamlを読み取れません: \(error)")
         }
         guard manifest.id != "todd" else { throw ToddError(.failed, "id の todd はTODDが使用しています") }
-        guard manifest.id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,63}/) != nil, manifest.id == folder.lastPathComponent else {
-            throw ToddError(.failed, "idには英小文字、数字、- を使い、フォルダの名前と同じにしてください: \(manifest.id)")
+        guard manifest.id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,63}/) != nil, isSource || manifest.id == folder.lastPathComponent else {
+            throw ToddError(.failed, "idには英小文字、数字、- を使い\(isSource ? "、64文字以内にして" : "、フォルダの名前と同じにして")ください: \(Self.visible(manifest.id))")
+        }
+        guard !isSource || !PluginCatalog.bundledIDs.contains(manifest.id) else {
+            throw ToddError(.failed, "id の \(manifest.id) は、TODDに同梱したプラグインが使用しています")
         }
         // 名前はチャットの端末にも書くので、改行で送信されたり、制御文字として解釈されたりしないようにする。
         guard !manifest.name.isEmpty, manifest.name == TimelineStore.singleLine(manifest.name, limit: 40) else {
@@ -265,6 +269,9 @@ public struct PluginCatalog: Sendable {
             }
         }
     }
+
+    /// 同梱のプラグインのID。同じIDのものを追加しても、同梱のものが優先されて動かない。
+    static let bundledIDs: Set<String> = ["gmail", "github", "hc"]
 
     public init(paths: ToddPaths) { self.init(folders: [Self.bundled, paths.plugins].compactMap(\.self)) }
 

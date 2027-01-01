@@ -78,7 +78,7 @@ AIにはClaude CodeまたはCodexを使う。どちらもあらかじめイン�
 
 Herdr.appを開くと、TODDが起動した作業のAIが表示され、続きを操作できる。TODDの「Open with Herdr」でも開ける。チャットはTODDにだけ表示する。Herdr.appでタブを閉じると、AIも終了する。
 
-`hc` を使う部分はプラグインになっていて、別のツールに替えられる。作り方は [プラグイン設計](docs/design/plugin.md#端末プラグイン) にある。追加したプラグインには、`todd plugin use <id>` で切り替える。
+`hc` を使う部分はプラグインになっていて、別のツールに替えられる。作り方は [プラグインの作り方](docs/plugin-guide.md#端末のプラグイン) にある。追加したプラグインには、`todd plugin use <id>` で切り替える。
 
 初めて使うときは、AIからの確認に答える。
 
@@ -153,6 +153,10 @@ todd plugin set github query "involves:@me OR repo:example/app"
 gh auth login --hostname ghe.example.com
 todd plugin set github host ghe.example.com
 ```
+
+### プラグインを作る
+
+ほかのサービスから取得するプラグインは、自分で作って追加できる。[プラグインの作り方](docs/plugin-guide.md) をAIに読ませて、流したいものを伝えると作らせられる。作ったものは、取り込む前に `todd plugin check <フォルダ>` で確かめる。
 
 ### 項目からタスクを作る
 

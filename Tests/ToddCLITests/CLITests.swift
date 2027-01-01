@@ -172,6 +172,97 @@ struct CommandLineTool: ~Copyable {
         #expect(try plugin("other")["isSwitchPending"] as? Bool == false)
     }
 
+    private static let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    /// 置いたプラグインのフォルダを返す。
+    private func addPlugin(_ name: String, _ script: String, manifest: String = "", in todd: borrowing CommandLineTool) throws -> String {
+        let folder = todd.root.appending(path: "source/\(name)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "id: sample-\(name)\nname: 見本\nversion: 0.1.0\nprotocolVersion: 1\nicon: star\nexecutable: ./run\n\(manifest)"
+            .write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        #expect(FileManager.default.createFile(atPath: folder.appending(path: "run").path, contents: Data("#!/bin/sh\n\(script)".utf8), attributes: [.posixPermissions: 0o755]))
+        return folder.path
+    }
+
+    /// 見本と、文書に載せた見本が、同じ内容で動く。
+    @Test func checksTheExamplePlugin() throws {
+        let todd = CommandLineTool(), folder = Self.repository.appending(path: "examples/plugins/disk-space")
+        let result = try todd.run("plugin", "check", folder.path, "--json")
+        let check = try #require(try result.array().first)
+        #expect(result.status == 0 && check["id"] as? String == "disk-space" && check["items"] as? Int == 1)
+        #expect((check["warnings"] as? [String])?.isEmpty == true)
+        #expect(try todd.run("plugin", "check", folder.deletingLastPathComponent().path).status == 0)
+
+        let guide = try String(contentsOf: Self.repository.appending(path: "docs/plugin-guide.md"), encoding: .utf8)
+        for file in ["plugin.yaml", "run"] {
+            #expect(guide.contains(try String(contentsOf: folder.appending(path: file), encoding: .utf8)), "\(file) が文書の見本と違います")
+        }
+    }
+
+    @Test func checksPluginsWithoutSavingAnything() throws {
+        let todd = CommandLineTool(), now = Date().formatted(.iso8601)
+        func error(_ name: String) throws -> String? {
+            let result = try todd.run("plugin", "check", todd.root.appending(path: "source/\(name)").path, "--json")
+            #expect(result.status == 1)
+            return try result.array().first?["error"] as? String
+        }
+        let good = try addPlugin("good", """
+            cat > request.json
+            echo '{"items":[{"externalId":"1","occurredAt":"\(now)","title":"件名","url":"ftp://example.com"},{"externalId":"2","occurredAt":"2000-01-01T00:00:00Z","title":"古い"}],"cursor":1}'
+            """, manifest: "settings: [{key: query, label: 条件, type: string, default: a}]", in: todd)
+        let check = try #require(try todd.run("plugin", "check", good, "--json").array().first)
+        #expect(check["items"] as? Int == 2 && (check["samples"] as? [[String: Any]])?.count == 1)
+        #expect((check["warnings"] as? [String])?.count == 2)
+        let request = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: good).appending(path: "request.json"))) as? [String: Any]
+        #expect(request?["settings"] as? [String: String] == ["query": "a"] && request?["cursor"] is NSNull)
+
+        _ = try addPlugin("terminal", #"grep -q '"method":"list"' && echo '{"terminals":[]}'"#, manifest: "kind: terminal", in: todd)
+        #expect(try todd.run("plugin", "check", todd.root.appending(path: "source/terminal").path).status == 0)
+
+        _ = try addPlugin("json", "echo '{'", in: todd)
+        #expect(try error("json")?.contains("応答を読み取れません") == true)
+        _ = try addPlugin("exit", "echo 未認証です >&2; exit 3", in: todd)
+        #expect(try error("exit") == "未認証です")
+        _ = try addPlugin("missing", "", manifest: "requires: [no-such-command]\nsetup: 導入してください", in: todd)
+        #expect(try error("missing")?.contains("導入してください") == true)
+        _ = try addPlugin("manifest", "", manifest: "protocolVersion: [", in: todd)
+        #expect(try error("manifest")?.contains("plugin.yaml") == true)
+        _ = try addPlugin("bundled", "", in: todd)
+        try "id: gmail\nname: x\nversion: '1'\nprotocolVersion: 1\nicon: x\nexecutable: ./run\n"
+            .write(to: todd.root.appending(path: "source/bundled/plugin.yaml"), atomically: true, encoding: .utf8)
+        #expect(try error("bundled")?.contains("同梱") == true)
+
+        // 並べたフォルダでは、1つに問題があっても残りを確かめる。plugin.yamlのないフォルダは数えない。
+        try FileManager.default.createDirectory(at: todd.root.appending(path: "source/docs"), withIntermediateDirectories: true)
+        let all = try todd.run("plugin", "check", todd.root.appending(path: "source").path, "--json")
+        #expect(try all.status == 1 && all.array().count == 7 && all.array().count { $0["error"] == nil } == 2)
+        #expect(try todd.run("plugin", "check", todd.root.appending(path: "source/docs").path).status == 3)
+
+        for folder in ["data", "local", "local-plugins", "local-settings"] {
+            #expect(!FileManager.default.fileExists(atPath: todd.root.appending(path: folder).path))
+        }
+    }
+
+    /// 任意のプログラムを動かすので、確認を挟めないチャットのCodexと、裏で進む作成のAIからは断る。
+    @Test func limitsWhichAgentsCanCheckPlugins() throws {
+        let todd = CommandLineTool()
+        let folder = try addPlugin("good", "echo ran > ran; echo '{\"items\":[]}'", in: todd)
+        let ran = URL(filePath: folder).appending(path: "ran").path
+        try todd.addTab("codex", "resident")
+        try todd.addTab("codex-grill", "grill", stage: "interviewing")
+        try todd.addTab("draft", "draft", agent: "claude")
+        for tab in ["codex", "codex-grill", "draft", "closed"] {
+            #expect(try todd.run("plugin", "check", folder, tab: tab).status == 2)
+        }
+        #expect(!FileManager.default.fileExists(atPath: ran))
+        try todd.addTab("claude", "manual", agent: "claude")
+        try todd.addTab("claude-work", "work", agent: "claude")
+        try todd.addTab("codex-work", "work")
+        for tab in ["claude", "claude-work", "codex-work", nil] {
+            #expect(try todd.run("plugin", "check", folder, tab: tab).status == 0)
+        }
+    }
+
     /// 許可の設定がないCodexでも、裏で進むタブからは、対象のタスクに書くことしかできない。
     @Test func backgroundTabsCanOnlyWriteTheirTask() throws {
         let todd = CommandLineTool()
