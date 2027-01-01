@@ -2,23 +2,66 @@ import AppKit
 import SwiftUI
 import ToddCore
 
-/// タスクの詳細。左に固定項目、右にNoteを、同じ幅で並べる。
+/// タスクの詳細。左に固定項目、右にNoteを並べる。
 struct TaskDetailView: View {
     let model: AppModel
     let item: TaskItem
 
     var body: some View {
-        HStack(spacing: 0) {
+        DetailSplitLayout {
             FixedSections(model: model, item: item)
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { TimelineDropArea { model.addLink(entry: $0) } }
-            Divider()
+        } right: {
             NoteTabs(model: model)
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxHeight: .infinity)
         // 本文のリンクと同じく、安全な種類だけを開く。
         .environment(\.openURL, OpenURLAction { model.openLink($0); return .handled })
+    }
+}
+
+/// 左右に分けるときの幅の計算
+enum DetailSplit {
+    static let minimum = 200.0
+
+    /// 左の幅。両方に最小の幅を確保できなければ、半々にする。
+    static func leftWidth(total: Double, ratio: Double) -> Double {
+        guard canResize(total: total) else { return max(0, total / 2) }
+        return min(max(total * ratio, minimum), total - minimum)
+    }
+
+    static func canResize(total: Double) -> Bool { total > minimum * 2 }
+}
+
+/// 左右に分け、左の比率を覚えておく。ウィンドウの大きさを変えたときは、比率を保って両方が伸び縮みする。
+private struct DetailSplitLayout<Left: View, Right: View>: View {
+    @ViewBuilder let left: Left
+    @ViewBuilder let right: Right
+    @AppStorage("taskDetailRatio") private var ratio = 0.5
+    @State private var widthAtStart: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let total = max(0, geometry.size.width - 1)
+            let current = DetailSplit.leftWidth(total: total, ratio: ratio)
+            HStack(spacing: 0) {
+                left.frame(width: current).frame(maxHeight: .infinity).clipped()
+                Divider().frame(width: 1)
+                    .overlay {
+                        if DetailSplit.canResize(total: total) {
+                            Color.clear.frame(width: 9).contentShape(.rect)
+                                .pointerStyle(.columnResize)
+                                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                                    let start = widthAtStart ?? current
+                                    widthAtStart = start
+                                    ratio = DetailSplit.leftWidth(total: total, ratio: (start + drag.translation.width) / total) / total
+                                }.onEnded { _ in widthAtStart = nil })
+                        }
+                    }
+                    // つかめる範囲は線より広いので、左右の欄に隠れないように前に出す。
+                    .zIndex(1)
+                right.frame(width: total - current).frame(maxHeight: .infinity).clipped()
+            }
+        }
     }
 }
 
@@ -44,7 +87,7 @@ private struct FixedSections: View {
                     }
                 }
             }
-            // 下のボタンや、右側のタブと同じ幅にそろえる。
+            // 上のボタンと同じ幅にそろえる。
             .padding(.horizontal, 12)
             .padding(.top, 4)
             .padding(.bottom, 10)
@@ -390,10 +433,23 @@ private struct LogTable: View {
     private func row(
         @ViewBuilder timestamp: () -> some View, @ViewBuilder from: () -> some View, @ViewBuilder detail: () -> some View
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            timestamp().lineLimit(1).frame(width: 104, alignment: .leading)
-            from().lineLimit(1).truncationMode(.tail).frame(width: 60, alignment: .leading)
-            detail().frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        let timestamp = timestamp().lineLimit(1).frame(width: 104, alignment: .leading)
+        let from = from().lineLimit(1).truncationMode(.tail)
+        let detail = detail().fixedSize(horizontal: false, vertical: true)
+        // 欄が狭くて内容が読めなくなるときは、内容を次の段に置く。
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                timestamp
+                from.frame(width: 60, alignment: .leading)
+                detail.frame(idealWidth: 100, maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    timestamp
+                    from.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                detail.frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -416,7 +472,7 @@ private struct NoteTabs: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 0) {
                         ForEach(Array(editor.notes.enumerated()), id: \.offset) { index, note in tab(index, note) }
                     }
                 }
@@ -425,9 +481,9 @@ private struct NoteTabs: View {
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("Noteを追加")
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
-            Divider()
+            .padding(.trailing, 12)
+            // 選んだタブが線を隠して下の欄とつながるように、線はタブの後ろに引く。
+            .background(alignment: .bottom) { Divider() }
             ScrollingPane(pane: editor.note)
             PaneError(pane: editor.note, appearance: model.appearance).padding(8)
         }
@@ -450,9 +506,15 @@ private struct NoteTabs: View {
                 if note.isAIGenerated { Image(systemName: "sparkles").font(.caption).foregroundStyle(.secondary) }
                 Text(note.title ?? "無題").lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+            .foregroundStyle(isSelected ? .primary : .secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background {
+                if isSelected {
+                    Color(nsColor: model.appearance.background)
+                    TabOutline(isFirst: index == 0).stroke(Color(nsColor: .separatorColor))
+                }
+            }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -476,6 +538,25 @@ private struct NoteTabs: View {
                         if note.hasContent || isSelected && editor.note.isDirty { deleting = index } else { Task { await editor.deleteNote(index) } }
                     }
                 }
+        }
+    }
+}
+
+/// 上の角を少し丸めた、下の辺のないタブの輪郭。左端のタブでは、左右の欄の境目の線が左の辺を兼ねる。
+private struct TabOutline: Shape {
+    let isFirst: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let radius = 3.0, left = rect.minX + 0.5, right = rect.maxX - 0.5, top = rect.minY + 0.5
+        return Path { path in
+            if isFirst {
+                path.move(to: CGPoint(x: rect.minX, y: top))
+            } else {
+                path.move(to: CGPoint(x: left, y: rect.maxY))
+                path.addArc(tangent1End: CGPoint(x: left, y: top), tangent2End: CGPoint(x: right, y: top), radius: radius)
+            }
+            path.addArc(tangent1End: CGPoint(x: right, y: top), tangent2End: CGPoint(x: right, y: rect.maxY), radius: radius)
+            path.addLine(to: CGPoint(x: right, y: rect.maxY))
         }
     }
 }

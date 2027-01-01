@@ -107,7 +107,7 @@ struct WorkSummary: View {
     }
 }
 
-/// 下の段に並べる、作業のAIの操作
+/// タイトルと状態の下に並べる、作業のAIの操作
 struct WorkActions: View {
     let model: AppModel
     let item: TaskItem

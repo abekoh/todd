@@ -201,9 +201,8 @@ private struct DetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 TaskHeader(model: model, item: item).id(item.id)
                 if let state = model.chat.draftStates[item.id] { DraftStatus(model: model, item: item, state: state) }
-                TaskDetailView(model: model, item: item).padding(.top, 10)
-                Divider()
                 TaskActions(model: model, item: item)
+                TaskDetailView(model: model, item: item)
             }
         } else if let task = model.selectedDeletedTask {
             TrashedTaskView(model: model, task: task)
@@ -366,7 +365,8 @@ private struct TaskActions: View {
                 }
                 WorkActions(model: model, item: item)
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
         .scrollIndicators(.never)
         .fixedSize(horizontal: false, vertical: true)
