@@ -147,3 +147,166 @@ private func attempts(_ server: CountingServer) -> [(name: String, html: String)
         #expect(await eventually { proxy.requests.contains { $0.contains("secret.invalid") } })
     }
 }
+
+@MainActor
+@Suite(.serialized) struct NoteDisplayTests {
+    let scratch: Scratch
+    let view: NoteDisplayView
+    let window: NSWindow
+    private let opened = Opened()
+
+    @MainActor private final class Opened { var links: [String] = [], external: [String] = [] }
+
+    init() throws {
+        scratch = try Scratch()
+        let opened = opened
+        view = NoteDisplayView(paths: scratch.store.paths) { opened.links.append($0.absoluteString) } openExternalLink: { opened.external.append($0.absoluteString) }
+        window = inWindow(view)
+    }
+
+    private func show(_ text: String, id: String = "a", isDark: Bool = false) {
+        view.show(.init(id: id, page: NotePage(text), colors: NoteColors(AppearanceConfiguration(), isDark: isDark)))
+    }
+
+    private func run(_ script: String) async -> Any? {
+        guard let page = view.html ?? view.markdown as NoteWebView? else { return nil }
+        return try? await page.evaluateJavaScript(script)
+    }
+
+    private func becomes(_ expected: String, _ script: String) async -> Bool {
+        for _ in 0..<250 {
+            if await run("String(\(script))") as? String == expected { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    @Test func rendersMarkdown() async throws {
+        defer { window.close() }
+        show("""
+        # 題名
+        #ai-generated
+
+        1行目 <b>太字</b> <script>window.hacked = 1</script>
+        2行目 https://example.com/a、続き
+        - [x] 済み
+        - [ ] まだ
+
+        | a | b |
+        |---|---|
+        | 1 | 2 |
+
+        ```swift
+        let value = "文字"
+        ```
+
+        ```html
+        <!DOCTYPE html>
+        ```
+        """)
+        #expect(await becomes("題名", "document.querySelector('h1').textContent"))
+        #expect(await becomes("false", "note.textContent.includes('#ai-generated')"))
+        #expect(await becomes("true", "note.textContent.includes('<b>太字</b> <script>') && window.hacked === undefined"))
+        #expect(await becomes("https://example.com/a", "document.querySelector('p a').getAttribute('href')"))
+        #expect(await becomes("true,false", "[...document.querySelectorAll('li.task > input')].map((box) => box.checked && box.disabled)"))
+        #expect(await becomes("2", "document.querySelectorAll('td').length"))
+        #expect(await becomes("let", "document.querySelector('.hljs-keyword').textContent"))
+        #expect(await becomes("<!DOCTYPE html>", "document.querySelectorAll('pre')[1].textContent.trim()"))
+    }
+
+    @Test func drawsDiagramsAndKeepsTheRestOnErrors() async throws {
+        defer { window.close() }
+        show("```mermaid\nflowchart LR\n  A[始め] --> B[終わり]\n```\n\n```mermaid\nflowchart LR\n  A[ -->\n```\n\n後の文")
+        #expect(await becomes("true", "document.querySelector('.diagram svg').textContent.includes('始め')"))
+        #expect(await becomes("true", "document.querySelector('.diagram-error').textContent.includes('A[ -->')"))
+        #expect(await becomes("後の文", "document.querySelector('p:last-child').textContent"))
+    }
+
+    @Test func showsOnlyAttachedImages() async throws {
+        defer { window.close() }
+        let item = try scratch.store.add(title: "画像")
+        let source = scratch.store.paths.dataRoot.appending(path: "元 図.png"), svg = scratch.store.paths.dataRoot.appending(path: "a.svg")
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try bitmap.representation(using: .png, properties: [:])!.write(to: source)
+        try Data("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><script>parent.hacked = 1</script></svg>".utf8).write(to: svg)
+        let links = try scratch.store.attach([source, svg], to: .task(item.id)).map(\.link)
+        show("""
+        \(links[0])
+
+        !\(links[0])
+
+        \(links[1])
+
+        ![外部](https://example.com/b.png) [外](../attachments/../../secret.png) [文書](../attachments/\(item.id)/a.pdf)
+        """)
+        #expect(await becomes("8,8,9", "[...document.images].map((image) => image.naturalWidth)"))
+        #expect(await becomes("undefined", "window.hacked"))
+        #expect(await becomes("外部", "document.querySelector('a[href^=https]').textContent"))
+        #expect(await becomes("外(表示できません)", "document.querySelector('.missing').textContent"))
+        _ = await run("document.querySelector('a').click(); document.querySelector('a[href^=https]').click()")
+        #expect(await eventually { opened.links.count == 2 })
+        #expect(opened.links[0].hasPrefix("todd-attachment:../attachments/\(item.id)/") && opened.links[1] == "https://example.com/b.png")
+        let link = String(opened.links[0].dropFirst("todd-attachment:".count))
+        #expect(try scratch.store.paths.attachment(at: link).lastPathComponent == "元 図.png")
+    }
+
+    @Test func linksToTasks() async throws {
+        defer { window.close() }
+        let id = UUIDv7.generate()
+        show("次は[[\(id)|別の *タスク*]]、[相対](a.md)")
+        #expect(await becomes("別の *タスク*", "document.querySelector('a').textContent"))
+        #expect(await becomes("todd-task:\(id)", "document.querySelector('a').getAttribute('href')"))
+        #expect(await becomes("1", "document.querySelectorAll('a[href]').length"))
+    }
+
+    /// 上の方が書き換わっても、読んでいた段落が同じ場所に見える。別のNoteに切り替えたら、先頭から見せる。
+    @Test func keepsReadingPosition() async throws {
+        defer { window.close() }
+        let lines = (0..<80).map { "段落\($0)" }
+        show(lines.joined(separator: "\n\n"))
+        #expect(await becomes("80", "document.querySelectorAll('p').length"))
+        _ = await run("window.target = document.querySelectorAll('p')[40]; scrollTo(0, target.getBoundingClientRect().top - 5)")
+        show((["追加1", "追加2", "追加3"] + lines).joined(separator: "\n\n"))
+        #expect(await becomes("83", "document.querySelectorAll('p').length"))
+        // スクロールの位置は整数に丸められる。
+        #expect(await becomes("true", "Math.abs(target.getBoundingClientRect().top - 5) < 2 && scrollY > 0"))
+        show(lines.joined(separator: "\n\n"), id: "b")
+        #expect(await becomes("80,0", "[document.querySelectorAll('p').length, scrollY]"))
+    }
+
+    @Test func runsHTMLPages() async throws {
+        defer { window.close() }
+        let filler = "<div style='height: 3000px'></div>"
+        show("# 図\n<!DOCTYPE html><style>p { color: rgb(1, 2, 3) }</style><p>a</p><script>document.querySelector('p').textContent = '動いた'; localStorage.setItem('k', 1)</script>\(filler)")
+        #expect(await becomes("動いた,rgb(1, 2, 3)", "[document.querySelector('p').textContent, getComputedStyle(document.querySelector('p')).color]"))
+        _ = await run("scrollTo(0, 500)")
+        // 書き換わったら読み直し、位置と、ページが保存したデータを保つ。
+        show("# 図\n<html><p>b</p>\(filler)</html>")
+        #expect(await becomes("b,500,1", "[document.querySelector('p').textContent, scrollY, localStorage.getItem('k')]"))
+        let first = view.html
+        show("<html><p>c</p></html>", id: "b")
+        #expect(await becomes("c,", "[document.querySelector('p').textContent, localStorage.getItem('k')]"))
+        #expect(view.html !== first)
+        show("本文")
+        #expect(await becomes("本文", "document.querySelector('p').textContent"))
+        #expect(view.html == nil)
+    }
+
+    @Test func asksBeforeOpeningLinksInHTML() async throws {
+        defer { window.close() }
+        show("<html><a id=a href='https://example.com/?q=1'>a</a><a id=b href='#c'>b</a></html>")
+        #expect(await becomes("a", "a.textContent"))
+        let page = try #require(view.html)
+        var asked: [String] = [], answer = false
+        page.confirm = { asked.append($0.absoluteString); return answer }
+        // 操作がなければ、JavaScriptが何度押しても、尋ねるのは1度だけにする。
+        _ = await run("a.click(); a.click(); b.click(); setTimeout(() => a.click(), 50)")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(asked == ["https://example.com/?q=1"] && opened.external.isEmpty)
+        #expect(await becomes("#c", "location.hash"))
+        answer = true
+        page.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{F704}", charactersIgnoringModifiers: "\u{F704}", isARepeat: false, keyCode: 122)))
+        _ = await run("a.click()")
+        #expect(await eventually { opened.external == ["https://example.com/?q=1"] })
+    }
+}

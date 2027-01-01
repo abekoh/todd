@@ -161,7 +161,12 @@ final class MarkdownWebView: NoteWebView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    override func clicked(_ url: URL) { openLink(url) }
+    override func clicked(_ url: URL) {
+        guard url.scheme == MarkdownStyler.attachmentScheme else { return openLink(url) }
+        // ページでは、リンクの全体を置き換えて渡している。編集欄のリンクと同じ形に戻す。
+        let link = url.absoluteString.dropFirst(MarkdownStyler.attachmentScheme.count + 1)
+        if let original = link.removingPercentEncoding.flatMap({ URL(string: "\(MarkdownStyler.attachmentScheme):\($0)") }) { openLink(original) }
+    }
 
     /// `id` が前と同じなら、読んでいた位置を保つ。
     func show(_ text: String, id: String, colors: NoteColors) async throws {
@@ -241,6 +246,7 @@ final class HTMLWebView: NoteWebView {
     private let openLink: (URL) -> Void
     /// URLを見せて、開いてよいかを尋ねる。テストで差し替える。
     var confirm: (URL) async -> Bool = { _ in false }
+    private(set) var source: String?
     private var canAsk = true
 
     /// Noteごとに別の場所として扱い、保存したデータを、ほかのNoteから読めないようにする。
@@ -258,6 +264,7 @@ final class HTMLWebView: NoteWebView {
         let isFirst = url == nil
         // ページのJavaScriptから書き換えられないように、別の環境で調べる。
         let position = isFirst ? nil : try? await evaluateJavaScript("[scrollX, scrollY]", contentWorld: .defaultClient) as? [Double]
+        source = html
         page.html = html
         try await loadHome()
         guard let position, position.count == 2 else { return }
