@@ -131,6 +131,7 @@ public final class AppModel {
             self?.readSelection()
             Task { await self?.chat.sync() }
             Task { await self?.timeline.reload() }
+            Task { await self?.reloadPlugins() }
             Task { await self?.openRequestedCompletion() }
             self?.sync.recordsChanged()
         }

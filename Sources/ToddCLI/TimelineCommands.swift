@@ -41,7 +41,7 @@ private struct Timeline {
     }
 }
 
-/// プラグインを有効にしたり、端末のプラグインを切り替えたりする人。どちらも、オーナーの確認が要る。
+/// プラグインを取り込んだり、有効にしたり、端末のプラグインを切り替えたりする人。どれも、オーナーの確認が要る。
 private enum Caller {
     /// オーナーがターミナルで直接操作している。
     case owner
@@ -189,7 +189,7 @@ struct TimelineCommand: ParsableCommand {
 struct PluginCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "plugin", abstract: "プラグインの操作",
-        subcommands: [List.self, Check.self, Enable.self, Disable.self, Use.self, Set.self]
+        subcommands: [List.self, Check.self, Install.self, Remove.self, Enable.self, Disable.self, Use.self, Set.self]
     )
 
     private struct Description: Encodable {
@@ -293,6 +293,53 @@ struct PluginCommand: ParsableCommand {
             lines += check.warnings.map { "  注意: \($0)" }
             lines.append(check.error.map { "  エラー: \($0.replacing("\n", with: "\n    "))" } ?? "  問題なし")
             return lines.joined(separator: "\n")
+        }
+    }
+
+    struct Install: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "フォルダにあるプラグインを、このMacに取り込む。取り込み済みなら置き換える",
+            discussion: "フォルダの直下にplugin.yamlがなければ、1階層下のフォルダにあるプラグインをすべて取り込みます。タイムラインのプラグインは、有効にするまで動きません。"
+        )
+        @Argument(help: "プラグインのフォルダか、プラグインのフォルダを並べたフォルダ") var folder: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let store = try Context().store, caller = try Caller(store.paths), installer = PluginInstaller(tasks: store)
+            let candidates = try installer.candidates(in: URL(filePath: (folder as NSString).expandingTildeInPath))
+            let targets = candidates.filter(\.canInstall)
+            Output.standardError("次のプラグインを、このMacに取り込みます。\n" + candidates.map(Self.text).joined(separator: "\n"))
+            guard !targets.isEmpty else { throw ToddError(.failed, "取り込めるプラグインがありません") }
+            try caller.confirm(orFail: "取り込みませんでした")
+            var failures: [String] = []
+            for target in targets {
+                do { try installer.install(target) } catch { failures.append("\(target.name): \((error as? ToddError)?.message ?? "\(error)")") }
+            }
+            if !failures.isEmpty { throw ToddError(.failed, failures.joined(separator: "\n")) }
+            let timeline = try Timeline(), ids = Swift.Set(targets.compactMap(\.plugin?.id))
+            try PluginCommand.write(timeline, timeline.catalog.plugins.filter { ids.contains($0.id) }, output)
+        }
+
+        private static func text(_ candidate: PluginInstaller.Candidate) -> String {
+            if let error = candidate.error { return "  \(candidate.name): 取り込めません: \(error.replacing("\n", with: "\n    "))" }
+            let kind = candidate.plugin?.manifest.type == .terminal ? "端末用" : "タイムライン用"
+            let requires = candidate.requires.isEmpty ? "" : "、必要なコマンド: \(candidate.requires.joined(separator: "、"))"
+            return "  \(candidate.name) \(candidate.version) [\(kind)\(requires)]" + (candidate.notice.map { "\n    \($0)" } ?? "")
+        }
+    }
+
+    struct Remove: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "追加したプラグインを、このMacから削除する。取得済みの項目と設定は残る")
+        @Argument(help: "プラグインのID") var plugin: String
+        @OptionGroup var output: OutputOptions
+
+        func run() throws {
+            let store = try Context().store, caller = try Caller(store.paths)
+            Output.standardError("\(Plugin.visible(plugin))を、このMacから削除します。取得済みの項目と設定は残ります。")
+            try caller.confirm(orFail: "削除しませんでした")
+            try PluginInstaller(tasks: store).remove(plugin)
+            struct Result: Encodable { let removed: String }
+            try output.write(Result(removed: plugin), text: "削除しました: \(plugin)")
         }
     }
 

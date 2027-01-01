@@ -12,7 +12,7 @@ struct Request: Decodable {
 struct Terminal: Codable { let id: String, tab: String, isLive: Bool, attach: [String] }
 struct Response: Encodable { var terminals: [Terminal]?, terminal: Terminal? }
 
-let state = URL(filePath: CommandLine.arguments[0]).deletingLastPathComponent().appending(path: "state", directoryHint: .isDirectory)
+let state = URL(filePath: CommandLine.arguments[0]).deletingLastPathComponent().appending(path: "state", directoryHint: .isDirectory).resolvingSymlinksInPath()
 try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
 
 func terminals() throws -> [Terminal] {

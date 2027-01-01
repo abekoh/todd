@@ -16,6 +16,9 @@ struct PluginIcon: View {
 
     private static var logos: [URL: NSImage] = [:]
 
+    /// プラグインが入れ替わったら、画像も読み直す。
+    static func forget() { logos = [:] }
+
     /// 画像がないか、読み取れなければ `nil`
     static func logo(of plugin: Plugin) -> NSImage? {
         guard let url = plugin.iconImage else { return nil }

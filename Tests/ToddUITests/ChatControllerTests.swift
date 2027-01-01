@@ -710,6 +710,41 @@ extension Scratch {
         for id in chat.tabs.map(\.id) { try scratch.runtimeStop(id) }
     }
 
+    /// 選んであったツールを取り込むとすぐに使い始め、使用中のものを更新しても、AIは動き続ける。
+    @Test func usesTheInstalledToolAndKeepsAgentsWhenItIsUpdated() async throws {
+        try scratch.addSampleTerminal("first")
+        let source = scratch.root.appending(path: "work/first"), installer = PluginInstaller(tasks: scratch.store)
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: scratch.store.paths.plugins.appending(path: "first"), to: source)
+        // このテスト用のツールは状態をフォルダの中に書くので、更新で消えないように外に置く。
+        let state = scratch.root.appending(path: "state", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: source.appending(path: "state"), withDestinationURL: state)
+        try scratch.store.updateConfiguration { $0.terminal = "first" }
+        await model.start()
+        #expect(chat.unavailable?.contains("first") == true)
+
+        let first = try #require(installer.candidates(in: source).first)
+        #expect(first.notice != nil)
+        await model.install([first])
+        #expect(await eventually { chat.unavailable == nil && chat.agents.values.contains(where: \.isLive) })
+        let resident = try #require(chat.selectedTab), agent = try #require(chat.agents[resident.id]?.id)
+        #expect(throws: ToddError.self) { try installer.remove("first") }
+
+        let manifest = source.appending(path: "plugin.yaml")
+        try String(contentsOf: manifest, encoding: .utf8).replacing("version: '1'", with: "version: '2'").write(to: manifest, atomically: true, encoding: .utf8)
+        await model.install(try installer.candidates(in: source))
+        #expect(chat.terminalPlugins.first?.displayVersion == "2")
+        // つなぎ直したあとの問い合わせでも、同じAIが見つかる。
+        for _ in 0..<3 { await chat.sync() }
+        #expect(await eventually { chat.agents[resident.id]?.id == agent && chat.agents[resident.id]?.isLive == true })
+        try await Task.sleep(for: .seconds(1))
+        await chat.sync()
+        #expect(chat.agents[resident.id]?.id == agent && chat.stopped.isEmpty && model.errorMessage == nil)
+        chat.stop()
+        for id in chat.tabs.map(\.id) { try scratch.runtimeStop(id) }
+    }
+
     /// ほかのMacでの選択は、動いているAIがあれば確認してから使い、なければすぐに使う。
     @Test func followsTheToolChosenOnAnotherMac() async throws {
         for id in ["first", "second", "third"] { try scratch.addSampleTerminal(id) }

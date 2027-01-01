@@ -139,8 +139,10 @@ public struct Plugin: Equatable, Sendable, Identifiable {
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
+    /// 画面に出せる形にした版
+    public var displayVersion: String { TimelineStore.singleLine(manifest.version, limit: 40) }
     /// アプリに同梱したものか
-    var isBundled: Bool { folder.deletingLastPathComponent().path == PluginCatalog.bundled?.resolvingSymlinksInPath().path }
+    public var isBundled: Bool { folder.deletingLastPathComponent().path == PluginCatalog.bundled?.resolvingSymlinksInPath().path }
     /// 取得の間隔(秒)。短すぎる指定は、相手のサービスに負担をかけるので1分に直す。
     var interval: TimeInterval { max(60, manifest.fetchInterval ?? 300) }
 
@@ -243,7 +245,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
 }
 
 /// 同梱のプラグインと、このMacに追加したプラグイン。
-public struct PluginCatalog: Sendable {
+public struct PluginCatalog: Equatable, Sendable {
     public private(set) var plugins: [Plugin] = []
     /// 読み込めなかったフォルダと、その理由
     public private(set) var problems: [FileProblem] = []

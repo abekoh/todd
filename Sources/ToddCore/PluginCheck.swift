@@ -47,7 +47,7 @@ public struct PluginCheck: Encodable, Sendable {
         folder = TimelineStore.singleLine(source.path, limit: 1000)
         do {
             let plugin = try Plugin(folder: source, isSource: true)
-            (id, name, version, kind) = (plugin.id, plugin.name, TimelineStore.singleLine(plugin.manifest.version, limit: 40), plugin.manifest.type)
+            (id, name, version, kind) = (plugin.id, plugin.name, plugin.displayVersion, plugin.manifest.type)
             for setting in plugin.manifest.settings ?? [] {
                 guard let value = setting.default else { continue }
                 do { _ = try setting.parse(value.text) } catch { warnings.append("defaultが型に合いません: \(Self.message(error))") }
@@ -76,6 +76,7 @@ public struct PluginCheck: Encodable, Sendable {
                 title: text.title, summary: text.summary, author: text.author, url: text.url)
         }
         samples = Array(cleaned.prefix(Self.sampleLimit))
+        if result.items.isEmpty { warnings.append("項目が0件です。取得できるものがあるはずなら、読み取り方を確かめてください") }
         warn(result.items.count { $0.externalId.isEmpty }, "externalIdが空なので保存されません")
         warn(result.items.count { !$0.externalId.isEmpty && $0.occurredAt < cutoff }, "occurredAtが30日より前なので保存されません")
         warn(saved.count - Set(saved.map(\.externalId)).count, "externalIdがほかの項目と同じなので、1つにまとめられます")

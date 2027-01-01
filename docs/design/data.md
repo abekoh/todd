@@ -33,7 +33,7 @@
   tmp/                    書き込み途中のファイル
 ```
 
-AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。使用中の端末プラグインは、隣の `TODD-settings/terminal-in-use.json` に記録する。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置く。
+AIやTODDが実行するものは、Codexのチャットから書き換えられないように、このフォルダの外に置く。Claude Codeに渡すスキルは、隣の `TODD-claude-plugin` に置く。使用中の端末プラグインは、隣の `TODD-settings/terminal-in-use.json` に記録する。同期フォルダの場所も、隣の `TODD-settings/location.json` に書く。チャットの作業フォルダになる場所なので、書き換えられると、Codexが次の起動で書き込める範囲を広げられるためである。追加したプラグインは、隣の `TODD-plugins/<id>/` に置き、取り込み元を `TODD-settings/plugin-sources.json` に記録する。
 
 worktreeは `~/worktrees/<リポジトリ>/<ブランチ>` に、リポジトリのないタスクの作業フォルダは `~/workspaces/` に作り、同期フォルダには入れない。どちらにも、タスクのIDとリポジトリの名前を書いた `.todd` を置く。ブランチ名の `/` は、フォルダ名では `-` に置き換える。以前の版が同期フォルダの `work/<UUIDv7>/` に作ったフォルダは、移さずに使い続ける。`~/Library/Application Support` に置かないのは、空白を含む場所では動かない開発ツールがあるためである。
 

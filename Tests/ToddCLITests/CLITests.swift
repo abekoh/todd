@@ -261,6 +261,34 @@ struct CommandLineTool: ~Copyable {
         for tab in ["claude", "claude-work", "codex-work", nil] {
             #expect(try todd.run("plugin", "check", folder, tab: tab).status == 0)
         }
+        // 読み取りに失敗していても空の応答は返せるので、0件は知らせる。
+        #expect(try todd.run("plugin", "check", folder).output.contains("0件です"))
+    }
+
+    /// `enable` と同じく、オーナーが確かめられるときだけ取り込み、削除する。
+    @Test func installsPluginsOnlyWithTheOwnersConfirmation() throws {
+        let todd = CommandLineTool(), installed = todd.root.appending(path: "local-plugins/sample-good").path
+        let folder = try addPlugin("good", "echo '{\"items\":[]}'", in: todd)
+        _ = try addPlugin("broken", "", manifest: "protocolVersion: [", in: todd)
+        try todd.addTab("codex", "resident")
+        try todd.addTab("draft", "draft", agent: "claude")
+        try todd.addTab("work", "work", agent: "claude")
+        for tab in ["codex", "draft", "work", "closed", nil] {
+            #expect(try todd.run("plugin", "install", folder, input: "y\n", tab: tab).status == 2)
+        }
+        #expect(!FileManager.default.fileExists(atPath: installed))
+
+        try todd.addTab("claude", "manual", agent: "claude")
+        let result = try todd.run("plugin", "install", todd.root.appending(path: "source").path, "--json", tab: "claude")
+        #expect(result.status == 0 && result.error.contains("取り込めません"))
+        #expect(try result.array().map { $0["id"] as? String } == ["sample-good"] && result.array().first?["enabled"] as? Bool == false)
+        #expect(try todd.run("plugin", "install", todd.root.appending(path: "source/broken").path, tab: "claude").status == 1)
+
+        for tab in ["codex", "work", nil] { #expect(try todd.run("plugin", "remove", "sample-good", input: "y\n", tab: tab).status == 2) }
+        #expect(FileManager.default.fileExists(atPath: installed))
+        #expect(try todd.run("plugin", "remove", "sample-good", tab: "claude").status == 0)
+        #expect(!FileManager.default.fileExists(atPath: installed))
+        #expect(try todd.run("plugin", "remove", "sample-good", tab: "claude").status == 3)
     }
 
     /// 許可の設定がないCodexでも、裏で進むタブからは、対象のタスクに書くことしかできない。

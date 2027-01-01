@@ -34,6 +34,57 @@ extension AppModel {
     /// プラグインの設定を変える。`text` が `nil` なら既定に戻す。
     func setPlugin(_ plugin: Plugin, _ key: String, to text: String?) { run { try $0.setPlugin(plugin, key, to: text) } }
 
+    // MARK: プラグインの取り込み
+
+    /// 取り込む前に、オーナーに見せるもの
+    struct PluginImport: Identifiable {
+        let id = UUID()
+        let candidates: [PluginInstaller.Candidate]
+    }
+
+    /// 更新に使う、取り込み元。なければ `nil`。
+    func pluginSource(_ id: String) async -> URL? { await attempt { PluginInstaller(tasks: $0).source(of: id) } ?? nil }
+
+    /// フォルダにあるプラグインを調べる。`id` を指定すると、更新するものだけに絞る。
+    func findPlugins(in folder: URL, updating id: String? = nil) async -> PluginImport? {
+        await attempt { store in
+            let installer = PluginInstaller(tasks: store)
+            return PluginImport(candidates: try id.map { [try installer.update(of: $0, from: folder)] } ?? installer.candidates(in: folder))
+        }
+    }
+
+    /// 選んだものを取り込む。1つに失敗しても、残りは取り込む。
+    func install(_ candidates: [PluginInstaller.Candidate]) async {
+        do {
+            let failures = try await service.performAside { store -> [String] in
+                let installer = PluginInstaller(tasks: store)
+                var failures: [String] = []
+                for candidate in candidates {
+                    do {
+                        try installer.install(candidate)
+                    } catch {
+                        failures.append("\(candidate.name): \((error as? ToddError)?.message ?? error.localizedDescription)")
+                    }
+                }
+                return failures
+            }
+            if !failures.isEmpty { throw ToddError(.failed, failures.joined(separator: "\n")) }
+        } catch {
+            report(error)
+        }
+        await reloadPlugins()
+    }
+
+    func removePlugin(_ id: String) async {
+        await attempt { try PluginInstaller(tasks: $0).remove(id) }
+        await reloadPlugins()
+    }
+
+    func reloadPlugins() async {
+        await timeline.reloadCatalog()
+        await chat.reloadPlugins()
+    }
+
     // MARK: 開閉と表示
 
     var showsTimeline: Bool { layout.showTimeline ?? true }
