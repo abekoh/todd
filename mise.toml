@@ -19,6 +19,10 @@ rename_exe = "hc"
 description = "TODD.appを .build に作る(デバッグビルドは mise run build debug)"
 run = "scripts/build-app.sh"
 
+[tasks.dmg]
+description = "配布用のTODD.dmgを .build に作る"
+run = "scripts/build-dmg.sh"
+
 [tasks.install]
 description = "TODD.appをビルドし、/Applications に入れて開く"
 run = "scripts/install.sh"

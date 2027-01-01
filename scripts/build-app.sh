@@ -1,10 +1,12 @@
 #!/bin/sh
 # TODD.appを .build/TODD.app に作る。引数に debug を渡すとデバッグビルドになる。
+# 版は TODD_VERSION と TODD_BUILD で渡す。省略すると、今日の日付(日本時間)と 0 になる。
 set -eu
 cd "$(dirname "$0")/.."
 
 configuration=${1:-release}
-version=0.1.0
+version=${TODD_VERSION:-$(TZ=Asia/Tokyo date +%Y.%-m.%-d)}
+build=${TODD_BUILD:-0}
 app=.build/TODD.app
 
 # SwiftUIのマクロはXcodeに含まれるため、選択中の開発環境に関係なくXcodeを使う。
@@ -44,7 +46,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>TODD</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>$build</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>NSHighResolutionCapable</key><true/>
