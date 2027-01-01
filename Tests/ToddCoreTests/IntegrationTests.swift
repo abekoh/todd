@@ -12,8 +12,13 @@ import Testing
         try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "#!/bin/sh\ncat; echo \"$@\"\n".write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
-        integrations = Integrations(environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"], cli: cli.path)
+        integrations = Integrations(environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"], cli: cli.path, skills: cli.deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/skills").path)
+        for name in AssistantGuide.skillNames { try write(name, "\(bundle)/\(name)/SKILL.md") }
     }
+
+    private let bundle = "Applications/TODD.app/Contents/Resources/skills"
+    private func isOutdated(_ item: Integrations.Item) -> Bool { if case .outdated = integrations.state(of: item) { true } else { false } }
+    private func target(_ name: String) -> String? { try? FileManager.default.destinationOfSymbolicLink(atPath: path(name)) }
 
     private func path(_ name: String) -> String { home.appending(path: name).path }
     private func text(_ name: String) throws -> String { try String(contentsOfFile: path(name), encoding: .utf8) }
@@ -49,6 +54,66 @@ import Testing
             #expect(throws: ToddError.self) { try integrations.register(.command) }
             #expect(throws: ToddError.self) { try integrations.unregister(.command) }
         }
+    }
+
+    @Test(arguments: [Integrations.Item.claudeSkills, .codexSkills]) func linksAllSkillsAtOnce(_ item: Integrations.Item) throws {
+        let folder = item == .claudeSkills ? ".claude/skills" : ".agents/skills"
+        #expect(integrations.state(of: item) == .missing)
+        try write("mine", "\(folder)/mine/SKILL.md")
+        try integrations.register(item)
+        try integrations.register(item)
+        #expect(integrations.state(of: item) == .registered)
+        for name in AssistantGuide.skillNames {
+            #expect(target("\(folder)/\(name)") == path("\(bundle)/\(name)"))
+            #expect(try text("\(folder)/\(name)/SKILL.md") == name)
+        }
+        // 足りないものと、消えた別のTODDを指すものは、登録し直せる。
+        try FileManager.default.removeItem(atPath: path("\(folder)/todd"))
+        #expect(isOutdated(item))
+        try FileManager.default.createSymbolicLink(atPath: path("\(folder)/todd"), withDestinationPath: "/gone/.build/TODD.app/Contents/Resources/skills/todd")
+        #expect(isOutdated(item))
+        try integrations.register(item)
+        #expect(integrations.state(of: item) == .registered)
+        try integrations.unregister(item)
+        #expect(integrations.state(of: item) == .missing && target("\(folder)/todd") == nil)
+        #expect(try text("\(folder)/mine/SKILL.md") == "mine" && text("\(bundle)/todd/SKILL.md") == "todd")
+
+        // オーナーの同名のスキルがあれば、どれも登録しない。
+        try write("mine", "other/SKILL.md")
+        for isLink in [false, true] {
+            if isLink { try link("\(folder)/todd-draft", to: "other") } else { try write("mine", "\(folder)/todd-draft/SKILL.md") }
+            guard case .blocked(let reason) = integrations.state(of: item) else { Issue.record("オーナーのスキルを見分けられない"); return }
+            #expect(reason.contains("todd-draft"))
+            #expect(throws: ToddError.self) { try integrations.register(item) }
+            try integrations.unregister(item)
+            #expect(try text("\(folder)/todd-draft/SKILL.md") == "mine" && target("\(folder)/todd") == nil)
+            try FileManager.default.removeItem(atPath: path("\(folder)/todd-draft"))
+        }
+    }
+
+    /// dotfilesの設定が、~/.claude/skills のリンクを ~/.agents/skills に張り直していることがある。
+    @Test func followsSkillLinksThroughTheOtherFolder() throws {
+        try integrations.register(.claudeSkills)
+        for name in AssistantGuide.skillNames { try link(".agents/skills/\(name)", to: ".claude/skills/\(name)") }
+        #expect(integrations.state(of: .codexSkills) == .registered)
+        // Codexの登録は残し、切れないように直接のリンクにする。
+        try integrations.unregister(.claudeSkills)
+        #expect(integrations.state(of: .claudeSkills) == .missing && integrations.state(of: .codexSkills) == .registered)
+        #expect(target(".agents/skills/todd") == path("\(bundle)/todd"))
+        try integrations.unregister(.codexSkills)
+        #expect(integrations.state(of: .codexSkills) == .missing)
+
+        // ほかの手段で先のリンクが消えても、切れたリンクを外せる。
+        for name in AssistantGuide.skillNames { try link(".agents/skills/\(name)", to: ".claude/skills/\(name)") }
+        #expect(isOutdated(.codexSkills))
+        try integrations.unregister(.codexSkills)
+        #expect(target(".agents/skills/todd") == nil && integrations.state(of: .codexSkills) == .missing)
+    }
+
+    @Test func followsTheClaudeConfigFolder() {
+        let moved = Integrations(environment: ["HOME": home.path, "CLAUDE_CONFIG_DIR": path("config")], cli: cli, skills: nil)
+        #expect(moved.file(of: .claudeSkills) == path("config/skills") && moved.file(of: .codexSkills) == path(".agents/skills"))
+        #expect(throws: ToddError.self) { try moved.register(.claudeSkills) }
     }
 
     @Test(arguments: [Integrations.Item.claude, .codex]) func addsOnlyItsOwnHooks(_ item: Integrations.Item) throws {

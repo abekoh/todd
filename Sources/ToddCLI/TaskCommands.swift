@@ -95,7 +95,10 @@ struct TaskCommand: ParsableCommand {
     }
 
     struct Add: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "作成。グループの指定がなければDraftに入る")
+        static let configuration = CommandConfiguration(
+            abstract: "作成。グループの指定がなければDraftに入る",
+            discussion: "--body-file を省くと、見出しだけの本文で作ります。\n\n\(TaskBody.format)"
+        )
 
         @Option(help: "タイトル") var title: String
         @Option(help: "グループの名前かID") var group: String?
@@ -118,10 +121,11 @@ struct TaskCommand: ParsableCommand {
                 .group(try group.map { try context.group($0, snapshot) } ?? .builtIn(.draft))
             }
             context.warnIfUnknown(type: type, snapshot)
+            let body = try bodyFile.map(readBody)
             let repositories = try repository.map(context.repositories.resolve)
             let item = try context.store.add(
                 title: title, to: destination, type: type, workspaces: repositories.map { TaskWorkspace(repository: $0) },
-                body: try bodyFile.map { TaskBody(try readInput($0)) } ?? .template
+                body: body ?? .template
             )
             try context.write(item, output)
         }
@@ -130,7 +134,7 @@ struct TaskCommand: ParsableCommand {
     struct Edit: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "変更",
-            discussion: "固定項目の1つだけを変えるときは、ほかの人の変更を消さないように task section を使ってください。"
+            discussion: "固定項目の1つだけを変えるときは、ほかの人の変更を消さないように task section を使ってください。\n\n\(TaskBody.format)"
         )
 
         @Argument(help: "タスク") var task: String
@@ -151,14 +155,17 @@ struct TaskCommand: ParsableCommand {
             context.warnIfUnknown(type: type, snapshot)
             let item = try context.store.edit(
                 try context.resolve(task, snapshot).id,
-                .init(title: title, type: type, body: try bodyFile.map(readInput))
+                .init(title: title, type: type, body: try bodyFile.map(readBody)?.text)
             )
             try context.write(item, output)
         }
     }
 
     struct Section: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "固定項目の1つを置き換えるか、追記する")
+        static let configuration = CommandConfiguration(
+            abstract: "固定項目の1つを置き換えるか、追記する",
+            discussion: "内容だけを渡してください。見出しは要りません。Goalは1行、StatusとNext Actionは3行以内で書きます。"
+        )
 
         @Argument(help: "タスク") var task: String
         @Argument(help: "項目: Context、Goal、Links、Status、Next Action") var section: FixedSection
@@ -182,6 +189,7 @@ struct TaskCommand: ParsableCommand {
             }
             let item = try context.store.setSection(id, section, to: try readInput(bodyFile), append: append)
             if section == .status { context.reported(id) }
+            warn(try context.store.body(of: id).lengthWarnings(in: [section]))
             try context.write(item, output)
         }
     }

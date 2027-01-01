@@ -155,6 +155,18 @@ func readInput(_ path: String) throws -> String {
     return text.replacing("\r\n", with: "\n")
 }
 
+/// 本文の全体を読む。見出しが決めた形でなければ断り、長すぎる項目は知らせるだけにする。
+func readBody(_ path: String) throws -> TaskBody {
+    let body = TaskBody(try readInput(path))
+    try body.validateFormat()
+    warn(body.lengthWarnings())
+    return body
+}
+
+func warn(_ messages: [String]) {
+    for message in messages { Output.standardError("警告: \(message)") }
+}
+
 extension LocalDate: ExpressibleByArgument {
     public init?(argument: String) { self.init(argument) }
 }

@@ -265,10 +265,13 @@ public struct PluginCatalog: Sendable {
     public init(paths: ToddPaths) { self.init(folders: [Self.bundled, paths.plugins].compactMap(\.self)) }
 
     /// アプリに同梱したプラグインの場所。CLIはアプリの中の `Contents/Helpers` にあり、別の場所からのリンクで起動されることもある。
-    fileprivate static var bundled: URL? {
+    fileprivate static var bundled: URL? { bundledResource("plugins") }
+
+    /// アプリの `Contents/Resources` にあるフォルダ。アプリの外で動いていれば `nil`。
+    static func bundledResource(_ name: String) -> URL? {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
-        return contents.lastPathComponent == "Contents" ? contents.appending(path: "Resources/plugins", directoryHint: .isDirectory) : nil
+        return contents.lastPathComponent == "Contents" ? contents.appending(path: "Resources/\(name)", directoryHint: .isDirectory) : nil
     }
 
     /// リンクを担当するプラグイン

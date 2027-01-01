@@ -32,7 +32,7 @@ Swift Packageとして構成する。
 | ToddCore | タスクの操作、ファイル形式、索引、同期、タイムライン、プラグインの検出と実行、Gitとghqの呼び出し、作業場の管理、リポジトリの索引。UIに依存しない |
 | ToddCLI | `todd` コマンド |
 | ToddUI | SwiftUIとAppKitによるGUIの部品。テストから使えるように、アプリ本体と分ける |
-| ToddApp | アプリの起動と終了。`scripts/build-app.sh` が `TODD.app` にまとめ、`todd` コマンドも同梱する |
+| ToddApp | アプリの起動と終了。`scripts/build-app.sh` が `TODD.app` にまとめ、`todd` コマンドとスキルも同梱する |
 | GmailPlugin | 同梱するGmailプラグイン。外部プロセスとして動くため、ToddCoreに依存しない |
 | GitHubPlugin | 同梱するGitHubプラグイン。外部プロセスとして動くため、ToddCoreに依存しない |
 | HcPlugin | 同梱する端末プラグイン。`hc` とHerdr.appに固有の処理は、すべてここに置く。ToddCoreには依存しない |

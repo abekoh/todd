@@ -12,7 +12,7 @@ struct Todd: ParsableCommand {
             """,
         subcommands: [
             Current.self, Select.self, TaskCommand.self, GroupCommand.self, TypeCommand.self,
-            Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self,
+            Daily.self, GrillCommand.self, DraftCommand.self, ChatCommand.self, HookCommand.self, Instructions.self,
             TimelineCommand.self, PluginCommand.self, WorkspaceCommand.self, RepositoryCommand.self, Refresh.self, Sync.self, Config.self, Doctor.self,
         ]
     )
@@ -53,7 +53,7 @@ enum Main {
         // 使い方の表示は、ライブラリの型になる。
         if String(reflecting: type(of: command)).hasPrefix("ArgumentParser.") { return }
         var allowed: [any ParsableCommand.Type] = [
-            Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self,
+            Current.self, TaskCommand.List.self, TaskCommand.Show.self, TypeCommand.List.self, TimelineCommand.Show.self, HookCommand.self, Instructions.self,
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
         if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self] }

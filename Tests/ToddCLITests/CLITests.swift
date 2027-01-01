@@ -116,11 +116,12 @@ struct CommandLineTool: ~Copyable {
         let todd = CommandLineTool()
         let file = todd.root.appending(path: "secret")
         try FileManager.default.createDirectory(at: todd.root, withIntermediateDirectories: true)
-        try "秘密".write(to: file, atomically: true, encoding: .utf8)
+        let body = "## Context\n秘密\n## Goal\n## Links\n## Status\n## Next Action\n## Logs\n"
+        try body.write(to: file, atomically: true, encoding: .utf8)
         try todd.addTab("resident", "resident")
         #expect(try todd.run("task", "add", "--title", "a", "--body-file", file.path).status == 0)
         #expect(try todd.run("task", "add", "--title", "b", "--body-file", file.path, tab: "resident").status != 0)
-        #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: "本文", tab: "resident").status == 0)
+        #expect(try todd.run("task", "add", "--title", "c", "--body-file", "-", input: body, tab: "resident").status == 0)
         #expect(try todd.run("config", "set", "dataRoot", todd.root.path, tab: "resident").status != 0)
     }
 
@@ -208,6 +209,64 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "done", id, tab: "resident").status == 0)
     }
 
+    @Test func bodiesMustHaveEveryHeadingInOrder() throws {
+        let todd = CommandLineTool()
+        func body(_ sections: [(String, String)]) -> String { sections.map { "## \($0.0)\n\($0.1)\n" }.joined(separator: "\n") + "\n---\n# Note\n" }
+        let names = ["Context", "Goal", "Links", "Status", "Next Action", "Logs"], empty = names.map { ($0, "") }
+        let added = try todd.run("task", "add", "--title", "a", "--body-file", "-", "--json", input: body(empty))
+        let id = try #require(try added.object()["id"] as? String)
+        #expect(added.error.isEmpty)
+
+        var swapped = empty
+        swapped.swapAt(1, 3)
+        for (broken, reason) in [("背景だけ", "## Context、## Goal"), (body(empty.filter { $0.0 != "Status" }), "見出しがありません: ## Status"), (body(swapped), "順番が違います")] {
+            for command in [["task", "add", "--title", "b"], ["task", "edit", id]] {
+                let refused = try todd.run(command + ["--body-file", "-"], input: broken)
+                #expect(refused.status == 2 && refused.error.contains(reason) && refused.error.contains("## Context\n## Goal\n## Links"))
+            }
+        }
+        #expect(try todd.run("task", "list", "--json").array().count == 1)
+
+        // 分量は知らせるだけで、書き込みは止めない。
+        let long = body(empty.map { ($0.0, $0.0 == "Goal" ? "1\n2" : $0.0 == "Next Action" ? "1\n\n2\n3" : $0.0 == "Status" ? "1\n2\n3\n4" : "") })
+        let edited = try todd.run("task", "edit", id, "--body-file", "-", "--json", input: long)
+        #expect(edited.status == 0 && edited.error.contains("Goalが2行") && edited.error.contains("Statusが4行") && !edited.error.contains("Next Action"))
+        #expect(try edited.object()["id"] as? String == id)
+        #expect(try todd.run("task", "section", id, "Next Action", "--body-file", "-", input: "1\n2\n3").error.isEmpty)
+        let appended = try todd.run("task", "section", id, "Next Action", "--append", "--body-file", "-", "--json", input: "4")
+        #expect(try appended.object()["id"] as? String == id && appended.error.contains("Next Actionが4行"))
+        #expect(try todd.run("task", "add", "--help").output.contains("## Next Action"))
+    }
+
+    @Test func instructionsIncludeTheOwnersOwn() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        let common = try todd.run("instructions")
+        #expect(common.status == 0 && common.output.contains("## 本文の書き方") && !common.output.contains("# オーナーの指示"))
+        let file = todd.root.appending(path: "data/instructions.md")
+        try "敬体で書く\n".write(to: file, atomically: true, encoding: .utf8)
+        let both = try todd.run("instructions").output
+        #expect(both.hasPrefix(common.output.trimmingCharacters(in: .newlines)) && both.contains("# オーナーの指示") && both.hasSuffix("敬体で書く\n"))
+        #expect(try todd.run("instructions", "--json").object()["owner"] as? String == "敬体で書く")
+        try todd.addTab("work", "work", task: id)
+        try todd.addTab("draft", "draft", task: id)
+        for tab in ["work", "draft", "unknown"] { #expect(try todd.run("instructions", tab: tab).output == both) }
+    }
+
+    /// TODDの外で開いたAIは、閉じるタブがないので、終わったことだけを残す。
+    @Test func finishesOutsideTabsOnlyWriteLogs() throws {
+        let todd = CommandLineTool()
+        let id = try #require(try todd.run("task", "add", "--title", "a", "--json").object()["id"] as? String)
+        #expect(try todd.run("grill", "finish", id).status == 0)
+        #expect(try todd.run("draft", "finish", id).status == 0)
+        let body = try #require(try todd.run("task", "show", id, "--json").object()["body"] as? String)
+        #expect(body.contains("| TODD | Grillを終えた |") && body.contains("| TODD | AIが内容を書いた |"))
+        // タブの中では、対象を確かめる。
+        try todd.addTab("grill", "grill", task: "other", stage: "interviewing")
+        #expect(try todd.run("grill", "finish", id, tab: "grill").status == 2)
+        #expect(try todd.run("draft", "finish", id, tab: "grill").status == 2)
+    }
+
     @Test func purgesOnlyTrashedTasks() throws {
         let todd = CommandLineTool()
         func add(_ title: String) throws -> String { try #require(try todd.run("task", "add", "--title", title, "--json").object()["id"] as? String) }
@@ -237,7 +296,11 @@ struct CommandLineTool: ~Copyable {
         try FileManager.default.createDirectory(at: todd.root.appending(path: "src/example.com/me/app/.git"), withIntermediateDirectories: true)
         let read = ["grill", "read", id, "--repository"]
         #expect(try todd.run(read + ["example.com/me/none"], tab: "grill").status != 0)
-        for tab in ["work", "unknown", nil] { #expect(try todd.run(read + ["app"], tab: tab).status != 0) }
+        for tab in ["work", "unknown"] { #expect(try todd.run(read + ["app"], tab: tab).status != 0) }
+        // TODDの外では、場所を返すだけで、再開を求めない。
+        let outside = try todd.run(read + ["app", "--json"]).array()
+        #expect(outside.first?["restart"] as? Bool == false && (outside.first?["path"] as? String)?.hasSuffix("example.com/me/app") == true)
+        #expect(try !todd.run(read + ["app"]).output.contains("再開"))
         let items = try todd.run(read + ["app", "--json"], tab: "grill").array()
         #expect(items.first?["repository"] as? String == "example.com/me/app")
         // このMacにあれば、取得せずに場所を返す。HTTPSとSSHでないURLは断る。
