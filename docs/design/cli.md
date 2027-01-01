@@ -6,6 +6,8 @@
 
 - `--json` を付けるとJSONで出力する。AI向けの指示では、常に付けるよう求める。
 - タスクはIDの全体か、一意に決まる末尾4文字以上で指定する。`current` と書くと、GUIで選択中のタスクになる。
+- 本文の全体を渡す `task add` と `task edit` の `--body-file` は、固定項目の6つの見出しが決まった順にそろっていなければ、ひな形を示してエラーにする。
+- Goalが1行、StatusとNext Actionが3行を超えたら、標準エラー出力に警告し、書き込みは続ける。`task section` でも同じである。
 - 長い本文は `--body-file -` で標準入力から渡す。チャットの中では、ファイルのパスは指定できない。
 - 対話的な確認は出さない。確認が必要な操作は、オプションがなければエラーにする。
 
@@ -63,13 +65,14 @@
 | `todd repository get <URL>` | URLのリポジトリを `ghq get` で取得し、場所を返す。このMacにあれば、取得せずに返す。AIが実行するときは、オーナーに確認する |
 | `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |
 | `todd grill start <task> [--prompt-file F] [--agent claude\|codex] [--model M] [--effort E]` | Grillの開始。`F` には追加の依頼を書く |
-| `todd grill read <task> --repository R...` | GrillのAIが、ghqで管理しているリポジトリを読めるようにする。質問中のGrillのタブからだけ使える |
-| `todd grill finish <task>` | Grillの終了宣言 |
+| `todd grill read <task> --repository R...` | GrillのAIが、ghqで管理しているリポジトリを読めるようにする。TODDのタブでは、質問中のGrillからだけ使える。TODDの外では、場所を返すだけになる |
+| `todd grill finish <task>` | Grillの終了宣言。TODDの外では、Logsに書くだけになる |
 | `todd draft start <task> [--prompt-file F]` | AIによる内容作成の開始。依頼を省くと、前回の依頼を使う |
-| `todd draft finish <task>` | 内容作成の終了宣言 |
+| `todd draft finish <task>` | 内容作成の終了宣言。TODDの外では、Logsに書くだけになる |
 | `todd chat list` | チャットタブの一覧 |
 | `todd chat new [--agent claude\|codex]` | 手動のタブを開く |
 | `todd chat focus\|close <tab>` | タブを前面に出す、閉じる |
+| `todd instructions` | AI向けの指示。本文の書き方と、`instructions.md` の全文を出力する。AIのどのタブからも使える |
 | `todd hook [--agent claude\|codex]` | AIのhookから呼ばれる内部用のコマンド。`--agent` は、設定画面で登録したhookが付ける |
 | `todd plugin list` | プラグインの一覧、設定、最後のエラー |
 | `todd plugin enable\|disable <id>` | 有効にする、無効にする。すべてのMacに反映する。有効にするときは設定を見せて確認する。Codexのチャットからは有効にできない |

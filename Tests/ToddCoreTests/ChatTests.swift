@@ -235,7 +235,18 @@ import Testing
     }
 
     @Test func installsTheGuideWithoutTouchingTheOwnersFiles() throws {
-        #expect(try AssistantGuide.install(paths).isEmpty)
+        #expect(try AssistantGuide.install(paths, skills: repositorySkills).isEmpty)
+        for name in AssistantGuide.skillNames {
+            let original = try String(contentsOf: repositorySkills.appending(path: "\(name)/SKILL.md"), encoding: .utf8)
+            #expect(original.hasPrefix("---\nname: \(name)\ndescription: "))
+            for folder in [paths.dataRoot.appending(path: ".claude"), paths.dataRoot.appending(path: ".agents"), paths.claudePlugin] {
+                let copy = try String(contentsOf: folder.appending(path: "skills/\(name)/SKILL.md"), encoding: .utf8)
+                // 増えるのは、上書きするときの印だけである。
+                #expect(copy.contains("todd-managed: \(AssistantGuide.version)"))
+                #expect(copy.replacing(/\n<!-- todd-managed: .*-->\n/, with: "") == original)
+            }
+        }
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: repositorySkills.path).filter { !$0.hasPrefix(".") }) == Set(AssistantGuide.skillNames))
         let skill = paths.dataRoot.appending(path: ".claude/skills/todd-grill/SKILL.md")
         #expect(try String(contentsOf: skill, encoding: .utf8).hasPrefix("---\nname: todd-grill\n"))
         let plugin = paths.claudePlugin
@@ -251,10 +262,14 @@ import Testing
         try "自分で書いた指示".write(to: agents, atomically: true, encoding: .utf8)
         let newer = paths.dataRoot.appending(path: "CLAUDE.md")
         try "todd-managed: 999 新しい版".write(to: newer, atomically: true, encoding: .utf8)
-        #expect(try AssistantGuide.install(paths) == ["AGENTS.md"])
+        #expect(try AssistantGuide.install(paths, skills: repositorySkills) == ["AGENTS.md"])
         #expect(!FileManager.default.fileExists(atPath: planted.path))
         #expect(try String(contentsOf: skill, encoding: .utf8).contains("必ずAskUserQuestionツールを使う"))
         #expect(try String(contentsOf: agents, encoding: .utf8) == "自分で書いた指示")
         #expect(try String(contentsOf: newer, encoding: .utf8).contains("999"))
     }
 }
+
+/// アプリに同梱するスキルの原本
+let repositorySkills = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Resources/skills", directoryHint: .isDirectory)

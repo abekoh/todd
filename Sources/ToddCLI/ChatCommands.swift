@@ -52,7 +52,7 @@ struct GrillCommand: ParsableCommand {
     }
 
     struct Read: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "参考のリポジトリを読めるようにする。GrillをしているAIが使う")
+        static let configuration = CommandConfiguration(abstract: "参考のリポジトリを読めるようにする。GrillをしているAIが使う。TODDの外では、場所を返すだけになる")
         @Argument(help: "タスク") var task: String
         @Option(help: "ghqで管理しているリポジトリ。繰り返して指定できる") var repository: [String]
         @OptionGroup var output: OutputOptions
@@ -75,7 +75,8 @@ struct GrillCommand: ParsableCommand {
                 }
                 return (name: name, path: path)
             }
-            let needed = try chats.addReferences(found, tab: currentTab, task: id)
+            // TODDの外で開いたAIは、自分の許可の設定に従って、そのまま読む。
+            let needed = try currentTab.map { try chats.addReferences(found, tab: $0, task: id) } ?? []
             let items = found.map { Item(repository: $0.name, path: $0.path, restart: needed.contains($0.name)) }
             var text = items.map { "\($0.repository)\n\($0.path)" }.joined(separator: "\n")
             if !needed.isEmpty { text += "\n質問せずに応答を終えてください。TODDが、読めるようにして会話を再開します。" }
@@ -84,7 +85,7 @@ struct GrillCommand: ParsableCommand {
     }
 
     struct Finish: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Grillの終わりを宣言する。GrillをしているAIが使う")
+        static let configuration = CommandConfiguration(abstract: "Grillの終わりを宣言する。GrillをしているAIが使う。TODDの外では、Logsに書くだけになる")
         @Argument(help: "タスク") var task: String
 
         func run() throws {
@@ -92,7 +93,7 @@ struct GrillCommand: ParsableCommand {
             let chats = try ChatStore(paths: context.store.paths), id = try context.id(task)
             // 場所を特定しただけなら、Grillはこのあと始まる。
             let isLocating = try currentTab.flatMap(chats.tab)?.isLocating == true
-            try chats.finish(.grill, tab: currentTab, task: id)
+            if let currentTab { try chats.finish(.grill, tab: currentTab, task: id) }
             if !isLocating { try context.store.addLog(id, from: "TODD", "Grillを終えた") }
         }
     }
@@ -120,13 +121,13 @@ struct DraftCommand: ParsableCommand {
     }
 
     struct Finish: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "作成の終わりを宣言する。内容を書いたAIが使う")
+        static let configuration = CommandConfiguration(abstract: "作成の終わりを宣言する。内容を書いたAIが使う。TODDの外では、Logsに書くだけになる")
         @Argument(help: "タスク") var task: String
 
         func run() throws {
             let context = try Context()
             let id = try context.id(task)
-            try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: id)
+            if let currentTab { try ChatStore(paths: context.store.paths).finish(.draft, tab: currentTab, task: id) }
             try context.store.addLog(id, from: "TODD", "AIが内容を書いた")
         }
     }

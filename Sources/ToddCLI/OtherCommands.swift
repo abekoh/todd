@@ -394,3 +394,16 @@ struct Doctor: ParsableCommand {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }
+
+struct Instructions: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "AI向けの指示を表示する。TODDの外で開いたAIが、タスクを読み書きする前に使う",
+        discussion: "本文の書き方と、オーナーが instructions.md に書いた指示を出力します。"
+    )
+    @OptionGroup var output: OutputOptions
+
+    func run() throws {
+        let guidance = try AssistantGuide.guidance(ToddPaths.resolve())
+        try output.write(guidance, text: guidance.text)
+    }
+}

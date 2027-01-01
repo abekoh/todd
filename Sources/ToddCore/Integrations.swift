@@ -1,18 +1,18 @@
 import Foundation
 
-/// このMacへの登録。`todd` コマンド、AIのhook、Gitの除外の設定を、オーナーが設定画面で足し引きする。
+/// このMacへの登録。`todd` コマンド、AIのスキルとhook、Gitの除外の設定を、オーナーが設定画面で足し引きする。
 ///
 /// どれもオーナーの設定ファイルなので、TODDの分だけを書き換える。ファイルがリンクなら、リンクを残して実体を書く。
 public struct Integrations: Sendable {
     public enum Item: String, CaseIterable, Identifiable, Sendable {
-        case command, claude, codex, ignore
+        case command, claudeSkills, codexSkills, claude, codex, ignore
         public var id: String { rawValue }
     }
 
     public enum State: Equatable, Sendable {
         case registered
         case missing
-        /// 以前の版の登録か、別の場所のTODDを指す登録が残っている
+        /// 以前の版の登録か、別の場所のTODDを指す登録が残っているか、一部しか登録されていない
         case outdated(String)
         /// オーナーのものがあるか、ファイルを読めないため、書き換えない
         case blocked(String)
@@ -24,9 +24,12 @@ public struct Integrations: Sendable {
     private let environment: [String: String]
     /// アプリに同梱した `todd`
     private let cli: String
+    /// アプリに同梱したスキルのフォルダ
+    private let skills: String?
     private let home: String
 
-    public init(environment: [String: String], cli: String) {
+    public init(environment: [String: String], cli: String, skills: String? = AssistantGuide.bundledSkills?.path) {
+        self.skills = skills
         self.environment = environment
         self.cli = cli
         home = environment["HOME"] ?? NSHomeDirectory()
@@ -37,11 +40,15 @@ public struct Integrations: Sendable {
     public func file(of item: Item) -> String {
         switch item {
         case .command: "\(home)/.local/bin/todd"
-        case .claude: "\(folder("CLAUDE_CONFIG_DIR") ?? "\(home)/.claude")/settings.json"
+        case .claudeSkills: "\(claudeFolder)/skills"
+        case .codexSkills: "\(home)/.agents/skills"
+        case .claude: "\(claudeFolder)/settings.json"
         case .codex: "\(folder("CODEX_HOME") ?? "\(home)/.codex")/hooks.json"
         case .ignore: ignoreFile
         }
     }
+
+    private var claudeFolder: String { folder("CLAUDE_CONFIG_DIR") ?? "\(home)/.claude" }
 
     private func folder(_ variable: String) -> String? { environment[variable].flatMap { $0.isEmpty ? nil : $0 } }
 
@@ -56,6 +63,7 @@ public struct Integrations: Sendable {
         do {
             return switch item {
             case .command: commandState()
+            case .claudeSkills, .codexSkills: skillsState(item)
             case .claude: try hookState(.claude)
             case .codex: try hookState(.codex)
             case .ignore: try ignoreLines().contains(WorkMarker.name) ? .registered : .missing
@@ -68,6 +76,7 @@ public struct Integrations: Sendable {
     public func register(_ item: Item) throws {
         switch item {
         case .command: try registerCommand()
+        case .claudeSkills, .codexSkills: try registerSkills(item)
         case .claude: try editHooks(.claude) { Self.add(to: &$0, .claude) }
         case .codex: try editHooks(.codex) { Self.add(to: &$0, .codex) }
         case .ignore:
@@ -85,6 +94,7 @@ public struct Integrations: Sendable {
             case .missing: break
             case .blocked(let reason): throw ToddError(.failed, reason)
             }
+        case .claudeSkills, .codexSkills: try unregisterSkills(item)
         case .claude: try editHooks(.claude, Self.removeAll)
         case .codex: try editHooks(.codex, Self.removeAll)
         case .ignore:
@@ -117,6 +127,93 @@ public struct Integrations: Sendable {
         case .missing: try manager.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         }
         try manager.createSymbolicLink(atPath: path, withDestinationPath: cli)
+    }
+
+    // MARK: スキル
+
+    private enum SkillLink: Equatable {
+        case registered, missing
+        /// 別の場所のTODDを指すリンクか、もう一方のAIの登録が消えて切れたリンク
+        case outdated(String)
+        case blocked(String)
+    }
+
+    private func skillLink(_ name: String, in item: Item) -> SkillLink {
+        let path = "\(file(of: item))/\(name)"
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return .missing }
+        guard info.st_mode & S_IFMT == S_IFLNK else { return .blocked("同じ名前の別のスキルがあります: \(name)") }
+        let places = Self.follow(path)
+        // dotfilesの設定などで、もう一方のAIのリンクを経由していても、同梱のスキルに着けば登録済みとみなす。
+        if let skills, let bundled = LocalPath.canonical("\(skills)/\(name)"), LocalPath.canonical(path) == bundled { return .registered }
+        if let place = places.first(where: { $0.hasSuffix("/TODD.app/Contents/Resources/skills/\(name)") }) {
+            return .outdated("別の場所のTODDを指しています: \(LocalPath.abbreviate(place))")
+        }
+        if let last = places.last, last == "\(file(of: Self.otherSkills(item)))/\(name)", lstat(last, &info) != 0 {
+            return .outdated("リンクの先がありません: \(LocalPath.abbreviate(last))")
+        }
+        return .blocked("同じ名前の別のスキルへのリンクがあります: \(name)")
+    }
+
+    private static func otherSkills(_ item: Item) -> Item { item == .claudeSkills ? .codexSkills : .claudeSkills }
+
+    /// リンクを1つずつたどった場所。先がなくても、書かれている場所までを返す。
+    private static func follow(_ path: String) -> [String] {
+        var places: [String] = [], current = path
+        while places.count < 16, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: current) {
+            current = target.hasPrefix("/") ? target : "\((current as NSString).deletingLastPathComponent)/\(target)"
+            current = (current as NSString).standardizingPath
+            places.append(current)
+        }
+        return places
+    }
+
+    private func skillsState(_ item: Item) -> State {
+        let links = AssistantGuide.skillNames.map { skillLink($0, in: item) }
+        for case .blocked(let reason) in links { return .blocked(reason) }
+        for case .outdated(let reason) in links { return .outdated(reason) }
+        if links.allSatisfy({ $0 == .registered }) { return .registered }
+        return links.allSatisfy { $0 == .missing } ? .missing : .outdated("一部のスキルだけが登録されています")
+    }
+
+    /// 1つでもオーナーのものと重なれば、どれも登録しない。
+    private func registerSkills(_ item: Item) throws {
+        let manager = FileManager.default, folder = file(of: item)
+        guard let skills, AssistantGuide.skillNames.allSatisfy({ manager.fileExists(atPath: "\(skills)/\($0)/SKILL.md") }) else {
+            throw ToddError(.notFound, "アプリの中にスキルが見つかりません")
+        }
+        if case .blocked(let reason) = skillsState(item) {
+            throw ToddError(.failed, "\(LocalPath.abbreviate(folder)) に登録できません。\(reason)")
+        }
+        try manager.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        for name in AssistantGuide.skillNames {
+            let path = "\(folder)/\(name)"
+            switch skillLink(name, in: item) {
+            case .registered: continue
+            case .blocked(let reason): throw ToddError(.failed, reason)
+            case .outdated: try manager.removeItem(atPath: path)
+            case .missing: break
+            }
+            try manager.createSymbolicLink(atPath: path, withDestinationPath: "\(skills)/\(name)")
+        }
+    }
+
+    /// TODDのリンクだけを消す。もう一方のAIがこのリンクを経由していたら、切れないように、同梱のスキルを直接指すように直す。
+    private func unregisterSkills(_ item: Item) throws {
+        let manager = FileManager.default, other = Self.otherSkills(item)
+        for name in AssistantGuide.skillNames {
+            let path = "\(file(of: item))/\(name)", dependent = "\(file(of: other))/\(name)"
+            switch skillLink(name, in: item) {
+            case .missing, .blocked: continue
+            case .registered, .outdated: break
+            }
+            let isUsed = skillLink(name, in: other) == .registered && Self.follow(dependent).contains(path)
+            try manager.removeItem(atPath: path)
+            if isUsed, let skills {
+                try manager.removeItem(atPath: dependent)
+                try manager.createSymbolicLink(atPath: dependent, withDestinationPath: "\(skills)/\(name)")
+            }
+        }
     }
 
     // MARK: hook

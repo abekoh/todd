@@ -10,6 +10,15 @@ public enum FixedSection: String, CaseIterable, Codable, Sendable {
     case logs = "Logs"
 
     var heading: String { "## \(rawValue)" }
+
+    /// 書いてよい行数。決めていない項目では `nil`。
+    var lineLimit: Int? {
+        switch self {
+        case .goal: 1
+        case .status, .nextAction: 3
+        case .context, .links, .logs: nil
+        }
+    }
 }
 
 /// 本文の `---` より後ろにあるNoteの1つ。
@@ -112,6 +121,41 @@ public struct TaskBody: Equatable, Sendable {
     public static let template = TaskBody(
         FixedSection.allCases.map(\.heading).joined(separator: "\n") + "\n\n---\n\(TaskNote.first.text)\n"
     )
+
+    // MARK: 書式
+
+    /// `--body-file` の書式の説明。コマンドの使い方とエラーに載せる。
+    public static let format = """
+        本文には、次の6つの見出しをすべて、この順で書いてください。内容のない項目も見出しは残します。
+
+        \(template.text)
+        Goalは1行、StatusとNext Actionは3行以内で書きます。
+        """
+
+    /// AIなどが渡した本文の全体に、固定項目の見出しが決まった順でそろっているかを確かめる。画面での編集では使わない。
+    public func validateFormat() throws {
+        let sections = Structure(Self.lines(text)).sections
+        let missing = FixedSection.allCases.filter { sections[$0] == nil }
+        let positions = FixedSection.allCases.compactMap { sections[$0]?.lowerBound }
+        let reason: String
+        if !missing.isEmpty {
+            reason = "本文に見出しがありません: \(missing.map(\.heading).joined(separator: "、"))"
+        } else if positions != positions.sorted() {
+            reason = "本文の見出しの順番が違います"
+        } else {
+            return
+        }
+        throw ToddError(.invalidInput, "\(reason)\n\(Self.format)")
+    }
+
+    /// 決めた行数を超えた項目の警告。空行は数えない。
+    public func lengthWarnings(in sections: [FixedSection] = FixedSection.allCases) -> [String] {
+        sections.compactMap { section in
+            guard let limit = section.lineLimit else { return nil }
+            let count = Self.lines(self.section(section) ?? "").count { !$0.allSatisfy(\.isWhitespace) }
+            return count > limit ? "\(section.rawValue)が\(count)行あります。\(limit)行以内で書いてください" : nil
+        }
+    }
 
     // MARK: 固定項目
 
