@@ -99,6 +99,10 @@ final class ChatController {
     @ObservationIgnored private var deliveryFailure: String?
     @ObservationIgnored private var syncing: Task<Void, Never>?
     @ObservationIgnored private var needsSync = false
+    /// 使用中のプラグインが入れ替わり、つなぎ直す必要があるか
+    @ObservationIgnored private var needsReconnect = false
+    @ObservationIgnored private var reloadingPlugins: Task<Void, Never>?
+    @ObservationIgnored private var needsPlugins = false
 
     init(
         tasks: TaskStore, cli: String = ChatController.bundledCLI, startupLimit: Duration = .seconds(10), interval: TimeInterval = 2,
@@ -111,6 +115,7 @@ final class ChatController {
         self.startupLimit = startupLimit
         self.loadEnvironment = loadEnvironment
         store = try ChatStore(paths: tasks.paths)
+        terminalPlugins = PluginCatalog(paths: tasks.paths).terminals
     }
 
     /// アプリに同梱した `todd`。`swift run` で起動したときは、同じフォルダにあるものを使う。
@@ -228,11 +233,39 @@ final class ChatController {
               let (current, configured) = try? await background({ (try selection.current(), try selection.configured()) }),
               choice == self.choice, !isSwitching else { return }
         guard current == choice else { return await reconnect() }
+        if needsReconnect, launching.isEmpty {
+            needsReconnect = false
+            return await reconnect()
+        }
         let pending = configured == choice ? nil : configured
         if pending != pendingTerminal { pendingTerminal = pending }
         if let following = switchRequest?.following, following != pending { switchRequest = nil }
         guard let pending else { return declined = nil }
         if switchRequest == nil { await follow(pending) }
+    }
+
+    /// 取り込みや削除のあとに、端末のプラグインを読み直す。使用中のものが変わったら、次の同期でつなぎ直す。AIは止めない。
+    func reloadPlugins() async {
+        needsPlugins = true
+        if let reloadingPlugins { return await reloadingPlugins.value }
+        let paths = paths
+        let task = Task { @MainActor in
+            while needsPlugins {
+                needsPlugins = false
+                if let plugins = try? await background({ PluginCatalog(paths: paths).terminals }) { await update(plugins) }
+            }
+            reloadingPlugins = nil
+        }
+        reloadingPlugins = task
+        await task.value
+    }
+
+    private func update(_ plugins: [Plugin]) async {
+        guard plugins != terminalPlugins else { return }
+        func used(_ plugins: [Plugin]) -> Plugin? { plugins.first { $0.id == choice?.plugin } }
+        if let plugin = used(plugins), plugin != used(terminalPlugins) { needsReconnect = true }
+        terminalPlugins = plugins
+        await sync()
     }
 
     private func reconnect() async {
@@ -636,7 +669,7 @@ final class ChatController {
     // MARK: 表示
 
     /// このMacで使える端末のプラグイン
-    @ObservationIgnored private(set) lazy var terminalPlugins = PluginCatalog(paths: paths).terminals
+    private(set) var terminalPlugins: [Plugin]
     /// このMacで使用中のプラグイン
     var terminalPlugin: String? { choice?.plugin }
 

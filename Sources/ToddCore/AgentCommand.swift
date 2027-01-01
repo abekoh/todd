@@ -191,7 +191,7 @@ public struct AgentCommand: Equatable, Sendable {
             // 設定の変更と、外部のサービスやリポジトリの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
                 let allow: [String]
-                var ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)", "Bash(todd repository refresh:*)", "Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]
+                var ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)", "Bash(todd plugin install:*)", "Bash(todd plugin remove:*)", "Bash(todd repository refresh:*)", "Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]
                 let deny: [String]
             }
             struct Matcher: Encodable { let hooks: [Hook] }

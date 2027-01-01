@@ -24,7 +24,10 @@ final class TimelineController {
     private(set) var showToddEvents = true
     var filter = TimelineFilter.all
 
-    let catalog: PluginCatalog
+    private(set) var catalog: PluginCatalog
+    @ObservationIgnored private let loadCatalog: @Sendable () -> PluginCatalog
+    @ObservationIgnored private var reloadingCatalog: Task<Void, Never>?
+    @ObservationIgnored private var needsCatalog = false
     let store: TimelineStore
     /// 取得を終えたあとに、出来事をタスクに書くために呼ぶ。
     @ObservationIgnored var didFetch: () async -> Void = {}
@@ -43,7 +46,8 @@ final class TimelineController {
         loadEnvironment: @escaping @Sendable () async -> [String: String] = { await AgentEnvironment.shared.value }
     ) throws {
         store = try TimelineStore(paths: paths)
-        self.catalog = catalog ?? PluginCatalog(paths: paths)
+        loadCatalog = { catalog ?? PluginCatalog(paths: paths) }
+        self.catalog = loadCatalog()
         self.loadEnvironment = loadEnvironment
     }
 
@@ -101,8 +105,39 @@ final class TimelineController {
     func configure(_ plugins: [String: PluginConfiguration]) {
         guard plugins != configurations else { return }
         configurations = plugins
-        if case .plugin(let id) = filter, id != "todd", !enabledPlugins.contains(where: { $0.id == id }) { filter = .all }
+        leaveMissingTab()
         fetchDue()
+    }
+
+    /// 取り込みや削除のあとに、プラグインの一覧を読み直す。CLIで変えたときにも呼ばれる。
+    /// 重なった要求はまとめ、最後の要求より後の内容を必ず読む。
+    func reloadCatalog() async {
+        needsCatalog = true
+        if let reloadingCatalog { return await reloadingCatalog.value }
+        let load = loadCatalog
+        let task = Task { @MainActor in
+            while needsCatalog {
+                needsCatalog = false
+                await update(await Task.detached(priority: .userInitiated) { load() }.value)
+            }
+            reloadingCatalog = nil
+        }
+        reloadingCatalog = task
+        await task.value
+    }
+
+    private func update(_ catalog: PluginCatalog) async {
+        guard catalog != self.catalog else { return }
+        PluginIcon.forget()
+        self.catalog = catalog
+        leaveMissingTab()
+        await reload()
+        fetchDue()
+    }
+
+    /// 無効にしたか、削除したプラグインのタブを開いていれば、Allに戻す。
+    private func leaveMissingTab() {
+        if case .plugin(let id) = filter, id != "todd", !enabledPlugins.contains(where: { $0.id == id }) { filter = .all }
     }
 
     // MARK: 取得
@@ -171,12 +206,11 @@ final class TimelineController {
     func reload() async {
         needsReload = true
         if let reloading { return await reloading.value }
-        let ids = catalog.timeline.map(\.id)
         let task = Task { @MainActor in
             while needsReload {
                 needsReload = false
                 do {
-                    let snapshot = self.snapshot
+                    let snapshot = self.snapshot, ids = catalog.timeline.map(\.id)
                     let (entries, statuses) = try await perform { store in
                         (try store.entries(snapshot: snapshot), try Dictionary(uniqueKeysWithValues: ids.map { ($0, try store.status($0)) }))
                     }

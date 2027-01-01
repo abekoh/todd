@@ -73,6 +73,44 @@ import Testing
         #expect(await eventually { (try? other.configuration().plugins["sample"]?.enabled) == false && model.timeline.enabledPlugins.isEmpty })
     }
 
+    /// 取り込み、更新、削除を、起動したまま一覧に反映する。CLIで変えたときは、通知で読み直す。
+    @Test func installedPluginsAppearWithoutRelaunching() async throws {
+        await model.start()
+        defer { model.timeline.stop() }
+        let source = scratch.root.appending(path: "work/extra", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func write(_ id: String, _ version: String, _ manifest: String = "") throws {
+            try? FileManager.default.removeItem(at: source)
+            try FileManager.default.copyItem(at: store.paths.plugins.appending(path: "sample"), to: source)
+            try "id: \(id)\nname: \(id)\nversion: \(version)\nprotocolVersion: 1\nicon: star\nexecutable: ./run\n\(manifest)"
+                .write(to: source.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+        }
+        try write("extra", "0.1.0")
+        await model.install(try #require(await model.findPlugins(in: source)).candidates)
+        let plugin = try #require(model.timeline.catalog["extra"])
+        #expect(model.timeline.disabledPlugins.contains(plugin))
+        model.enable(plugin, true)
+        #expect(await eventually { model.timeline.statuses["extra"]?.fetchedAt != nil })
+
+        try write("extra", "0.2.0")
+        let folder = try #require(await model.pluginSource("extra"))
+        await model.install(try #require(await model.findPlugins(in: folder, updating: "extra")).candidates)
+        #expect(model.timeline.catalog["extra"]?.displayVersion == "0.2.0")
+        #expect(model.timeline.enabledPlugins.contains { $0.id == "extra" })
+
+        model.timeline.filter = .plugin("extra")
+        await model.removePlugin("extra")
+        #expect(model.timeline.catalog["extra"] == nil && model.timeline.filter == .all && model.errorMessage == nil)
+
+        // アプリの外で変えた。
+        try write("tool", "0.1.0", "kind: terminal")
+        let installer = PluginInstaller(tasks: store)
+        try installer.install(try #require(installer.candidates(in: source).first))
+        #expect(await eventually { model.chat.terminalPlugins.contains { $0.id == "tool" } })
+        try installer.remove("tool")
+        #expect(await eventually { model.chat.terminalPlugins.isEmpty })
+    }
+
     private func otherMac() throws -> TaskStore {
         try TaskStore(paths: ToddPaths(dataRoot: store.paths.dataRoot, localRoot: scratch.root.appending(path: "other")))
     }

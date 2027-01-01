@@ -486,10 +486,27 @@ private struct RepositorySettings: View {
 
 private struct PluginSettings: View {
     let model: AppModel
+    @State private var pluginImport: AppModel.PluginImport?
+    @State private var removing: Plugin?
     private var timeline: TimelineController { model.timeline }
+
+    private static let guide = URL(string: "https://github.com/abekoh/todd/blob/main/docs/plugin-guide.md")!
 
     var body: some View {
         Form {
+            Section {
+                LabeledContent {
+                    Button("フォルダから追加…") { choose() }
+                } label: {
+                    Text("プラグインを追加")
+                    Text("このMacにだけ取り込みます。プラグインのフォルダを並べたフォルダを選ぶと、まとめて追加できます。")
+                }
+                Button("プラグインの作り方") { model.openLink(Self.guide) }.buttonStyle(.link)
+                ForEach(timeline.catalog.problems, id: \.file) { problem in
+                    Label("\(LocalPath.abbreviate(problem.file)): \(problem.message)", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).textSelection(.enabled)
+                }
+            }
             Section("タイムライン") {
                 Toggle("TODDの出来事を表示（すべてのMac）", isOn: Binding {
                     model.configuration.showToddEvents
@@ -504,6 +521,7 @@ private struct PluginSettings: View {
                         Text("タイムラインに取り込み、内容を保存します。すべてのMacで有効になります。")
                     }
                     fields(plugin)
+                    if !plugin.isBundled { management(plugin) }
                 }
             }
             Section("AIの端末") {
@@ -523,9 +541,54 @@ private struct PluginSettings: View {
                     }
                 }
                 ForEach(chat.terminalPlugins.filter { $0.id == selected }) { fields($0) }
+                ForEach(chat.terminalPlugins.filter { !$0.isBundled }) { plugin in
+                    management(plugin, isInUse: [selected, chat.terminalPlugin].contains(plugin.id))
+                }
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $pluginImport) { PluginImportSheet(model: model, request: $0) }
+        .alert(
+            "\(removing?.name ?? "")を削除しますか?",
+            isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing
+        ) { plugin in
+            Button("削除", role: .destructive) { Task { await model.removePlugin(plugin.id) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { _ in
+            Text("このMacから削除します。取得済みの項目と設定は残ります。")
+        }
+    }
+
+    /// 追加したプラグインの版と、更新、削除
+    private func management(_ plugin: Plugin, isInUse: Bool = false) -> some View {
+        LabeledContent {
+            Button("更新…") { update(plugin) }.help("取り込んだときのフォルダから、もう一度取り込みます")
+            Button("削除…", role: .destructive) { removing = plugin }
+                .disabled(isInUse).help(isInUse ? "AIの端末に使用中なので、別のツールに切り替えてから削除してください" : "このMacから削除します")
+        } label: {
+            Text(plugin.manifest.type == .terminal ? plugin.name : "追加したプラグイン")
+            Text("版 \(plugin.displayVersion)")
+        }
+    }
+
+    private func update(_ plugin: Plugin) {
+        Task {
+            if let source = await model.pluginSource(plugin.id) {
+                pluginImport = await model.findPlugins(in: source, updating: plugin.id)
+            } else {
+                choose(updating: plugin)
+            }
+        }
+    }
+
+    private func choose(updating plugin: Plugin? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "選択"
+        panel.message = plugin.map { "\($0.name)を取り込んだフォルダが分かりません。新しい版のフォルダを選んでください" } ?? "プラグインのフォルダか、それを並べたフォルダを選んでください"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task { pluginImport = await model.findPlugins(in: folder, updating: plugin?.id) }
     }
 
     private func fields(_ plugin: Plugin) -> some View {
@@ -534,6 +597,69 @@ private struct PluginSettings: View {
             PluginField(setting: setting, value: setting.text(in: configuration), isDefault: configuration.settings[setting.key] == nil) {
                 model.setPlugin(plugin, setting.key, to: $0)
             }
+        }
+    }
+}
+
+/// 見つけたプラグインから、取り込むものを選ぶ画面
+struct PluginImportSheet: View {
+    let model: AppModel
+    let request: AppModel.PluginImport
+    @State private var excluded: Set<String> = []
+    @State private var isInstalling = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var chosen: [PluginInstaller.Candidate] { request.candidates.filter { $0.canInstall && !excluded.contains($0.id) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("プラグインを取り込む").font(.headline)
+            Note("プラグインは、このMacでプログラムとして動きます。中身を信頼できるものだけを選んでください。タイムラインのプラグインは、有効にするまで取得を始めません。")
+            Form { ForEach(request.candidates) { row($0) } }
+                .formStyle(.grouped)
+                .frame(height: min(CGFloat(request.candidates.count) * 84 + 40, 340))
+            HStack {
+                if isInstalling { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("取り込む", action: install).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+            }
+            .disabled(isInstalling)
+        }
+        .padding(20)
+        .frame(width: 500)
+        .interactiveDismissDisabled(isInstalling)
+    }
+
+    @ViewBuilder private func row(_ candidate: PluginInstaller.Candidate) -> some View {
+        if let error = candidate.error {
+            // 選べない行でも理由を読めるように、薄くしない。
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(candidate.name) \(candidate.version)")
+                    Text("取り込めません: \(error)").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        } else {
+            Toggle(isOn: Binding { !excluded.contains(candidate.id) } set: { isOn in
+                if isOn { excluded.remove(candidate.id) } else { excluded.insert(candidate.id) }
+            }) {
+                Text("\(candidate.name) \(candidate.version)")
+                Text(candidate.plugin?.manifest.type == .terminal ? "AIの端末を動かす" : "タイムラインに流す")
+                if !candidate.requires.isEmpty { Text("必要なコマンド: \(candidate.requires.joined(separator: "、"))") }
+                if let notice = candidate.notice { Text(notice).foregroundStyle(.orange) }
+            }
+            .toggleStyle(.checkbox)
+        }
+    }
+
+    private func install() {
+        isInstalling = true
+        Task {
+            await model.install(chosen)
+            dismiss()
         }
     }
 }
