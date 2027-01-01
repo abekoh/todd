@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import ToddCore
-import UniformTypeIdentifiers
 
 extension TimelineEntry {
     static let taskSymbol = "checkmark.square"
@@ -9,15 +8,6 @@ extension TimelineEntry {
 
 extension NSPasteboard.PasteboardType {
     static let toddTimeline = NSPasteboard.PasteboardType("dev.todd.timeline")
-}
-
-/// 並べ替えるためにドラッグしているタブ。タイムライン項目や文字列のドロップ先が受け取らないように、専用の型にする。
-struct TimelineTabDrag: Codable, Transferable {
-    let id: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "dev.todd.timeline-tab"))
-    }
 }
 
 struct TimelineView: View {
@@ -61,20 +51,9 @@ struct TimelineView: View {
     private var header: some View {
         HStack(spacing: 4) {
             ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    tab(.all, "All") { Text("All") }
-                    tab(.favorites, "お気に入り") { Image(systemName: "star.fill") }
-                    ForEach(timeline.tabs, id: \.self) { id in
-                        movableTab(id)
-                            .draggable(TimelineTabDrag(id: id))
-                            .dropDestination(for: TimelineTabDrag.self) { items, _ in
-                                guard let source = items.first?.id, source != id else { return false }
-                                model.moveTimelineTab(source, to: id)
-                                return true
-                            }
-                    }
-                }
-                .frame(maxHeight: .infinity)
+                TimelineTabStrip(model: model)
+                    .background(WindowMoveBlocker())
+                    .frame(maxHeight: .infinity)
             }
             .scrollIndicators(.never)
             // オーナーが始めた更新は、一覧の上端に出す。
@@ -87,29 +66,6 @@ struct TimelineView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
         .frame(height: 40)
-    }
-
-    /// TODDかプラグインのタブ
-    @ViewBuilder private func movableTab(_ id: String) -> some View {
-        if let plugin = timeline.enabledPlugins.first(where: { $0.id == id }) {
-            tab(.plugin(id), plugin.name) { PluginIcon(plugin: plugin) }
-        } else {
-            tab(.plugin(id), "TODD") { Image(systemName: TimelineEntry.taskSymbol) }
-        }
-    }
-
-    private func tab(_ filter: TimelineFilter, _ name: String, @ViewBuilder label: () -> some View) -> some View {
-        let isSelected = timeline.filter == filter
-        let label = label()
-        return Button { timeline.filter = filter } label: {
-            label
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
-                .contentShape(.rect)
-        }
-        .help(name)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder private var content: some View {
@@ -148,6 +104,95 @@ struct TimelineView: View {
         } else {
             ContentUnavailableView("項目はありません", systemImage: "tray")
         }
+    }
+}
+
+/// ポインタが上にある間は、ウィンドウを動かせなくする。見出しはタイトルバーの帯に重なるので、
+/// そのままだと、タブのドラッグでウィンドウが動く。背景色を敷いた画面では、`mouseDownCanMoveWindow` が効かない。
+struct WindowMoveBlocker: NSViewRepresentable {
+    final class Tracker: NSView {
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { window?.isMovable = false }
+        override func mouseExited(with event: NSEvent) { window?.isMovable = true }
+
+        /// ポインタが上にあるまま消えると、`mouseExited` が届かない。
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            window?.isMovable = true
+            super.viewWillMove(toWindow: newWindow)
+        }
+    }
+
+    func makeNSView(context: Context) -> Tracker { Tracker() }
+    func updateNSView(_ view: Tracker, context: Context) {}
+}
+
+/// 絞り込みのタブ。TODDとプラグインのタブは、ドラッグで並べ替える。
+private struct TimelineTabStrip: View {
+    let model: AppModel
+    @State private var frames: [String: CGRect] = [:]
+    @State private var dragged: (id: String, offset: CGFloat)?
+    private var timeline: TimelineController { model.timeline }
+    private var tabs: [String] { timeline.tabs }
+    private static let space = "timelineTabs"
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tab(.all, "All") { Text("All") }
+            tab(.favorites, "お気に入り") { Image(systemName: "star.fill") }
+            ForEach(tabs, id: \.self) { id in
+                movableTab(id)
+                    .offset(x: dragged?.id == id ? dragged?.offset ?? 0 : 0)
+                    // offsetの外で測り、ドラッグ中のずれを含めない。
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[id] = $0 }
+                    .zIndex(dragged?.id == id ? 1 : 0)
+                    .highPriorityGesture(reorder(id))
+            }
+        }
+        .coordinateSpace(.named(Self.space))
+    }
+
+    private func reorder(_ id: String) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+            .onChanged {
+                // ブラウザーのタブと同じく、掴んだタブを開く。
+                timeline.filter = .plugin(id)
+                dragged = (id, $0.translation.width)
+            }
+            .onEnded { drag in
+                dragged = nil
+                // 列から上下に大きく外れて離せば、取り消す。
+                guard let frame = frames[id], abs(drag.location.y - frame.midY) < 40 else { return }
+                let distance = { (tab: String) in abs((frames[tab]?.midX ?? .infinity) - drag.location.x) }
+                if let target = tabs.min(by: { distance($0) < distance($1) }) { model.moveTimelineTab(id, to: target) }
+            }
+    }
+
+    /// TODDかプラグインのタブ
+    @ViewBuilder private func movableTab(_ id: String) -> some View {
+        if let plugin = timeline.enabledPlugins.first(where: { $0.id == id }) {
+            tab(.plugin(id), plugin.name) { PluginIcon(plugin: plugin) }
+        } else {
+            tab(.plugin(id), "TODD") { Image(systemName: TimelineEntry.taskSymbol) }
+        }
+    }
+
+    private func tab(_ filter: TimelineFilter, _ name: String, @ViewBuilder label: () -> some View) -> some View {
+        let isSelected = timeline.filter == filter
+        let label = label()
+        return Button { timeline.filter = filter } label: {
+            label
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+                .contentShape(.rect)
+        }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -54,13 +54,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>UTExportedTypeDeclarations</key>
-    <array>
-        <dict>
-            <key>UTTypeIdentifier</key><string>dev.todd.timeline-tab</string>
-            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
-        </dict>
-    </array>
 </dict>
 </plist>
 PLIST
