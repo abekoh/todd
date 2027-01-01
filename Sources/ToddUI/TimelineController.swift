@@ -15,6 +15,8 @@ final class TimelineController {
     private(set) var statuses: [String: PluginStatus] = [:]
     /// 取得中のプラグイン
     private(set) var fetching: Set<String> = []
+    /// オーナーが始めた更新が続いているタブ。自動の取得は含まない。
+    private var refreshing: Set<TimelineFilter> = []
     /// オーナーが閉じたエラー。同じ失敗が自動の取得で繰り返されても、また出さない。
     private var dismissed: [String: String] = [:]
     private var configurations: [String: PluginConfiguration] = [:]
@@ -26,9 +28,12 @@ final class TimelineController {
     let store: TimelineStore
     /// 取得を終えたあとに、出来事をタスクに書くために呼ぶ。
     @ObservationIgnored var didFetch: () async -> Void = {}
+    /// タスクのLogsを読み直すために呼ぶ。
+    @ObservationIgnored var reloadTasks: () async -> Void = {}
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored private let loadEnvironment: @Sendable () async -> [String: String]
     @ObservationIgnored private var environment: [String: String]?
+    @ObservationIgnored private var fetches: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var reloading: Task<Void, Never>?
     @ObservationIgnored private var needsReload = false
@@ -102,9 +107,36 @@ final class TimelineController {
 
     // MARK: 取得
 
-    func fetchNow() {
-        dismissed = [:]
-        fetch(force: true)
+    /// 表示中のタブを、オーナーが更新している間か
+    var isRefreshing: Bool { refreshing.contains(filter) }
+
+    /// 表示中のタブに、更新する対象があるか
+    var canRefresh: Bool { filter == .plugin("todd") || !refreshTargets.isEmpty }
+
+    private var refreshTargets: [Plugin] {
+        guard case .plugin(let id) = filter else { return enabledPlugins }
+        return enabledPlugins.filter { $0.id == id }
+    }
+
+    /// 表示中のタブの分だけを更新する。自動で取得中のプラグインは、その取得が終わるのを待つ。
+    func refresh() {
+        guard canRefresh, !isRefreshing else { return }
+        let filter = filter, targets = refreshTargets
+        refreshing.insert(filter)
+        for plugin in targets { dismissed[plugin.id] = nil }
+        Task {
+            // すぐに終わっても、更新したことが分かるだけの間は表示する。
+            async let shown: Void? = try? Task.sleep(for: .milliseconds(500))
+            if filter == .plugin("todd") {
+                await reloadTasks()
+            } else {
+                if environment == nil { environment = await loadEnvironment() }
+                fetch(targets, force: true)
+                for plugin in targets { await fetches[plugin.id]?.value }
+            }
+            _ = await shown
+            refreshing.remove(filter)
+        }
     }
 
     /// 一覧の上に出すエラー
@@ -114,19 +146,20 @@ final class TimelineController {
 
     func dismissError(of plugin: Plugin) { dismissed[plugin.id] = statuses[plugin.id]?.error }
 
-    private func fetchDue() { fetch(force: false) }
+    private func fetchDue() { fetch(enabledPlugins, force: false) }
 
-    private func fetch(force: Bool) {
+    private func fetch(_ plugins: [Plugin], force: Bool) {
         guard let environment else { return }
-        for plugin in enabledPlugins where !fetching.contains(plugin.id) {
+        for plugin in plugins where !fetching.contains(plugin.id) {
             // 時刻が来ていないのに「取得中」と表示しないように、先に確かめる。
             guard force || statuses[plugin.id]?.isDue(plugin) != false else { continue }
             fetching.insert(plugin.id)
             let configuration = configurations[plugin.id]
-            Task {
+            fetches[plugin.id] = Task {
                 // 失敗の理由は記録され、一覧の上に表示される。定期実行のたびに警告は出さない。
                 if (try? await perform { try $0.fetch(plugin, configuration, environment: environment, force: force) }) == true { await didFetch() }
                 fetching.remove(plugin.id)
+                fetches[plugin.id] = nil
                 await reload()
             }
         }

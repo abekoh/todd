@@ -13,7 +13,12 @@ extension NSPasteboard.PasteboardType {
 struct TimelineView: View {
     let model: AppModel
     let hide: () -> Void
+    @State private var pull = Pull()
     private var timeline: TimelineController { model.timeline }
+
+    init(model: AppModel, hide: @escaping () -> Void) {
+        (self.model, self.hide) = (model, hide)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,10 +62,8 @@ struct TimelineView: View {
                 .frame(maxHeight: .infinity)
             }
             .scrollIndicators(.never)
-            if timeline.fetching.isEmpty {
-                Button("すぐに取得", systemImage: "arrow.clockwise") { timeline.fetchNow() }
-                    .help("すぐに取得").disabled(timeline.enabledPlugins.isEmpty)
-            } else {
+            // オーナーが始めた更新は、一覧の上端に出す。
+            if !timeline.fetching.isEmpty, !timeline.isRefreshing {
                 ProgressView().controlSize(.small).help("取得中")
             }
             Button("タイムラインを隠す", systemImage: "sidebar.right", action: hide).help("タイムラインを隠す")
@@ -86,9 +89,7 @@ struct TimelineView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !timeline.visible.isEmpty {
-            TimelineTable(model: model, entries: timeline.visible, appearance: model.appearance)
-        } else if timeline.entries.isEmpty, timeline.enabledPlugins.isEmpty {
+        if timeline.entries.isEmpty, timeline.enabledPlugins.isEmpty {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
             } description: {
@@ -102,12 +103,71 @@ struct TimelineView: View {
                     }
                 }
             }
-        } else if timeline.filter == .favorites {
+        } else {
+            // 項目がなくても引き下げられるように、表は常に置く。
+            TimelineTable(
+                model: model, entries: timeline.visible, appearance: model.appearance,
+                isRefreshing: timeline.isRefreshing, canRefresh: timeline.canRefresh, pull: $pull
+            )
+            .offset(y: pull.progress * RefreshIndicator.height)
+            .clipped()
+            .overlay { if timeline.visible.isEmpty { placeholder.allowsHitTesting(false) } }
+            .overlay(alignment: .top) { RefreshIndicator(isRefreshing: timeline.isRefreshing, pull: pull, background: model.appearance.background) }
+        }
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if timeline.filter == .favorites {
             ContentUnavailableView("お気に入りはありません", systemImage: "star")
-        } else if !timeline.fetching.isEmpty {
+        } else if !timeline.fetching.isEmpty, !timeline.isRefreshing {
             ProgressView("取得中").controlSize(.small)
         } else {
             ContentUnavailableView("項目はありません", systemImage: "tray")
+        }
+    }
+}
+
+/// 一覧の先頭からさらに引き下げた量。
+/// AppKitの一覧は、指の動きの15分の1ほどしか下がらないので、一覧のずれではなく指の動きで測る。
+struct Pull: Equatable {
+    /// 離すと更新が始まる量
+    static let threshold: CGFloat = 150
+    private(set) var distance: CGFloat = 0
+
+    var progress: CGFloat { min(1, distance / Self.threshold) }
+    var isReady: Bool { distance >= Self.threshold }
+
+    /// 引き下げすぎたあとでも、少し戻せば取り消せるように、量に上限を設ける。
+    mutating func move(_ delta: CGFloat) { distance = min(max(0, distance + delta), Self.threshold * 1.3) }
+}
+
+/// 一覧の上端に出す、引き下げの矢印と、更新中の表示
+struct RefreshIndicator: View {
+    nonisolated static let height: CGFloat = 32
+    let isRefreshing: Bool
+    let pull: Pull
+    let background: NSColor
+
+    var body: some View {
+        if isRefreshing || pull.distance > 0 {
+            Group {
+                if isRefreshing {
+                    ProgressView().controlSize(.small).accessibilityLabel("更新中")
+                } else {
+                    Image(systemName: "arrow.down")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(pull.isReady ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .rotationEffect(.degrees(pull.isReady ? 180 : 0))
+                        .animation(.easeOut(duration: 0.15), value: pull.isReady)
+                        .accessibilityLabel(pull.isReady ? "離すと更新" : "引き下げて更新")
+                }
+            }
+            .frame(width: 24, height: 24)
+            // 一覧の途中を読んでいるときは、項目の上に重なる。
+            .background(Color(nsColor: background), in: .circle)
+            .frame(height: Self.height)
+            .opacity(isRefreshing ? 1 : pull.progress)
+            .allowsHitTesting(false)
         }
     }
 }
@@ -117,12 +177,61 @@ struct TimelineTable: NSViewRepresentable {
     let model: AppModel
     let entries: [TimelineEntry]
     let appearance: AppearanceConfiguration
+    let isRefreshing: Bool
+    let canRefresh: Bool
+    @Binding var pull: Pull
 
     func makeCoordinator() -> TimelineCoordinator { TimelineCoordinator(model: model) }
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.appearance = appearance
         context.coordinator.update(entries)
+        context.coordinator.scrollView.isRefreshing = isRefreshing
+        context.coordinator.scrollView.canRefresh = canRefresh
+        context.coordinator.scrollView.pullChanged = { next in
+            // 離したときは、隙間をなめらかに閉じる。更新が始まるときは、更新中の余白に置き換わる。
+            withAnimation(next.distance == 0 && !model.timeline.isRefreshing ? .easeOut(duration: 0.2) : nil) { pull = next }
+        }
+    }
+}
+
+/// 先頭からさらに引き下げて離すと、更新を始める。
+final class TimelineScrollView: NSScrollView {
+    var canRefresh = true
+    var refresh: () -> Void = {}
+    var pullChanged: (Pull) -> Void = { _ in }
+    private(set) var pull = Pull() { didSet { if pull != oldValue { pullChanged(pull) } } }
+
+    /// 更新している間は、上端の表示の分だけ一覧を下げる。途中を読んでいるときは動かさない。
+    var isRefreshing = false {
+        didSet {
+            guard isRefreshing != oldValue else { return }
+            let position = contentView.bounds.origin
+            // 余白を変えると、AppKitが位置もずらすので、決めた位置に戻す。
+            contentInsets.top = isRefreshing ? RefreshIndicator.height : 0
+            contentView.scroll(to: NSPoint(x: position.x, y: position.y <= 0 ? -contentInsets.top : position.y))
+            reflectScrolledClipView(contentView)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let position = contentView.bounds.minY
+        super.scrollWheel(with: event)
+        track(event.phase, delta: event.scrollingDeltaY, position: position)
+    }
+
+    /// `position` は、動かす前のスクロール位置。慣性のイベントは `phase` が空なので、数えない。
+    func track(_ phase: NSEvent.Phase, delta: CGFloat, position: CGFloat) {
+        if phase.contains(.ended) {
+            let isReady = pull.isReady
+            if isReady { refresh() }
+            pull = Pull()
+        } else if !phase.isDisjoint(with: [.began, .cancelled]) || !canRefresh || isRefreshing {
+            pull = Pull()
+        } else if phase.contains(.changed) {
+            // 先頭に届くまでの動きは、引き下げた量に含めない。
+            pull.move(pull.distance > 0 ? delta : delta - max(0, position))
+        }
     }
 }
 
@@ -135,7 +244,7 @@ final class TimelineTableView: NSTableView {
 
 @MainActor
 final class TimelineCoordinator: NSObject {
-    let scrollView = NSScrollView()
+    let scrollView = TimelineScrollView()
     let table = TimelineTableView()
     var appearance = AppearanceConfiguration() { didSet { if appearance != oldValue { AccentRowView.apply(appearance, to: table) } } }
     private let model: AppModel
@@ -182,6 +291,10 @@ final class TimelineCoordinator: NSObject {
         table.menu = menu
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        // 項目が少なくても、なくても引き下げられるようにする。
+        scrollView.verticalScrollElasticity = .allowed
+        scrollView.refresh = { [model] in model.timeline.refresh() }
         scrollView.drawsBackground = false
     }
 
@@ -235,7 +348,7 @@ final class TimelineCoordinator: NSObject {
             (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TimelineCell)?.show(entries[row], isExpanded: entries[row].id == id)
         }
         guard let target, let offset else { return }
-        table.scroll(NSPoint(x: 0, y: max(0, table.rect(ofRow: target).minY + offset)))
+        table.scroll(NSPoint(x: 0, y: max(-scrollView.contentInsets.top, table.rect(ofRow: target).minY + offset)))
         if id != nil { table.scrollRowToVisible(target) }
     }
 
