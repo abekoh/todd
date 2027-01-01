@@ -147,17 +147,6 @@ public struct ChatRuntime: Sendable {
         try clearWaiting(tab.task, [tab.verdict])
     }
 
-    /// 作業のAIを止める。タブと会話は残すので、続きから再開できる。
-    public func halt(_ id: String) throws {
-        try exclusively {
-            try terminate(id)
-            try chats.processEnded(id)
-            guard let tab = try chats.tab(id) else { return }
-            try chats.record(nil as WaitingState?, for: id)
-            try clearWaiting(tab.task, [tab.verdict])
-        }
-    }
-
     /// 作業のAIの状態を問い合わせ、タスクの待ち状態に反映する。
     @discardableResult
     public func refresh() throws -> [String: RunningAgent] {
@@ -168,7 +157,7 @@ public struct ChatRuntime: Sendable {
         }
     }
 
-    /// 問い合わせている間にAIを止めると、止める前の状態を書き戻してしまうので、同時には行わない。
+    /// アプリとCLIが同時に問い合わせると、古い方の状態を書き戻してしまうので、順に行う。
     private func exclusively<T>(_ body: () throws -> T) throws -> T {
         // プラグインの応答は20秒まで待つので、それより長くする。
         try FileLock.withLock(at: tasks.paths.locks.appending(path: "agents.lock"), timeout: 25, body)
@@ -192,10 +181,10 @@ public struct ChatRuntime: Sendable {
 
     // MARK: 外のアプリ
 
-    /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
-    public var openLabel: String? { (try? plugin())?.plugin.manifest.terminal?.openLabel }
+    /// 端末のプラグイン
+    public var terminal: Plugin? { try? plugin().plugin }
 
-    /// 外のアプリでの場所。チャットは1つにまとめ、作業は作業場ごとに分ける。
+    /// 外のアプリでの場所。作業は作業場ごとに分ける。チャットはTODDだけで見るので、`group` を付けない。
     ///
     /// Herdr.appは、worktreeのまとまりを、もとのリポジトリの下に並べる。1つのまとまりに複数のリポジトリがあると、それができない。
     static func place(_ tab: ChatTab, _ snapshot: TaskSnapshot, _ repositories: GhqRepositories? = nil) -> TerminalPlugin.Placement {
@@ -204,7 +193,7 @@ public struct ChatRuntime: Sendable {
             ? TerminalPlugin.Group(
                 id: (["todd", tab.task ?? tab.id] + (tab.repository.map { [$0.replacing("/", with: "-")] } ?? [])).joined(separator: "-"),
                 name: task.isEmpty ? "作業" : task, parent: repositories.flatMap { parent(of: tab, snapshot, $0) }
-            ) : .init(id: "todd", name: "TODD")
+            ) : nil
         let title = switch tab.kind {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task)"
@@ -220,7 +209,7 @@ public struct ChatRuntime: Sendable {
         return .init(name: repository.split(separator: "/").suffix(2).joined(separator: "/"), folder: worktree.repository)
     }
 
-    /// 動いているAIを、外のアプリにも名前を付けて並べる。まだできない分が残っていれば `false` を返す。
+    /// 動いている作業のAIを、外のアプリにも名前を付けて並べ、チャットは外す。まだできない分が残っていれば `false` を返す。
     public func arrange(_ agents: [String: RunningAgent]) throws -> Bool {
         let snapshot = try tasks.snapshot()
         return try plugin().arrange(chats.tabs().filter { agents[$0.id]?.isLive == true }.map { Self.place($0, snapshot, repositories) })
@@ -229,7 +218,10 @@ public struct ChatRuntime: Sendable {
     /// タブの端末を外のアプリで開く。
     public func open(_ tab: String) throws {
         guard let tab = try chats.tab(tab) else { throw ToddError(.notFound, "タブが見つかりません") }
-        try plugin().open(tab.id, in: Self.place(tab, tasks.snapshot(), repositories).group)
+        guard let group = Self.place(tab, try tasks.snapshot(), repositories).group else {
+            throw ToddError(.failed, "チャットは、外のアプリでは開けません")
+        }
+        try plugin().open(tab.id, in: group)
     }
 
     /// オーナーが自分で開いたAIの端末を、外のアプリで開く。
@@ -245,8 +237,8 @@ public struct ChatRuntime: Sendable {
         let agents = try agents(), snapshot = try tasks.snapshot()
         return try chats.tabs().filter { agents[$0.id]?.isLive == true }.map { tab in
             let place = Self.place(tab, snapshot)
-            guard tab.kind == .work else { return Plugin.visible(place.title) }
-            return Plugin.visible("作業: \(place.group.name)\(tab.repository == nil ? "" : " (\(place.title))")")
+            guard let group = place.group else { return Plugin.visible(place.title) }
+            return Plugin.visible("作業: \(group.name)\(tab.repository == nil ? "" : " (\(place.title))")")
         }
     }
 

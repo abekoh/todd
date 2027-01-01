@@ -4,10 +4,11 @@ version: 0.1.0
 protocolVersion: 1
 kind: terminal
 icon: terminal
+iconImage: ./herdr.svg
 executable: ./hc-plugin
 requires: [hc]
 setup: herdr core(https://herdr.dev)をインストールしてください
 terminal:
   arrange: true
-  openLabel: Herdrで開く
+  openLabel: Open with Herdr
   idVariable: HC_TERMINAL_ID

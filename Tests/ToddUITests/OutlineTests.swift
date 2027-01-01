@@ -378,6 +378,21 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(model.snapshot?.subtasks(of: draft.id).map(\.id) == [child.id])
     }
 
+    /// 動いていると確かめられたときだけ、記号の代わりに進行中の表示を出す。
+    @Test func showsProgressOnlyForAgentsKnownToBeWorking() async throws {
+        let item = try scratch.store.add(title: "a")
+        await model.start()
+        let cell = OutlineCell()
+        func isBusy(_ waiting: WaitingState?, working: Bool, draft: ChatController.DraftState? = nil) throws -> Bool {
+            let item = try scratch.store.setWaiting(item.id, waiting)
+            cell.show(.task(item), model: model, drafts: draft.map { [item.id: $0] } ?? [:], working: working ? [item.id] : [])
+            return !cell.progress.isHidden
+        }
+        #expect(try isBusy(.ai, working: true) && isBusy(nil, working: true))
+        #expect(try !isBusy(.ai, working: false) && !isBusy(.owner, working: true) && !isBusy(.others, working: true))
+        #expect(try isBusy(nil, working: false, draft: .running) && !isBusy(nil, working: true, draft: .failed))
+    }
+
     @Test func clickingGroupNamesTogglesThem() async throws {
         let parent = try scratch.store.add(title: "親")
         try scratch.store.add(title: "子", to: .parent(parent.id))

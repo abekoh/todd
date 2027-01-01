@@ -6,7 +6,7 @@ import ToddCore
 ///
 /// タブの記録はDBにあり、CLIとAIのhookも書き換える。ここではその記録に合わせて、AIを端末のプラグインで起動し、止める。
 /// AIはプラグインの用意した端末で動くので、アプリを終了しても止まらない。画面には、選んだチャットの端末だけをつなぐ。
-/// 作業のAIは画面に出さず、状態だけを追って、止まったら知らせる。
+/// チャットのAIが止まったら知らせる。作業のAIは画面に出さず、状態だけを追う。
 @MainActor
 @Observable
 final class ChatController {
@@ -42,15 +42,19 @@ final class ChatController {
     private(set) var slowToStart: Set<String> = []
     /// チャットを使えない理由
     private(set) var unavailable: String?
+    /// つないでいる端末のプラグイン
+    private(set) var terminalTool: Plugin?
     /// 外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
-    private(set) var openLabel: String?
+    var openLabel: String? { terminalTool?.openLabel }
     /// 確認を待っている、端末のプラグインの切り替え
     private(set) var switchRequest: SwitchRequest?
     /// `config.yaml` で選ばれているが、まだ切り替えていないもの
     private(set) var pendingTerminal: TerminalSelection.Choice?
 
-    /// 作業のAIが止まったことを、オーナーに知らせる。
-    @ObservationIgnored var notify: (WorkAlert) -> Void = { _ in }
+    /// チャットのAIが止まったことを、オーナーに知らせる。
+    @ObservationIgnored var notify: (ChatAlert) -> Void = { _ in }
+    /// TODDが前面にあるか。オーナーが見ているチャットのことは知らせない。
+    @ObservationIgnored var isInFront: () -> Bool = { false }
     @ObservationIgnored var reportError: (any Error) -> Void = { _ in }
     @ObservationIgnored var openLink: (URL) -> Void = { _ in }
     /// 設定のウィンドウを操作しているか
@@ -150,7 +154,7 @@ final class ChatController {
             }
             for tab in idle { stopped[tab.id] = "AIは止まっています" }
             self.runtime = runtime
-            openLabel = runtime.openLabel
+            terminalTool = runtime.terminal
             unavailable = nil
             if !skipped.isEmpty {
                 let names = skipped.joined(separator: "、")
@@ -168,7 +172,7 @@ final class ChatController {
     private func disconnect() {
         changes += 1
         runtime = nil
-        openLabel = nil
+        terminalTool = nil
         (agents, stopped, slowToStart, nextArrange, lastFailure) = ([:], [:], [], .distantPast, nil)
         attention = AttentionTracker()
         for terminal in terminals.values { terminal.close() }
@@ -304,7 +308,7 @@ final class ChatController {
                 agents[tab.id] = nil
                 try await background { try runtime.terminate(tab.id) }
                 ended(tab.id, "AIが終了しました(\(agent.exitCode.map { "終了コード \($0)" } ?? "強制終了"))")
-                if tab.kind == .work, agent.hasCrashed, attention.isReady { notify(WorkAlert(tab, .failed)) }
+                if tab.kind != .work, !tab.isFinished, agent.hasCrashed, attention.isReady { alert(tab, .failed) }
             } else if stopped[tab.id] == nil {
                 if self.agents[tab.id] != nil {
                     ended(tab.id, "AIの端末がなくなりました")
@@ -321,7 +325,7 @@ final class ChatController {
         if agents != self.agents { self.agents = agents }
         if workspaces != self.workspaces { self.workspaces = workspaces }
         if current != tabs { tabs = current }
-        announce(current, agents, sessions)
+        announce(current, agents)
         let gone = sessions.filter { $0.isOver }
         if !gone.isEmpty {
             try await background { try runtime.forget(gone) }
@@ -339,15 +343,20 @@ final class ChatController {
         await arrange(runtime)
     }
 
-    private func announce(_ tabs: [ChatTab], _ agents: [String: RunningAgent], _ sessions: [AgentSession]) {
-        let works = tabs.filter { $0.kind == .work && !$0.wantsClose }
-        let observations = works.compactMap { tab in
+    /// 作業のAIは外のアプリで見るので、チャットだけを知らせる。
+    private func announce(_ tabs: [ChatTab], _ agents: [String: RunningAgent]) {
+        let chats = tabs.filter { $0.kind != .work && !$0.wantsClose }
+        let observations = chats.compactMap { tab in
             agents[tab.id].map { AttentionTracker.Observation(tab, $0, isStuck: isWaitingToStart(tab)) }
-        } + sessions.filter { !$0.isOver || $0.hasCrashed }.map { AttentionTracker.Observation($0) }
-        for (id, attention) in attention.update(observations) {
-            if let tab = works.first(where: { $0.id == id }) { notify(WorkAlert(tab, attention)) }
-            if let session = sessions.first(where: { $0.id == id }) { notify(WorkAlert(session, attention)) }
         }
+        for (id, attention) in attention.update(observations) {
+            if let tab = chats.first(where: { $0.id == id }) { alert(tab, attention) }
+        }
+    }
+
+    private func alert(_ tab: ChatTab, _ attention: Attention) {
+        guard !isInFront() || tab.id != selection else { return }
+        notify(ChatAlert(tab, attention))
     }
 
     /// 外のアプリが後から起動されることもあるので、変わらなくても、間を置いて並べ直す。表示の補助なので、失敗は知らせない。
@@ -470,23 +479,6 @@ final class ChatController {
         }
     }
 
-    /// 作業のAIを止める。会話は残すので、あとで再開できる。
-    func halt(_ id: String) {
-        guard let runtime, launching.insert(id).inserted else { return }
-        Task {
-            do {
-                try await background { try runtime.halt(id) }
-                agents[id] = nil
-                stopped[id] = "AIを止めました"
-            } catch {
-                reportError(error)
-            }
-            launching.remove(id)
-            changes += 1
-            await sync()
-        }
-    }
-
     /// 端末のツールを切り替える。動いているAIがあれば、一覧を示して確かめる。
     func requestSwitch(to id: String, fromSettings: Bool = false) {
         guard let environment, !isSwitching else { return }
@@ -593,6 +585,12 @@ final class ChatController {
     }
 
     func sessions(of task: String, repository: String?) -> [AgentSession] { sessions.filter { $0.task == task && $0.repository == repository } }
+
+    /// このMacで作業のAIが動いているタスク。オーナーが自分で開いたAIも含む。
+    var workingTasks: Set<String> {
+        Set(tabs.filter { $0.kind == .work && agents[$0.id]?.state == .working }.compactMap(\.task)
+            + sessions.filter { $0.state == .working }.map(\.task))
+    }
 
     var draftStates: [String: DraftState] {
         var states: [String: DraftState] = [:]

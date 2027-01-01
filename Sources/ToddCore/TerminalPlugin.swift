@@ -29,11 +29,13 @@ struct TerminalPlugin: Sendable {
         let id: String, name: String
         var parent: Parent?
     }
-    struct Placement: Encodable, Equatable, Sendable { let tab: String, group: Group, title: String }
+    /// `group` が `nil` なら、外のアプリには並べない。
+    struct Placement: Encodable, Equatable, Sendable { let tab: String, group: Group?, title: String }
 
     struct Start: Encodable, Sendable {
         let tab: String
-        let group: Group
+        /// `nil` なら、外のアプリには並べない。
+        let group: Group?
         let name: String
         let command: [String]
         let folder: String

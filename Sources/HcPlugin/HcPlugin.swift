@@ -8,9 +8,9 @@ struct Request: Decodable {
         struct Parent: Decodable { let name: String, folder: String }
         let id: String, name: String, parent: Parent?
     }
-    struct Placement: Decodable { let tab: String, group: Group, title: String }
+    struct Placement: Decodable { let tab: String, group: Group?, title: String }
     struct Start: Decodable {
-        let tab: String, group: Group, name: String, command: [String], folder: String
+        let tab: String, group: Group?, name: String, command: [String], folder: String
         let environment: [String: String], unsetEnvironment: [String], size: HerdrCore.Size
     }
 
@@ -91,8 +91,7 @@ struct HcPlugin {
     }
 
     private func run(_ start: Request.Start) throws -> HerdrCore.Terminal {
-        var labels = Self.place(start.tab, start.group.id)
-        labels[Self.tabLabel] = start.tab
+        let labels = Self.labels(start.tab, start.group)
         // herdr coreは、起動元の環境変数を端末に引き継ぐ。
         let command = [Self.launcher] + start.unsetEnvironment.flatMap { ["-u", $0] } + start.command
         return try core.start(
@@ -119,25 +118,52 @@ struct HcPlugin {
         [spaceLabel: group, spaceTabLabel: "todd-\(tab)"]
     }
 
-    /// Herdr.appで開けるようにし、名前を付ける。名前はHerdr.appが動いている間しか付けられないので、残りがあれば `false` を返す。
+    /// 起動するときに付けるラベル。`group` がなければ、Herdr.appには表示させない。
+    static func labels(_ tab: String, _ group: Request.Group?) -> [String: String] {
+        [tabLabel: tab].merging(group.map { place(tab, $0.id) } ?? [:]) { $1 }
+    }
+
+    /// Herdr.appから外すときに消すラベル。TODDが並べたものでなければ `nil`。
+    ///
+    /// オーナーが自分でHerdr.appに出した端末は、名前の記録もTODDの場所のラベルもないので、外さない。
+    static func obsolete(_ labels: [String: String]) -> [String: String]? {
+        guard let tab = labels[tabLabel], labels[nameLabel] != nil || labels[spaceTabLabel] == "todd-\(tab)" else { return nil }
+        // herdr coreでは、空の値を書くとラベルが消える。
+        return [spaceLabel: "", spaceTabLabel: "", nameLabel: ""]
+    }
+
+    /// 以前の版がHerdr.appに並べた端末を、動かしたまま画面から外す。できなければ `false` を返す。
+    private func hide(_ terminal: HerdrCore.Terminal) throws -> Bool {
+        guard let labels = terminal.labels, let obsolete = Self.obsolete(labels) else { return true }
+        if labels[Self.shownLabel] != nil, try app("terminal.park", ["terminal": terminal.address]) != 0 { return false }
+        try core.label(terminal.address, obsolete)
+        return true
+    }
+
+    /// Herdr.appで開けるようにし、名前を付ける。`group` のないものは、Herdr.appから外す。名前はHerdr.appが動いている間しか付けられないので、残りがあれば `false` を返す。
     private func arrange(_ placements: [Request.Placement]) throws -> Bool {
         let placements = Dictionary(placements.map { ($0.tab, $0) }) { $1 }
+        var isComplete = true
         for terminal in try terminals() where try describe(terminal).isLive {
             guard let labels = terminal.labels, let placement = labels[Self.tabLabel].flatMap({ placements[$0] }) else { continue }
+            guard let group = placement.group else {
+                if try !hide(terminal) { isComplete = false }
+                continue
+            }
             // 以前の版が起動した端末。オーナーがHerdrの画面から外したものは、名前の記録があるので戻さない。
             if labels[Self.spaceLabel] == nil, labels[Self.nameLabel] == nil {
-                try core.label(terminal.address, Self.place(placement.tab, placement.group.id))
+                try core.label(terminal.address, Self.place(placement.tab, group.id))
             }
-            guard labels[Self.shownLabel] != nil, labels[Self.spaceLabel] == placement.group.id else { continue }
-            let name = "\(placement.group.name) / \(placement.title)"
+            guard labels[Self.shownLabel] != nil, labels[Self.spaceLabel] == group.id else { continue }
+            let name = "\(group.name) / \(placement.title)"
             guard labels[Self.nameLabel] != name else { continue }
             // 初めて並べるときだけ用意する。オーナーが閉じたリポジトリのスペースは、開き直さない。
-            if labels[Self.nameLabel] == nil, let parent = placement.group.parent, try !show(parent) { return false }
-            guard try app("space.rename", ["id": placement.group.id, "name": placement.group.name]) == 0,
+            if labels[Self.nameLabel] == nil, let parent = group.parent, try !show(parent) { return false }
+            guard try app("space.rename", ["id": group.id, "name": group.name]) == 0,
                   try app("tab.rename", ["id": "todd-\(placement.tab)", "name": placement.title]) == 0 else { return false }
             try core.label(terminal.address, [Self.nameLabel: name])
         }
-        return true
+        return isComplete
     }
 
     /// Herdr.appで端末を前面に出す。動いていなければ起動し、画面から外されていれば戻す。

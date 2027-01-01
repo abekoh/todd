@@ -88,9 +88,6 @@ import Testing
         try hook("UserPromptSubmit", in: path, process: AgentProcess(id: Int32.max, startedAt: 1, isNested: false))
         let session = try #require(try chats.sessions().first)
         #expect(session.hasCrashed)
-        var tracker = AttentionTracker()
-        _ = tracker.update([])
-        #expect(tracker.update([.init(session)]).map(\.attention) == [.failed])
         #expect(try waiting(task) == nil)
         try chats.record(.ai, forSession: "s")
         try tasks.setWaiting(task, .ai)
@@ -207,8 +204,8 @@ import Testing
 
     @Test func waitsForTheHookBeforeNotifying() throws {
         let item = try tasks.add(title: "a")
-        var tab = try chats.startWork(item.id, agent: .claude)
-        func observe(_ state: String, exit: String = "") throws -> AttentionTracker.Observation {
+        var tab = try chats.startGrill(item.id, agent: .claude)
+        func observe(_ state: String) throws -> AttentionTracker.Observation {
             let json = #"{"id":"t1","tab":"\#(tab.id)","isLive":true,"attach":["/bin/cat"],"state":"\#(state)"}"#
             return .init(tab, RunningAgent(try JSONDecoder().decode(TerminalPlugin.Terminal.self, from: Data(json.utf8)), tab: tab), isStuck: false)
         }
@@ -219,6 +216,16 @@ import Testing
         (tab.isWorking, tab.outcome) = (false, .interrupted)
         #expect(try observe("done").isQuiet)
         tab.outcome = .failed
+        #expect(try observe("done").state == .stopped(.failed))
+        // 用件を終えて閉じるときと、読む場所を増やして起動し直すときは知らせない。その前の許可待ちは知らせる。
+        tab.outcome = .finished
+        #expect(try observe("done").isQuiet == false)
+        tab.isFinished = true
+        #expect(try observe("done").isQuiet && !observe("blocked").isQuiet)
+        (tab.isFinished, tab.unreadRepositories) = (false, ["example.com/me/app"])
+        #expect(try observe("done").isQuiet)
+        // 終わりを宣言せずに止まった作成
+        (tab.unreadRepositories, tab.hasFailed) = (nil, true)
         #expect(try observe("done").state == .stopped(.failed))
     }
 }

@@ -57,7 +57,7 @@ public final class AppModel {
     let repositories: RepositoryController
     let paths: ToddPaths
     let sites: SiteInformation
-    let notifications = WorkNotifications()
+    let notifications = ChatNotifications()
 
     @ObservationIgnored let service: TaskService
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -116,9 +116,10 @@ public final class AppModel {
         }
         chat.notify = { [weak self] alert in
             guard let self else { return }
-            notifications.post(alert, title: alert.task.flatMap { self.snapshot?[$0]?.title } ?? "作業")
+            notifications.post(alert, title: alert.task.flatMap { self.snapshot?[$0]?.title } ?? "チャット")
         }
-        notifications.open = { [weak self] id, task in self?.openWork(id, of: task) }
+        chat.isInFront = { NSApp?.isActive == true }
+        notifications.open = { [weak self] id, task in self?.openChat(id, of: task) }
         chat.openLink = { [weak self] url in self?.openLink(url) }
         chat.timelineReference = { [weak timeline] id in timeline.flatMap { timeline in timeline.entry(id).map(timeline.reference) } }
         watcher = FolderWatcher(folder: store.paths.dataRoot) { [weak self] in
@@ -429,12 +430,11 @@ public final class AppModel {
 
     // MARK: 作業場
 
-    /// 通知から、AIの端末を外のアプリで開く。もう動いていなければ、TODDでタスクを表示する。
-    func openWork(_ id: String, of task: String?) {
-        let isRunning = chat.agents[id] != nil || chat.sessions.contains { $0.id == id && $0.terminal != nil }
-        if isRunning, chat.openLabel != nil { return chat.openOutside(id) }
-        NSApp.activate()
+    /// 通知から、タスクとチャットのタブを表示する。タブがもうなければ、タスクだけを表示する。
+    func openChat(_ id: String, of task: String?) {
+        NSApp?.activate()
         if let task, snapshot?[task] != nil { select(.task(task)) }
+        chat.select(id)
     }
 
     /// タスクの作業場。リポジトリを使わないフォルダは `nil` で表す。

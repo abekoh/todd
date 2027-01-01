@@ -2,37 +2,38 @@ import AppKit
 import ToddCore
 import UserNotifications
 
-/// 作業のAIが止まったことの知らせ
-struct WorkAlert: Equatable {
-    /// タブか、オーナーが開いたAIの会話のID
+/// チャットのAIが止まったことの知らせ
+struct ChatAlert: Equatable {
+    /// タブのID
     let id: String
+    let kind: ChatTab.Kind
     let task: String?
-    let repository: String?
     let agent: ChatAgent
     let attention: Attention
 
     init(_ tab: ChatTab, _ attention: Attention) {
-        (id, task, repository, agent, self.attention) = (tab.id, tab.task, tab.repository, tab.agent, attention)
-    }
-
-    init(_ session: AgentSession, _ attention: Attention) {
-        (id, task, repository, agent, self.attention) = (session.id, session.task, session.repository, session.agent, attention)
+        (id, kind, task, agent, self.attention) = (tab.id, tab.kind, tab.task, tab.agent, attention)
     }
 
     var message: String {
-        let place = repository.map { " (\(TaskWorkspace.label(of: $0)))" } ?? ""
-        return switch attention {
-        case .blocked: "\(agent.name)が許可か回答を待っています\(place)"
-        case .finished: "\(agent.name)が応答を終えました\(place)"
-        case .failed: "\(agent.name)がエラーで止まりました\(place)"
+        let purpose = switch kind {
+        case .grill: "Grill: "
+        case .draft: "作成: "
+        case .resident, .manual, .work: ""
         }
+        let event = switch attention {
+        case .blocked: "\(agent.name)が回答か許可を待っています"
+        case .finished: "\(agent.name)が応答を終えました"
+        case .failed: "\(agent.name)がエラーで止まりました"
+        }
+        return purpose + event
     }
 }
 
 /// macOSの通知を出し、クリックを受け取る。
 @MainActor
-final class WorkNotifications: NSObject, UNUserNotificationCenterDelegate {
-    /// クリックされた通知の、AIとタスクのID
+final class ChatNotifications: NSObject, UNUserNotificationCenterDelegate {
+    /// クリックされた通知の、タブとタスクのID
     var open: (_ id: String, _ task: String?) -> Void = { _, _ in }
     /// アプリとして起動していなければ、通知の仕組みを使えない。
     private let center: UNUserNotificationCenter? = Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
@@ -43,7 +44,7 @@ final class WorkNotifications: NSObject, UNUserNotificationCenterDelegate {
         Task { _ = try? await center?.requestAuthorization(options: [.alert, .sound]) }
     }
 
-    func post(_ alert: WorkAlert, title: String) {
+    func post(_ alert: ChatAlert, title: String) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = title
@@ -55,7 +56,7 @@ final class WorkNotifications: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
     }
 
-    /// TODDを見ていても、作業は画面に出ていないので知らせる。
+    /// TODDが前面にあっても、ほかのタブのことは画面では気付きにくいので知らせる。
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
     }

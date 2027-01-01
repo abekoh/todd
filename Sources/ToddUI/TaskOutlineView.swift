@@ -34,6 +34,8 @@ struct TaskOutlineView: NSViewRepresentable {
     let selection: OutlineKey?
     let collapsed: Set<String>
     var drafts: [String: ChatController.DraftState] = [:]
+    /// 作業のAIが動いているタスク
+    var working: Set<String> = []
     var appearance = AppearanceConfiguration()
 
     func makeCoordinator() -> OutlineCoordinator { OutlineCoordinator(model: model) }
@@ -42,7 +44,7 @@ struct TaskOutlineView: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.appearance = appearance
-        context.coordinator.update(tree: tree, trash: trash, selection: selection, collapsed: collapsed, drafts: drafts)
+        context.coordinator.update(tree: tree, trash: trash, selection: selection, collapsed: collapsed, drafts: drafts, working: working)
     }
 }
 
@@ -55,6 +57,7 @@ final class OutlineCoordinator: NSObject {
     private var tree: [GroupNode]?
     private var trash: [TrashNode] = []
     private var drafts: [String: ChatController.DraftState] = [:]
+    private var working: Set<String> = []
     private var roots: [OutlineRow] = []
     private var rows: [OutlineKey: OutlineRow] = [:]
     /// 閉じている行
@@ -93,15 +96,16 @@ final class OutlineCoordinator: NSObject {
         scrollView.drawsBackground = false
     }
 
-    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, collapsed: Set<String>? = nil, drafts: [String: ChatController.DraftState] = [:]) {
+    func update(tree: [GroupNode], trash: [TrashNode] = [], selection: OutlineKey?, collapsed: Set<String>? = nil, drafts: [String: ChatController.DraftState] = [:], working: Set<String> = []) {
         isUpdating = true
         defer { isUpdating = false }
         let collapsed = collapsed ?? model.collapsedRows, isFolded = collapsed != self.collapsed
         self.collapsed = collapsed
-        if tree != self.tree || trash != self.trash || drafts != self.drafts {
+        if tree != self.tree || trash != self.trash || drafts != self.drafts || working != self.working {
             self.tree = tree
             self.trash = trash
             self.drafts = drafts
+            self.working = working
             rebuild(tree)
             outline.reloadData()
             restoreExpansion(roots)
@@ -221,7 +225,7 @@ extension OutlineCoordinator: NSOutlineViewDataSource, NSOutlineViewDelegate {
         let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineCell ?? OutlineCell()
         cell.identifier = identifier
         cell.appearanceConfiguration = appearance
-        cell.show(row.content, model: model, drafts: drafts)
+        cell.show(row.content, model: model, drafts: drafts, working: working)
         return cell
     }
 
@@ -430,6 +434,11 @@ extension WaitingState {
     }
 }
 
+extension WaitingState? {
+    /// AIが動いていれば、記号の代わりに進行中の表示を出すか。ほかの理由で待っているなら、そちらを優先する。
+    var showsProgress: Bool { self == nil || self == .ai }
+}
+
 /// 種類のアイコン、名前、待ち状態のアイコンを並べた行
 final class OutlineCell: NSTableCellView, ThemedCell {
     var appearanceConfiguration = AppearanceConfiguration() { didSet { if appearanceConfiguration != oldValue { draw() } } }
@@ -439,13 +448,18 @@ final class OutlineCell: NSTableCellView, ThemedCell {
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
     private let waiting = NSImageView()
+    /// AIが動いている間、待ち状態の記号の代わりに出す。
+    let progress = NSProgressIndicator()
 
     init() {
         super.init(frame: .zero)
+        progress.style = .spinning
+        progress.controlSize = .small
+        progress.isDisplayedWhenStopped = false
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [icon, label, waiting])
+        let stack = NSStackView(views: [icon, label, waiting, progress])
         stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -456,23 +470,26 @@ final class OutlineCell: NSTableCellView, ThemedCell {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 18),
+            progress.widthAnchor.constraint(equalToConstant: 14),
+            progress.heightAnchor.constraint(equalToConstant: 14),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState]) {
-        draw = { [weak self, weak model] in if let self, let model { update(content, model, drafts) } }
+    func show(_ content: OutlineRow.Content, model: AppModel, drafts: [String: ChatController.DraftState], working: Set<String>) {
+        draw = { [weak self, weak model] in if let self, let model { update(content, model, drafts, working) } }
         draw()
     }
 
-    private func update(_ content: OutlineRow.Content, _ model: AppModel, _ drafts: [String: ChatController.DraftState]) {
+    private func update(_ content: OutlineRow.Content, _ model: AppModel, _ drafts: [String: ChatController.DraftState], _ working: Set<String>) {
         let size = NSFont.systemFontSize
         var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor]
         var text = ""
         var description: String?
         icon.isHidden = true
         waiting.isHidden = true
+        waiting.toolTip = nil
         toolTip = nil
 
         func show(_ item: TaskItem) {
@@ -526,6 +543,18 @@ final class OutlineCell: NSTableCellView, ThemedCell {
             tint(waiting, draft == .running ? secondaryTextColor : attentionColor)
             waiting.toolTip = text
             description = "\(item.title)、\(text)"
+        }
+        // 手で付けただけのAI待ちと、ほかのMacで動くAIは、動いていることを確かめられないので、記号のままにする。
+        let isBusy = if case .task(let item) = content {
+            drafts[item.id].map { $0 == .running } ?? (working.contains(item.id) && item.waiting.showsProgress)
+        } else { false }
+        progress.isHidden = !isBusy
+        if isBusy {
+            waiting.isHidden = true
+            progress.toolTip = waiting.toolTip ?? "AI待ち"
+            progress.startAnimation(nil)
+        } else {
+            progress.stopAnimation(nil)
         }
         label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
         label.setAccessibilityLabel(description)

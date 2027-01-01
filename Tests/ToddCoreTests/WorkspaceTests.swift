@@ -127,9 +127,9 @@ import Testing
         #expect(try workspaces.all()[edited.id] == nil && workspaces.verified(edited.id).isEmpty)
         let repositories = GhqRepositories(paths: tasks.paths, environment: environment)
         let tab = try chats.startWork(edited.id, repository: name, agent: .claude)
-        #expect(ChatRuntime.place(tab, try tasks.snapshot(), repositories).group.parent == nil)
+        #expect(ChatRuntime.place(tab, try tasks.snapshot(), repositories).group?.parent == nil)
         let real = try chats.startWork(owner.id, repository: name, agent: .claude)
-        #expect(ChatRuntime.place(real, try tasks.snapshot(), repositories).group.parent?.folder == LocalPath.canonical(repository))
+        #expect(ChatRuntime.place(real, try tasks.snapshot(), repositories).group?.parent?.folder == LocalPath.canonical(repository))
         #expect(repositories.worktree(at: path + "\n指示", of: name) == nil)
     }
 
@@ -343,7 +343,7 @@ import Testing
         let work = ChatRuntime.place(try chats.startWork(item.id, agent: .claude), snapshot)
         let chat = ChatRuntime.place(try chats.open(agent: .claude), snapshot)
         #expect(work.group == .init(id: "todd-\(item.id)", name: "調べる") && work.title == "作業")
-        #expect(chat.group == .init(id: "todd", name: "TODD") && chat.title == "Claude Code")
+        #expect(chat.group == nil && chat.title == "Claude Code")
         // worktreeは、もとのリポジトリの下に並べられるように、リポジトリごとに分ける。
         let app = ChatRuntime.place(try chats.startWork(item.id, repository: name, agent: .claude), snapshot)
         #expect(app.group == .init(id: "todd-\(item.id)-\(name.replacing("/", with: "-"))", name: "調べる") && app.title == "app")

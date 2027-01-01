@@ -132,6 +132,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     let folder: URL
     let executable: URL
     public let iconImage: URL?
+    /// 端末を外のアプリで開くボタンの名前。開けないプラグインなら `nil`。
+    public var openLabel: String? { manifest.terminal?.openLabel }
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
