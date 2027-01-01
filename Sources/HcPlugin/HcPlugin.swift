@@ -118,14 +118,16 @@ struct HcPlugin {
         }
     }
 
-    /// 応答を終えているAIに文を送る。状態を伝えないAIでは、TODDが確かめたものとして送る。
+    /// 応答を終えているAIに文を送る。
+    ///
+    /// オーナーが書いている途中の文を待つ間に、AIが動き出し、許可を求めることがある。そこでEnterを押すと許可したことになるので、
+    /// 打つ直前に状態を確かめられるAIにだけ送る。Codexのように状態を伝えないAIには送らない。
     private func send(_ text: String, to tab: String) throws -> Bool {
         guard let terminal = try terminals().first(where: { try $0.labels?[Self.tabLabel] == tab && describe($0).isLive }) else {
             throw Failure(message: "AIの端末が見つかりません")
         }
-        guard ![.some("working"), .some("blocked")].contains(try describe(terminal).state) else { return false }
-        // オーナーが書いている途中の文を待つ間に動き出すことがあるので、送る直前にも確かめさせる。
-        return try core.send(text, to: terminal.address, onlyIfIdle: terminal.status?.state == "idle")
+        guard terminal.status?.state == "idle" else { return false }
+        return try core.sendIfIdle(text, to: terminal.address)
     }
 
     // MARK: Herdr.app

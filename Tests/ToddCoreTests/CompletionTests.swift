@@ -174,6 +174,16 @@ import Testing
         #expect(lines(root.appending(path: "gh")) == [pull])
     }
 
+    /// 同期された設定でサーバーを変えられても、環境変数のトークンは送らない。
+    @Test func doesNotPassEnterpriseTokens() throws {
+        try FakeGhq.script("gh", "env > '\(root.path)/env'\necho '\(merged)'", in: root.appending(path: "bin"))
+        try tasks.updateConfiguration { $0.plugins["github"] = PluginConfiguration(settings: ["host": "ghe.example.com"]) }
+        let tokens = ["GH_ENTERPRISE_TOKEN": "secret", "GITHUB_ENTERPRISE_TOKEN": "secret"]
+        let client = PullRequests(configuration: try tasks.configuration(), environment: runtime.environment.merging(tokens) { $1 })
+        #expect(try client.fetch("https://ghe.example.com/me/app/pull/1").state == .merged)
+        #expect(!lines(root.appending(path: "env")).contains { $0.contains("secret") })
+    }
+
     private func worktree(_ id: String) throws -> String {
         let origin = root.appending(path: "origin").path, source = root.appending(path: "src/\(name)").path
         try FakeGhq.git(["init", "-q", "-b", "main", origin])

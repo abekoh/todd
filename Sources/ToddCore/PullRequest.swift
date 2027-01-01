@@ -31,7 +31,10 @@ public struct PullRequests: Sendable {
     /// 接続先は、github.comと、GitHubプラグインで選んだものに限る。
     public init(configuration: Configuration, environment: [String: String]) {
         let chosen = configuration.plugins["github"]?.settings["host"]?.lowercased()
-        (self.environment, hosts) = (environment, Set(["github.com", chosen].compactMap(\.self)))
+        hosts = Set(["github.com", chosen].compactMap(\.self))
+        // 接続先の設定も同期フォルダにある。次の2つは、ghがgithub.com以外のどのサーバーにも送るので、渡さない。
+        // `gh auth login` で登録した認証情報は、登録したサーバーにだけ送られる。
+        self.environment = environment.filter { !["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].contains($0.key) }
     }
 
     /// 登録したIssueとPRから、PRだけを選ぶ。

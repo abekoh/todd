@@ -54,17 +54,17 @@ struct HerdrCore {
         _ = try call("terminal.label", Parameters(terminal: address, labels: labels), as: Ignored.self)
     }
 
-    /// 文を貼り付けてEnterを押す。AIが動き出していたか、許可を待っていれば、何も打たずに `false` を返す。
+    /// 文を貼り付けてEnterを押す。打つ直前にAIが応答を終えていなければ、何も打たずに `false` を返す。
     ///
     /// 端末で書きかけの文があれば、hcが最大60秒待ってから送る。
-    func send(_ text: String, to address: String, onlyIfIdle: Bool) throws -> Bool {
+    func sendIfIdle(_ text: String, to address: String) throws -> Bool {
         struct Parameters: Encodable {
-            let terminal: String, text: String, condition: String?
+            let terminal: String, text: String, condition = "idle"
             enum CodingKeys: String, CodingKey { case terminal, text, condition = "if" }
         }
         struct Ignored: Decodable {}
         do {
-            _ = try call("terminal.send", Parameters(terminal: address, text: text, condition: onlyIfIdle ? "idle" : nil), as: Ignored.self, timeout: 80)
+            _ = try call("terminal.send", Parameters(terminal: address, text: text), as: Ignored.self, timeout: 80)
             return true
         } catch let error as Refusal where ["blocked", "status_mismatch"].contains(error.kind) {
             return false

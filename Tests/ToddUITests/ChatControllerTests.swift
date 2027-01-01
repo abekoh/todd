@@ -68,7 +68,12 @@ extension Scratch {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let script = """
             #!/bin/sh
-            hook() { printf '{"hook_event_name":"%s","session_id":"s"}' "$1" | todd hook; }
+            # Claude Codeと同じように、端末にも状態を伝える。`reports` がなければ、Codexと同じように伝えない。
+            hook() {
+                printf '{"hook_event_name":"%s","session_id":"s"}' "$1" | todd hook
+                [ -f '\(root.path)/reports' ] || return 0
+                case "$1" in SessionStart|Stop) printf '\\033]7501;state=idle\\007' ;; UserPromptSubmit) printf '\\033]7501;state=working\\007' ;; esac
+            }
             # 指示文は長いので記録しない。
             line="start $PWD"; skip=
             for argument in "$@"; do
@@ -363,7 +368,8 @@ extension Scratch {
     }
 
     /// PRのマージをAIに伝え、AIが宣言し、オーナーが完了にするまで。
-    @Test func mergingLeadsToCompletion() async throws {
+    @Test(arguments: [true, false]) func mergingLeadsToCompletion(reportsState: Bool) async throws {
+        if reportsState { try Data().write(to: scratch.root.appending(path: "reports")) }
         let item = try scratch.store.add(title: "PRを出す"), gh = scratch.root.appending(path: "bin/gh"), state = scratch.root.appending(path: "pull")
         try "#!/bin/sh\ncat '\(state.path)'\n".write(to: gh, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
@@ -382,6 +388,13 @@ extension Scratch {
         try await Task.sleep(for: .milliseconds(600))
         #expect(!FileManager.default.fileExists(atPath: told.path) && !model.isCandidate(item))
         try type("stop", .work)
+        // 打つ直前の状態が分からないAIには、許可の確認に答えてしまわないように、送らない。
+        guard reportsState else {
+            #expect(await eventually { tab(.work)?.isWorking == false })
+            try await Task.sleep(for: .seconds(4))
+            #expect(!FileManager.default.fileExists(atPath: told.path) && model.errorMessage == nil)
+            return
+        }
         #expect(await eventually { model.isCandidate(item) })
         #expect(model.workAgents(of: item).map(\.status) == ["完了を宣言しました"])
         try await Task.sleep(for: .milliseconds(600))
