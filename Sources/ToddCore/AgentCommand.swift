@@ -191,7 +191,7 @@ public struct AgentCommand: Equatable, Sendable {
             // 設定の変更と、外部のサービスやリポジトリの取得の開始は、オーナーに確認する。
             struct Permissions: Encodable {
                 let allow: [String]
-                let ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)", "Bash(todd repository refresh:*)", "Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]
+                var ask = ["Bash(todd workspace clean:*)", "Bash(todd config set:*)", "Bash(todd plugin enable:*)", "Bash(todd plugin use:*)", "Bash(todd plugin set:*)", "Bash(todd repository refresh:*)", "Bash(todd repository get:*)", "Bash(ghq get:*)", "Bash(ghq clone:*)"]
                 let deny: [String]
             }
             struct Matcher: Encodable { let hooks: [Hook] }
@@ -212,7 +212,10 @@ public struct AgentCommand: Equatable, Sendable {
         let allow = commands?.map { "Bash(todd \($0):*)" } ?? ["Bash(todd:*)"]
         // 作業は、必ず専用の作業場で行わせる。
         let deny = ["Bash(todd hook:*)"] + (tab.kind == .work ? [] : ["Edit", "Write", "NotebookEdit"])
-        let settings = Settings(permissions: .init(allow: allow, deny: deny),
+        var permissions = Settings.Permissions(allow: allow, deny: deny)
+        // 任意のプログラムを動かす。チャットでは `todd` を確認なしで許しているので、これだけは尋ねる。作業のAIは、自分の許可の設定に従う。
+        if tab.kind != .work { permissions.ask.append("Bash(todd plugin check:*)") }
+        let settings = Settings(permissions: permissions,
             hooks: tab.kind == .work ? nil : Dictionary(uniqueKeysWithValues: events.map { ($0, [matcher]) }))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
