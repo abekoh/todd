@@ -114,33 +114,41 @@ public struct RepositoryIndex: Sendable {
 
         let work = targets
         progress(0, work.count)
-        let state = Mutex((done: 0, updated: [String](), failures: [String: String]()))
-        let queue = OperationQueue()
+        let state = Mutex((next: 0, done: 0, updated: [String](), failures: [String: String]()))
         // 利用の上限と、このMacの負荷を考えて、同時に頼む数を絞る。
-        queue.maxConcurrentOperationCount = 3
-        for (name, git, commit) in work {
-            queue.addOperation {
-                let failure: String?
-                do {
-                    let summary = try summarize(name, git, claude)
-                    try save(name) { yaml in
-                        yaml["summary"] = summary.summary
-                        yaml[node: "technologies"] = .sequence(.init(summary.technologies.map(YAMLMapping.scalar), .init(.seq), .flow))
-                        yaml["commit"] = commit
+        let workers = min(3, work.count), finished = DispatchSemaphore(value: 0)
+        // `OperationQueue` は、呼び出し元がSwiftの並行処理のスレッドを塞いでいると、始まらないことがある。専用のスレッドを使う。
+        for _ in 0..<workers {
+            Thread {
+                defer { finished.signal() }
+                while let index = state.withLock({ state -> Int? in
+                    guard state.next < work.count else { return nil }
+                    defer { state.next += 1 }
+                    return state.next
+                }) {
+                    let (name, git, commit) = work[index]
+                    let failure: String?
+                    do {
+                        let summary = try summarize(name, git, claude)
+                        try save(name) { yaml in
+                            yaml["summary"] = summary.summary
+                            yaml[node: "technologies"] = .sequence(.init(summary.technologies.map(YAMLMapping.scalar), .init(.seq), .flow))
+                            yaml["commit"] = commit
+                        }
+                        failure = nil
+                    } catch {
+                        failure = (error as? ToddError)?.message ?? error.localizedDescription
                     }
-                    failure = nil
-                } catch {
-                    failure = (error as? ToddError)?.message ?? error.localizedDescription
+                    let done = state.withLock { state in
+                        state.done += 1
+                        if let failure { state.failures[name] = failure } else { state.updated.append(name) }
+                        return state.done
+                    }
+                    progress(done, work.count)
                 }
-                let done = state.withLock { state in
-                    state.done += 1
-                    if let failure { state.failures[name] = failure } else { state.updated.append(name) }
-                    return state.done
-                }
-                progress(done, work.count)
-            }
+            }.start()
         }
-        queue.waitUntilAllOperationsAreFinished()
+        for _ in 0..<workers { finished.wait() }
         return state.withLock { Result(updated: $0.updated.sorted(), failures: $0.failures) }
     }
 
