@@ -438,10 +438,13 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// 何でも実行できてしまうので、確認なしでは使わせないコマンド。`todd` は、TODDが決めた範囲だけを許す。
+    /// ほかのプログラムを動かせて、何でも実行できてしまうので、確認なしでは使わせないコマンド。`todd` は、TODDが決めた範囲だけを許す。
+    /// 名前の後ろに版が付いたもの(`python3.12` など)も含める。
     private static let forbiddenCommands: Set<String> = [
-        "todd", "sh", "bash", "zsh", "fish", "env", "eval", "exec", "command", "xargs", "sudo", "nohup", "time",
-        "python", "python3", "ruby", "perl", "node", "deno", "bun", "osascript", "swift",
+        "todd", "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "env", "eval", "exec", "command", "builtin",
+        "xargs", "find", "sudo", "doas", "nohup", "nice", "time", "timeout", "caffeinate", "watch", "script", "ssh",
+        "open", "launchctl", "make", "awk", "gawk", "sed", "python", "ruby", "perl", "php", "lua", "node", "deno", "bun",
+        "npx", "npm", "pnpm", "yarn", "uv", "uvx", "pip", "pipx", "go", "cargo", "swift", "osascript", "mise", "brew", "docker",
     ]
 
     /// AIの許可の書式に埋め込むので、`*` や区切りの文字で、宣言より広い範囲を許せないようにする。
@@ -449,8 +452,10 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         guard commands.count <= 20 else { throw ToddError(.failed, "chatのcommandsは20件までです") }
         for command in commands {
             let words = command.split(separator: " ", omittingEmptySubsequences: false)
-            guard command.count <= 100, words.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil }),
-                  !forbiddenCommands.contains(words[0].lowercased()) else {
+            let name = words[0].lowercased().replacing(/[0-9.]+$/, with: "")
+            // コマンド名だけを許すと範囲が広すぎるので、サブコマンドまで求める。
+            guard command.count <= 100, words.count >= 2, words.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil }),
+                  !forbiddenCommands.contains(name) else {
                 throw ToddError(.failed, "chatのcommandsには、acli jira のように、コマンド名とサブコマンドを空白1つで区切って指定してください。シェルやインタープリター、todd は指定できません: \(visible(command))")
             }
         }

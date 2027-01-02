@@ -21,7 +21,7 @@ action)
     case $(reply -r .action) in
     ask)
         # promptを返すと、このタスクのチャットが始まる。
-        reply '{ prompt: "次の相談に答えて、結論をLogsに1文で残してください。使っているOSは `uname -sr` で調べられます。\n\n\(.inputs.question)" }'
+        reply '{ prompt: "次の相談に答えて、結論をLogsに1文で残してください。使っているgitの版は `git version` で調べられます。\n\n\(.inputs.question)" }'
         ;;
     create)
         reply '

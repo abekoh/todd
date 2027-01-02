@@ -91,6 +91,8 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "section", other, "Status", "--body-file", "-", input: "x", tab: "chat").status != 0)
         #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "x", tab: "chat").status == 0)
         #expect(try todd.run("task", "done", id, tab: "chat").status != 0)
+        #expect(try todd.run("plugin", "run", "sample", "--completion", "--task", id, tab: "chat").error.contains("--task を指定したボタンだけ"))
+        #expect(try todd.run("plugin", "run", "sample", "ask", tab: "chat").error.contains("--task を指定したボタンだけ"))
     }
 
     @Test func taskTimeline() throws {

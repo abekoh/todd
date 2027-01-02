@@ -69,6 +69,10 @@ enum Main {
         guard allowed.contains(where: { $0 == type(of: command) }) else {
             throw ToddError(.invalidInput, "このタブのAIは、このコマンドを使えません")
         }
+        // 完了の操作はオーナーの判断を表し、Daily Noteのボタンは対象のタスクの外を読むので、プラグインのチャットからは実行させない。
+        if tab?.kind == .plugin, let run = command as? PluginCommand.Run, run.completion || run.task == nil {
+            throw ToddError(.invalidInput, "このタブのAIが実行できるのは、--task を指定したボタンだけです")
+        }
         // 書き込めるのは、このタブのタスクだけにする。
         let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
             ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Note.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
