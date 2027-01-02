@@ -68,8 +68,9 @@ jobs:
       - name: Build
         run: mise run build debug
 
+      # テストが固まることがあるので、打ち切る前に、どこで止まっているかを出す。
       - name: Test
-        run: mise run test
+        run: scripts/watchdog.sh 900 mise run test
 
       # 版は、マージした日(日本時間)にする。再実行しても変わらない。
       - name: Decide version
