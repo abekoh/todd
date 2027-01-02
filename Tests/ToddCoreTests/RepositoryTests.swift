@@ -112,6 +112,19 @@ import Testing
         #expect(try index.refresh(all: true).updated.count == 2 && calls() == 5)
     }
 
+    @Test func summarizesWithTheOwnersAuthentication() throws {
+        // シェルで決めた認証の指定と、オーナーの設定がなければ失敗する `claude`。
+        try FakeGhq.script("claude", """
+            cat > /dev/null
+            [ "$CLAUDE_CODE_USE_BEDROCK" = 1 ] && [ -z "$CLAUDECODE" ] || exit 1
+            case "$*" in *'--setting-sources user --settings {"disableAllHooks":true}'*) ;; *) exit 1 ;; esac
+            printf '%s' '{"is_error":false,"structured_output":{"summary":"要約","technologies":[]}}'
+            """, in: root.appending(path: "bin"))
+        _ = try add("example.com/me/app")
+        let environment = environment.merging(["CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDECODE": "1"]) { $1 }
+        #expect(try RepositoryIndex(paths: paths, environment: environment).refresh().updated == ["example.com/me/app"])
+    }
+
     @Test func keepsTheOldSummaryWhenItFails() throws {
         try addClaude()
         let app = try add("example.com/me/app")

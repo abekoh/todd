@@ -41,7 +41,8 @@ public struct RepositoryIndex: Sendable {
 
     public init(paths: ToddPaths, environment: [String: String]) {
         self.paths = paths
-        self.environment = AgentEnvironment.withoutHost(environment)
+        // Bedrockの指定(CLAUDE_CODE_USE_BEDROCK)のようにシェルで決めた値は、要約のclaudeにも渡す。
+        self.environment = environment.filter { !AgentEnvironment.hostVariables.contains($0.key) && !$0.key.hasPrefix("TODD_") }
     }
 
     // MARK: 読み書き
@@ -158,8 +159,10 @@ public struct RepositoryIndex: Sendable {
             """
         let schema = #"{"type":"object","properties":{"summary":{"type":"string"},"technologies":{"type":"array","items":{"type":"string"}}},"required":["summary","technologies"],"additionalProperties":false}"#
         // 資料に指示が仕込まれていても何も実行できないように、ツールも、フォルダにある設定も使わせない。
+        // Bedrockなどの認証はオーナーの settings.json にあるので読ませ、そこのhookは要約のたびに動かないように止める。
         let arguments = [
-            "-p", "--model", AgentCommand.defaultModel, "--effort", AgentCommand.defaultEffort, "--tools", "", "--setting-sources", "",
+            "-p", "--model", AgentCommand.defaultModel, "--effort", AgentCommand.defaultEffort, "--tools", "", "--setting-sources", "user",
+            "--settings", #"{"disableAllHooks":true}"#,
             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
             "--system-prompt", instructions, "--output-format", "json", "--json-schema", schema,
         ]
