@@ -92,7 +92,8 @@ private struct SidePaneLayout<Main: View, Side: View>: View {
             HStack(spacing: 0) {
                 main.frame(width: isPresented ? max(0, geometry.size.width - current) : geometry.size.width).clipped()
                 if isPresented {
-                    side.frame(width: current)
+                    // 中身が欄より広いと、はみ出した背景が左の欄の端を覆い、そこまでスクロールしても見えなくなる。
+                    side.frame(width: current).clipped()
                         .overlay(alignment: .leading) {
                             Divider().overlay {
                                 Color.clear.frame(width: 9).contentShape(.rect)
