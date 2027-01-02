@@ -68,6 +68,9 @@ import Testing
         "chat: {commands: [jq]}",
         "chat: {commands: ['python3.12 script']}",
         "chat: {commands: ['npx something']}",
+        "chat: {commands: ['python-3 script']}",
+        "chat: {commands: ['xcrun swift']}",
+        "chat: {commands: ['git bisect']}",
     ])
     func rejectsInvalidDeclarations(_ manifest: String) {
         #expect(throws: ToddError.self) { try plugin(manifest, enabled: false) }
