@@ -683,7 +683,7 @@ private struct PluginField: View {
                 Picker(setting.label, selection: Binding { value } set: { save($0) }) {
                     ForEach(setting.choices ?? [], id: \.self) { Text($0).tag($0) }
                 }
-            case .string, .number:
+            case .string, .number, .text:
                 TextField(setting.label, text: $text)
                     .focused($isFocused)
                     .onSubmit(commit)

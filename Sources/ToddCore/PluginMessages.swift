@@ -104,11 +104,14 @@ public struct PluginChange: Decodable, Equatable, Sendable {
 public struct PluginOutcome: Codable, Equatable, Sendable {
     public var message: String?
     public var url: String?
+    /// チャットを始めるための依頼文。タスクとNoteのボタンだけで使う。
+    public var prompt: String?
 
     var cleaned: PluginOutcome {
         PluginOutcome(
             message: message.map { TimelineStore.plain($0, limit: 2000) }.flatMap { $0.isEmpty ? nil : $0 },
-            url: url.flatMap(URL.init(string:)).flatMap { ExternalLink.isAllowed($0) ? $0.absoluteString : nil }
+            url: url.flatMap(URL.init(string:)).flatMap { ExternalLink.isAllowed($0) ? $0.absoluteString : nil },
+            prompt: prompt.map { TimelineStore.plain($0, limit: 10_000) }.flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 }

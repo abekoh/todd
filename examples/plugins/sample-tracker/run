@@ -19,12 +19,16 @@ choices)
     ;;
 action)
     case $(reply -r .action) in
+    ask)
+        # promptを返すと、このタスクのチャットが始まる。
+        reply '{ prompt: "次の相談に答えて、結論をLogsに1文で残してください。使っているOSの版は `sysctl kern.osrelease` で調べられます。\n\n\(.inputs.question)" }'
+        ;;
     create)
         reply '
             ((.inputs.project // "APP") + "-" + .settings.prefix + "-" + .task.id[-4:]) as $key
             | "https://example.com/tracker/\($key)" as $url
             | {
-                frontmatter: { tracker: { key: $key, status: "open", priority: .inputs.priority } },
+                frontmatter: { tracker: { key: $key, url: $url, status: "open", priority: .inputs.priority } },
                 links: [{ url: $url, title: "\($key) \(.task.title)" }],
                 logs: ["課題 \($key) を作った"],
                 message: "課題 \($key) を作りました",
@@ -55,8 +59,10 @@ complete)
     reply '{ frontmatter: { tracker: (.task.data.tracker + { status: "closed" }) }, logs: ["課題 \(.task.data.tracker.key) を完了した"] }'
     ;;
 view)
+    # 課題の題名がタスクの題名と違えば、専用キーを書き戻す。値が同じなら、TODDはファイルを書かない。
     reply '{ tasks: [.tasks[] | .data.tracker as $tracker | select($tracker.key) | {
         id,
+        frontmatter: { tracker: ($tracker + { title: .title }) },
         badge: $tracker.key,
         rows: [
             { label: "番号", text: $tracker.key, url: "https://example.com/tracker/\($tracker.key)" },

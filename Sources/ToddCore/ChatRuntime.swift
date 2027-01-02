@@ -112,13 +112,21 @@ public struct ChatRuntime: Sendable {
            FileManager.default.fileExists(atPath: URL(filePath: folder).appending(path: ".codex").path) {
             throw ToddError(.failed, "\(folder) に .codex があります。中のコマンドが実行されるおそれがあるため、起動しません")
         }
+        var owner: Plugin?, otherPlugins: [String] = []
+        if tab.kind == .plugin {
+            // 許可するコマンドは、起動するたびに、いまの宣言から決める。依頼文の応答では増やせない。
+            let catalog = PluginCatalog(paths: tasks.paths)
+            owner = PluginHost.enabled(catalog, try tasks.configuration().plugins).first { $0.id == tab.plugin }
+            guard owner != nil else { throw ToddError(.failed, "このチャットを始めたプラグインが、無効か削除されています") }
+            otherPlugins = catalog.timeline.map(\.id).filter { $0 != tab.plugin }
+        }
         // 端末を動かすツールがAIの中から起動されていると、そのAIに固有の値を引き継いでしまう。
         let inherited = AgentEnvironment.hostVariables.filter { environment[$0] == nil }
         let placement = Self.place(tab, try tasks.snapshot())
         try begin()
         let terminal = try plugin().start(.init(
             tab: tab.id, group: placement.group, name: "todd-\(tab.kind.rawValue)-\(tab.id.suffix(8))",
-            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added, sources: sources).arguments, folder: folder,
+            command: [executable] + AgentCommand(tab, cli: cli, paths: tasks.paths, workspace: workspace, others: others, references: references, added: added, sources: sources, plugin: owner, otherPlugins: otherPlugins).arguments, folder: folder,
             environment: AgentEnvironment.environment(for: tab, base: environment, cli: cli, paths: tasks.paths),
             unsetEnvironment: inherited, size: size
         ))
@@ -202,6 +210,7 @@ public struct ChatRuntime: Sendable {
         case .resident, .manual: tab.agent.name
         case .draft: "作成: \(task)"
         case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task)"
+        case .plugin: "\(tab.plugin ?? "プラグイン"): \(task)"
         case .work: tab.repository.map { TaskWorkspace.label(of: $0, among: snapshot[tab.task ?? ""]?.workspaces.repositories ?? []) } ?? "作業"
         }
         return .init(tab: tab.id, group: group, title: title)

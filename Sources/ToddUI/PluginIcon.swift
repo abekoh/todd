@@ -33,6 +33,20 @@ struct PluginIcon: View {
     }
 }
 
+/// ボタンの名前と記号。記号は、ボタンの指定、プラグインの画像、プラグインの記号の順に使う。
+struct PluginActionLabel: View {
+    let plugin: Plugin
+    let action: PluginManifest.Action
+
+    var body: some View {
+        if action.icon == nil, let logo = PluginIcon.logo(of: plugin) {
+            Label { Text(action.label) } icon: { Image(nsImage: logo) }
+        } else {
+            Label(action.label, systemImage: action.icon ?? plugin.manifest.icon)
+        }
+    }
+}
+
 extension NSImage {
     /// 1色の画像を、指定した色で塗ったもの
     func filled(with color: NSColor) -> NSImage {

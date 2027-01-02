@@ -437,6 +437,14 @@ public final class AppModel {
 
     /// プラグインのボタン。保存した内容を渡すので、先に保存する。
     func requestPlugin(_ plugin: Plugin, _ action: PluginManifest.Action) {
+        // URLを開くだけのボタンは、画面を挟まず、実行ファイルも呼ばない。
+        if action.opensURL {
+            guard let task = selectedTask?.id else { return }
+            Task {
+                if let data = await attempt({ try $0.data(of: task) }), let url = action.url(in: data) { openLink(url) }
+            }
+            return
+        }
         let document = editor.document, noteIndex = editor.noteIndex
         Task {
             await editor.flush()

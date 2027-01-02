@@ -264,7 +264,7 @@ struct PluginCommand: ParsableCommand {
         @OptionGroup var output: OutputOptions
 
         func run() throws {
-            try authorizePluginExecution(orAsk: "ターミナルで todd plugin check を実行する")
+            try authorizePluginExecution(nil, orAsk: "ターミナルで todd plugin check を実行する")
             let environment = ProcessInfo.processInfo.environment
             let checks = try PluginCheck.sources(in: URL(filePath: (folder as NSString).expandingTildeInPath)).map { PluginCheck($0, environment: environment) }
             try output.write(checks, text: checks.map(Self.text).joined(separator: "\n\n"))

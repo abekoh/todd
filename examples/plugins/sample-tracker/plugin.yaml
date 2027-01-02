@@ -4,6 +4,8 @@ name: 見本の課題管理
 version: 0.1.0
 protocolVersion: 1
 icon: ticket
+# actionsのiconを省いたボタンには、この画像を出す
+iconImage: ./tracker.svg
 executable: ./run
 requires: [jq]
 # タイムラインの取得はしない
@@ -14,7 +16,24 @@ settings:
     type: string
     default: "SMP"
 frontmatter: [tracker]
+# ボタンから始めたチャットのAIが、確認なしで使える外部のコマンド
+chat:
+  commands: [sysctl kern.osrelease]
 actions:
+  - id: open
+    label: 見本の課題を開く
+    target: task
+    icon: arrow.up.forward.square
+    # 専用キーのURLを、すぐに開く。URLがないタスクには出ない。
+    open: tracker.url
+  - id: ask
+    label: 見本のAIに相談
+    target: task
+    inputs:
+      - key: question
+        label: 相談したいこと
+        type: text
+        required: true
   - id: create
     label: 見本の課題を作る
     target: task

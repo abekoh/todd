@@ -132,6 +132,7 @@ private struct TabButton: View {
         case .resident, .manual, .work: "bubble.left"
         case .draft: "pencil.line"
         case .grill: tab.isLocating ? "magnifyingglass" : "flame"
+        case .plugin: "puzzlepiece.extension"
         }
     }
 
@@ -141,6 +142,7 @@ private struct TabButton: View {
         case .resident, .manual, .work: tab.agent.name
         case .draft: "作成: \(task ?? "")"
         case .grill: "\(tab.isLocating ? "場所を特定" : "Grill"): \(task ?? "")"
+        case .plugin: "\(model.plugins.enabled.first { $0.id == tab.plugin }?.name ?? tab.plugin ?? "プラグイン"): \(task ?? "")"
         }
     }
 

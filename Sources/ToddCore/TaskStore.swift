@@ -1004,6 +1004,22 @@ public final class TaskStore: Sendable {
     /// タスクのfrontmatterにある、専用キーの名前
     public func dataKeys(of id: String) throws -> Set<String> { Set(try file(id).frontmatter.keys) }
 
+    /// タスクのfrontmatterの値
+    public func data(of id: String) throws -> [String: JSONValue] {
+        let frontmatter = try file(id).frontmatter
+        return Dictionary(uniqueKeysWithValues: frontmatter.keys.compactMap { key in frontmatter[node: key].map { (key, JSONValue($0)) } })
+    }
+
+    /// 表示の取得で返された値を、専用キーに書く。値が変わらなければ、ファイルを書かない。
+    ///
+    /// 取得は長くかかるので、渡したあとに変わったキーは、古い値で戻さないように書かない。
+    func applyView(_ data: [String: JSONValue], of plugin: Plugin, to sent: PluginTask) throws {
+        let current = try self.data(of: sent.id)
+        let frontmatter = data.filter { plugin.dataKeys.contains($0.key) && current[$0.key] == sent.data[$0.key] }
+        guard frontmatter.contains(where: { current[$0.key] ?? .null != $0.value.cleaned }) else { return }
+        try apply(PluginChange(frontmatter: frontmatter), of: plugin, to: sent.id)
+    }
+
     /// プラグインが返した結果を書く。最新のファイルを読んで、宣言されたキー、Links、Logsだけを変える。
     @discardableResult
     func apply(_ change: PluginChange, of plugin: Plugin, to id: String) throws -> TaskItem {
