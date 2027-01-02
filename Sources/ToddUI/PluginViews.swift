@@ -43,7 +43,7 @@ struct PluginActionSheet: View {
                 Spacer()
                 if outcome == nil {
                     Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(isRunning)
-                    Button("Run", action: run).keyboardShortcut(.defaultAction).disabled(isRunning || isLoading)
+                    Button("Run", action: run).keyboardShortcut(.defaultAction).disabled(isRunning || isLoading || isIncomplete)
                 } else {
                     Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
@@ -62,13 +62,29 @@ struct PluginActionSheet: View {
             Toggle(input.label, isOn: Binding { text.wrappedValue == "true" } set: { text.wrappedValue = String($0) })
         case .choice:
             let options = input.dynamic == true ? choices[input.key] ?? [] : (input.choices ?? []).map { PluginChoice(value: $0, label: $0) }
-            Picker(input.label, selection: text) {
+            Picker(title(input), selection: text) {
                 Text("指定しない").tag("")
                 ForEach(options) { Text($0.label).tag($0.value) }
             }
         case .string, .number:
-            TextField(input.label, text: text)
+            TextField(title(input), text: text)
+        case .text:
+            LabeledContent(title(input)) {
+                TextEditor(text: text)
+                    .font(.body).frame(height: 96)
+                    .overlay { Rectangle().strokeBorder(.quaternary) }
+                    .accessibilityLabel(input.label)
+            }
         }
+    }
+
+    private func title(_ input: PluginManifest.Setting) -> String {
+        input.required == true ? "\(input.label)(必須)" : input.label
+    }
+
+    /// 必須の入力が空のままか
+    private var isIncomplete: Bool {
+        inputs.contains { $0.required == true && (values[$0.key] ?? $0.defaultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     @ViewBuilder private func result(_ outcome: PluginOutcome) -> some View {
@@ -101,13 +117,19 @@ struct PluginActionSheet: View {
         for input in inputs {
             let value = values[input.key] ?? input.defaultText ?? ""
             // 選んでいない項目と、空の数値は渡さない。
-            if !value.isEmpty || input.type == .string { filled[input.key] = value }
+            if !value.isEmpty || input.type == .string || input.type == .text { filled[input.key] = value }
         }
         let request = request, inputs = filled
         Task {
             do {
-                outcome = try await model.plugins.run { try $0.run(request.plugin, request.action, request.context, inputs: inputs) }
+                let result = try await model.plugins.run { try $0.run(request.plugin, request.action, request.context, inputs: inputs) }
                 await model.refresh()
+                outcome = result
+                if let prompt = result.prompt, let task = request.context.task?.id {
+                    model.chat.startPluginChat(task, plugin: request.plugin.id, request: prompt, agent: model.agent)
+                    // 見せる結果がなければ、チャットがすぐ見えるように閉じる。
+                    if result.message == nil, result.url == nil { dismiss() }
+                }
                 if let task = request.context.task?.id, request.plugin.manifest.view != nil { model.plugins.refreshView(request.plugin, task: task) }
             } catch {
                 failure = (error as? ToddError)?.message ?? error.localizedDescription
@@ -127,7 +149,7 @@ struct PluginNoteMenu: View {
         if !actions.isEmpty {
             Menu {
                 ForEach(actions, id: \.action.id) { plugin, action in
-                    Button(action.label, systemImage: action.icon ?? plugin.manifest.icon) { model.requestPlugin(plugin, action) }
+                    Button { model.requestPlugin(plugin, action) } label: { PluginActionLabel(plugin: plugin, action: action) }
                 }
             } label: {
                 Label("プラグインの操作", systemImage: "puzzlepiece.extension").labelStyle(.iconOnly)

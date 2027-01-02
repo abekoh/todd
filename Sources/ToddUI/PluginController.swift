@@ -8,8 +8,8 @@ import ToddCore
 final class PluginController {
     /// 有効なプラグイン
     private(set) var enabled: [Plugin] = []
-    /// 選択中のタスクと、その専用キー
-    private(set) var selected: (task: String, keys: Set<String>)?
+    /// 選択中のタスクと、そのfrontmatter
+    private(set) var selected: (task: String, data: [String: JSONValue])?
     private(set) var views: [PluginRecords.View] = []
     /// ツリーの行に出す文字
     private(set) var badges: [String: String] = [:]
@@ -73,8 +73,9 @@ final class PluginController {
             if selected != nil { selected = nil }
             return
         }
-        let keys = (try? tasks.dataKeys(of: task)) ?? []
-        if selected?.task != task || selected?.keys != keys { selected = (task, keys) }
+        let data = (try? tasks.data(of: task)) ?? [:]
+        let keys = Set(data.keys)
+        if selected?.task != task || selected?.data != data { selected = (task, data) }
         for plugin in enabled where PluginHost.shows(plugin, keys: keys, on: .open) && opened.insert("\(plugin.id) \(task)").inserted {
             refreshView(plugin, task: task)
         }
@@ -112,7 +113,7 @@ final class PluginController {
     func actions(_ target: PluginManifest.Action.Target, task: String? = nil) -> [(plugin: Plugin, action: PluginManifest.Action)] {
         // 専用キーを読む前のタスクには、出さない。
         guard target == .daily || task != nil && selected?.task == task else { return [] }
-        return PluginHost.actions(target, keys: target == .daily ? [] : selected!.keys, in: enabled)
+        return PluginHost.actions(target, data: target == .daily ? [:] : selected!.data, in: enabled)
     }
 
     func views(of task: String) -> [(plugin: Plugin, view: PluginRecords.View)] {

@@ -206,8 +206,11 @@ public final class TimelineStore: Sendable {
         if let source = entry.sourceTaskID {
             try body.appendToSection(.links, "- " + TaskBody.link(to: source, title: entry.title))
         }
-        var item = try tasks.add(title: title ?? entry.title, body: body)
-        if let url = entry.url { item = try tasks.addLink(item.id, url: url, title: entry.title) }
+        // 作成の通知に元のURLを含めるため、作成する前にLinksに入れる。
+        if let url = entry.url, URL(string: url)?.scheme != nil {
+            try body.appendToSection(.links, "- " + TaskBody.link(url: url, title: entry.title))
+        }
+        let item = try tasks.add(title: title ?? entry.title, body: body)
         try setTask(entry.id, item.id)
         return item
     }

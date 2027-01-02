@@ -530,6 +530,10 @@ final class ChatController {
         update { try $0.startDraft(task, agent: agent, model: model, effort: effort, request: request) }
     }
 
+    func startPluginChat(_ task: String, plugin: String, request: String, agent: ChatAgent) {
+        update { try $0.startPluginChat(task, plugin: plugin, request: request, agent: agent) }
+    }
+
     /// 専用の作業場でAIに作業させる。
     func startWork(_ task: String, repository: String? = nil, agent: ChatAgent, model: String?, effort: String?) {
         let stuck = workTab(of: task, repository: repository).flatMap { stopped[$0.id] == nil ? nil : $0.id }

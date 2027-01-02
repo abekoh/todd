@@ -107,7 +107,7 @@ public struct PluginCheck: Encodable, Sendable {
             _ = try PluginRunner.view(plugin, tasks: [sample], settings: settings, environment: environment, timeout: timeout)
         }
         let untested = [
-            plugin.manifest.actions?.isEmpty == false ? "action" : nil, plugin.manifest.completion != nil ? "complete" : nil,
+            plugin.manifest.actions?.contains { !$0.opensURL } == true ? "action" : nil, plugin.manifest.completion != nil ? "complete" : nil,
             plugin.manifest.events?.isEmpty == false ? "event" : nil,
         ].compactMap(\.self)
         if !untested.isEmpty {

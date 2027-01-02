@@ -62,6 +62,8 @@ enum Main {
         ]
         if let tab, !tab.isLocating { allowed += [TaskCommand.Section.self, TaskCommand.Log.self] }
         if tab?.kind == .work { allowed += [TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, TaskCommand.GitHub.Add.self, TaskCommand.Deliverable.List.self, TaskCommand.Deliverable.Add.self, WorkspaceCommand.Finish.self, PluginCommand.Check.self, PluginCommand.Actions.self, PluginCommand.Run.self, PluginCommand.View.self] }
+        // プラグインのボタンから始めたチャットは、対象のタスクの読み書きと、プラグインの実行を受け持つ。実行の範囲は許可の設定で絞る。
+        if tab?.kind == .plugin { allowed += [TaskCommand.Edit.self, TaskCommand.Link.self, TaskCommand.Note.List.self, TaskCommand.Note.Set.self, PluginCommand.Actions.self, PluginCommand.Run.self, PluginCommand.View.self] }
         if tab?.isLocating == true { allowed += [WorkspaceCommand.Set.self, RepositoryCommand.List.self, GrillCommand.Finish.self] }
         if tab?.kind == .draft { allowed += [TaskCommand.Edit.self, TaskCommand.Link.self, WorkspaceCommand.Set.self, RepositoryCommand.List.self, DraftCommand.Finish.self] }
         guard allowed.contains(where: { $0 == type(of: command) }) else {
@@ -71,7 +73,9 @@ enum Main {
         let target = (command as? TaskCommand.Section)?.task ?? (command as? TaskCommand.Edit)?.task ?? (command as? WorkspaceCommand.Set)?.task
             ?? (command as? TaskCommand.Log)?.task ?? (command as? TaskCommand.Note.Set)?.task ?? (command as? TaskCommand.GitHub.Add)?.task
             ?? (command as? TaskCommand.Link)?.task ?? (command as? TaskCommand.Deliverable.Add)?.task ?? (command as? WorkspaceCommand.Finish)?.task
-        if let target, try Context().id(target) != tab?.task {
+        // プラグインのチャットは、実行と表示の取得もタスクに書くので、対象を限る。ほかのAIは、自分の許可の設定に従う。
+        let executed = tab?.kind == .plugin ? (command as? PluginCommand.Run)?.task ?? (command as? PluginCommand.View)?.task : nil
+        for target in [target, executed].compactMap(\.self) where try Context().id(target) != tab?.task {
             throw ToddError(.invalidInput, "このタブの対象ではないタスクです: \(target)")
         }
         // オーナーのNoteは、オーナーと話しているAIだけが書き換えられる。

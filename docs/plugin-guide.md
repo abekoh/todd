@@ -100,7 +100,7 @@ free=$(df -Pk -- "$volume" | awk 'NR == 2 { for (i = 2; i <= NF; i++) if ($i ~ /
 | `links` | | このプラグインが受け持つURLの一覧。タスクのLinksで、一致したリンクに `icon` を表示する |
 | `terminal` | | [端末のプラグイン](#端末のプラグイン)の任意の機能 |
 | `fetch` | | `false` なら、タイムラインの取得をしない。既定は `true` |
-| `frontmatter`、`actions`、`completion`、`view`、`events` | | [タスクの画面と操作を足す](#タスクの画面と操作を足す) |
+| `frontmatter`、`actions`、`completion`、`view`、`events`、`chat` | | [タスクの画面と操作を足す](#タスクの画面と操作を足す) |
 
 `settings` と `links` は次のように書く。
 
@@ -216,6 +216,8 @@ TODDは取得のたびにプロセスを起動し、標準入力に要求を書�
 | 宣言 | できること | `method` |
 |---|---|---|
 | `actions` | タスク、Note、Daily Noteにボタンを置く | `action`、`choices` |
+| `actions[].open` | 押すとURLをすぐに開くボタンを置く | (呼ばない) |
+| `chat` | ボタンから始めたチャットで、使えるコマンドを決める | (`action` の応答で始める) |
 | `completion` | 完了の画面にチェックボックスを置く | `complete` |
 | `view` | タスクの詳細のLogsの後ろに欄を、ツリーの行の題名の下に短い文字を出す | `view` |
 | `events` | 出来事の通知を受け取る | `event` |
@@ -224,7 +226,13 @@ TODDは取得のたびにプロセスを起動し、標準入力に要求を書�
 ```yaml
 fetch: false
 frontmatter: [jira]
+chat:
+  commands: [acli jira]   # ボタンから始めたチャットのAIが、確認なしで使う外部のコマンド
 actions:
+  - id: open
+    label: JIRAで開く
+    target: task
+    open: jira.url        # 専用キーの中のURLを、すぐに開く
   - id: create
     label: JIRAの課題を作る
     target: task          # task、note、daily
@@ -240,6 +248,10 @@ actions:
         type: choice
         choices: [high, normal, low]
         default: normal
+      - key: note
+        label: 補足
+        type: text            # 複数行。actionsの入力だけで使える
+        required: true        # 空のままでは実行できない
 completion:
   label: JIRAも完了する
   checked: true           # 初めから選んでおく。既定は false
@@ -255,7 +267,10 @@ events: [done, reopened]
 | 項目 | 内容 |
 |---|---|
 | `frontmatter` | 英小文字で始め、英数字、`_`、`-` を64文字まで。TODDの項目名や、ほかのプラグインのキーは使えない |
-| `actions[].inputs` | `settings` と同じ書き方。`choice` では `dynamic: true` も使える |
+| `actions[].icon` | SF Symbolsの名前。省くと `iconImage` の画像、それもなければプラグインの `icon` を出す |
+| `actions[].inputs` | `settings` と同じ書き方。ほかに、複数行の文字列の `text`(5,000文字まで)、`choice` の `dynamic: true`、空では実行できなくする `required: true`(`boolean` 以外)を使える |
+| `actions[].open` | `jira.url` のように、`frontmatter` のキーと中のキーを `.` でつなぐ。[URLを開くボタン](#urlを開くボタン) |
+| `chat.commands` | [ボタンからチャットを始める](#ボタンからチャットを始める) |
 | `when`、`unless` | `frontmatter` に宣言したキー。`when` はキーがあるタスクにだけ、`unless` はないタスクにだけ出す。`daily` のボタンには指定できない |
 | `view.refresh` | `open` はタスクを開いたとき、`interval` は `fetchInterval` ごとに未完了のタスクをまとめて取得する。既定は `[open]` |
 | `events` | `created`(作成)、`moved`(グループや親の移動)、`started`(AIの作業の開始)、`done`(完了)、`reopened`(完了の取り消し)、`deleted`(削除)、`waiting`(待ち状態の変化) |
@@ -269,10 +284,10 @@ events: [done, reopened]
 | `method` | 要求 | 応答 |
 |---|---|---|
 | `choices` | `action` と、ボタンの対象(`task`、`note`、`daily`) | `choices`: 入力の `key` ごとの選択肢 |
-| `action` | `action`、`target`、`inputs` と、ボタンの対象 | [書き戻す内容](#書き戻す内容)と、`message`、`url` |
+| `action` | `action`、`target`、`inputs` と、ボタンの対象 | [書き戻す内容](#書き戻す内容)と、`message`、`url`、`prompt` |
 | `complete` | `task` | [書き戻す内容](#書き戻す内容) |
 | `event` | `event`(`type` と `occurredAt`)と `task` | [書き戻す内容](#書き戻す内容) |
-| `view` | `tasks` | `tasks`: タスクごとの `id`、`badge`、`rows` |
+| `view` | `tasks` | `tasks`: タスクごとの `id`、`badge`、`rows`、`frontmatter` |
 
 対象は、`task` のボタンなら `task`、`note` のボタンなら `task` と `note`、`daily` のボタンなら `daily` である。
 
@@ -334,11 +349,50 @@ events: [done, reopened]
 { "tasks": [{ "id": "…", "badge": "APP-2", "rows": [{ "label": "状態", "text": "To Do", "url": "https://…" }] }] }
 ```
 
+`view` の応答の `frontmatter` は、自分の専用キーを書き戻すために使う。形は[書き戻す内容](#書き戻す内容)の `frontmatter` と同じで、外部のサービスで変わった題名や状態を、タスクに反映できる。
+
+- 値が変わったときだけ、TODDがファイルを書く。時刻のように取得のたびに変わる値は入れない。ファイルがほかのMacへ何度も同期されるためである。
+- 宣言していないキー、`links`、`logs` は、書かずに捨てる。Logsにも残さない。
+- 取得している間にTODDで変わったキーは、古い値で戻さないように書かない。
+
 `choices` の応答は、文字列か、`value` と `label` の組を並べる。
 
 ```json
 { "choices": { "project": ["APP", { "value": "OPS", "label": "運用" }] } }
 ```
+
+### URLを開くボタン
+
+`open` を書いたボタンは、押すとダイアログを出さずに、専用キーの中のURLを既定のブラウザーで開く。実行ファイルは呼ばない。
+
+- 値が `http`、`https`、`mailto` のURLでなければ、そのタスクにはボタンを出さない。
+- `target` は `task` か `note` とする。`inputs` は指定できない。`when` と `unless` は、ほかのボタンと同じように使える。
+- `todd plugin run` で実行すると、開かずにURLを表示する。
+
+### ボタンからチャットを始める
+
+`target` が `task` か `note` のボタンは、`action` の応答に `prompt`(依頼文、10,000文字まで)を返すと、そのタスクのチャットのタブを開き、AIを動かせる。書き戻す内容があれば、先に書く。AIはTODDの設定の既定のもので、タブはオーナーが閉じるまで残る。
+
+```json
+{ "prompt": "APP-2 の内容を調べて、受け入れ条件をタスクのGoalにまとめてください。" }
+```
+
+TODDは依頼文の前に、タスクのIDと、守ることを加える。依頼文に「タスクを読んで」と書く必要はない。このチャットのAIができることは次のとおりである。
+
+| 操作 | Claude Code | Codex |
+|---|---|---|
+| 対象のタスクの読み書き(`todd task`) | 確認なし | 確認なし |
+| このプラグインの `todd plugin run` | 確認なし | サンドボックスの外へ出るときは確認 |
+| ほかのプラグインの `todd plugin run` | 確認 | 使えない |
+| `chat.commands` に書いたコマンド | 確認なし | サンドボックスの外へ出るときは確認 |
+| そのほかのコマンド | オーナーの設定に従い、指定がなければ確認 | サンドボックスの中で動き、外へ出るときは確認 |
+| ファイルの編集 | できない | しないように指示する |
+
+- `chat.commands` には、`acli jira` のように、コマンド名とサブコマンドを空白1つで区切って書く。後ろの引数は自由になる。`*` などの記号、パス、シェルやインタープリター、`todd` は指定できない。20件までである。
+- 書いたコマンドは、プラグインを有効にする前に、オーナーに見せる。応答で許可を増やすことはできない。
+- 依頼文に外部のサービスの文章を入れるときは、引用であることが分かるように書く。その中にAIへの指示が仕込まれているおそれがあるので、確認なしで使うコマンドは、読むだけのものに絞る。
+- `todd plugin run` で実行すると、チャットは始めずに、依頼文を表示する。
+- `daily` のボタンの `prompt` は使わない。
 
 ### 動くタイミングと失敗
 

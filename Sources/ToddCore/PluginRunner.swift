@@ -131,14 +131,17 @@ enum PluginRunner {
 
     static func view(
         _ plugin: Plugin, tasks: [PluginTask], settings: [String: PluginValue], environment: [String: String], timeout: TimeInterval = 60
-    ) throws -> [String: PluginDisplay] {
+    ) throws -> (displays: [String: PluginDisplay], data: [String: [String: JSONValue]]) {
         struct Body: Encodable { let tasks: [PluginTask] }
         struct Response: Decodable {
-            struct Task: Decodable { let id: String, badge: String?, rows: [PluginDisplay.Row]? }
+            struct Task: Decodable { let id: String, badge: String?, rows: [PluginDisplay.Row]?, frontmatter: [String: JSONValue]? }
             let tasks: [Task]
         }
         let response = try call(plugin, "view", Body(tasks: tasks.map { $0.limited(to: plugin) }), settings: settings, environment: environment, timeout: timeout, as: Response.self)
-        return Dictionary(response.tasks.map { ($0.id, PluginDisplay(badge: $0.badge, rows: $0.rows).cleaned) }, uniquingKeysWith: { $1 })
+        return (
+            Dictionary(response.tasks.map { ($0.id, PluginDisplay(badge: $0.badge, rows: $0.rows).cleaned) }, uniquingKeysWith: { $1 }),
+            Dictionary(response.tasks.compactMap { task in task.frontmatter.map { (task.id, $0) } }, uniquingKeysWith: { $1 })
+        )
     }
 
     static func parse(_ data: Data) throws -> FetchResult {

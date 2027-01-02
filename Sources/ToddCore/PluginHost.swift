@@ -33,13 +33,16 @@ public struct PluginHost: Sendable {
         when.map(keys.contains) != false && unless.map(keys.contains) != true
     }
 
-    /// `keys` は、対象のタスクにある専用キー。Daily Noteでは空にする。
+    /// `data` は、対象のタスクのfrontmatter。Daily Noteでは空にする。
     public static func actions(
-        _ target: PluginManifest.Action.Target, keys: Set<String>, in plugins: [Plugin]
+        _ target: PluginManifest.Action.Target, data: [String: JSONValue], in plugins: [Plugin]
     ) -> [(plugin: Plugin, action: PluginManifest.Action)] {
-        plugins.flatMap { plugin in
-            (plugin.manifest.actions ?? []).filter { $0.target == target && matches(keys, when: $0.when, unless: $0.unless) }
-                .map { (plugin, $0) }
+        let keys = Set(data.keys)
+        return plugins.flatMap { plugin in
+            (plugin.manifest.actions ?? []).filter {
+                // URLを開くボタンは、開けるURLがあるときだけ出す。
+                $0.target == target && matches(keys, when: $0.when, unless: $0.unless) && (!$0.opensURL || $0.url(in: data) != nil)
+            }.map { (plugin, $0) }
         }
     }
 
@@ -82,7 +85,11 @@ public struct PluginHost: Sendable {
         }
         var result: [String: PluginValue] = [:]
         for input in declared {
-            guard let text = values[input.key] ?? input.defaultText else { continue }
+            let text = values[input.key] ?? input.defaultText
+            if input.required == true, text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                throw ToddError(.invalidInput, "\(input.key)(\(input.label))は必ず指定してください")
+            }
+            guard let text else { continue }
             result[input.key] = try input.parse(text, fetched: choices[input.key]?.map(\.value))
         }
         return result
@@ -93,6 +100,10 @@ public struct PluginHost: Sendable {
         _ plugin: Plugin, _ action: PluginManifest.Action, _ context: PluginContext, inputs values: [String: String]
     ) throws -> PluginOutcome {
         let settings = try settings(plugin)
+        if action.opensURL {
+            guard let url = action.url(in: context.task?.data ?? [:]) else { throw ToddError(.failed, "開けるURLがありません") }
+            return PluginOutcome(url: url.absoluteString)
+        }
         // 動的な選択肢は、指定した値を確かめるために、あらためて取得する。
         let needsChoices = action.inputs?.contains { $0.dynamic == true && values[$0.key] != nil } == true
         let choices = needsChoices ? try choices(plugin, action, context) : [:]
@@ -108,7 +119,9 @@ public struct PluginHost: Sendable {
                 throw ToddError(.failed, "\(plugin.name)の操作は終わりましたが、タスクに書けませんでした: \(Self.message(error))\(outcome.url.map { "\n\($0)" } ?? "")")
             }
         }
-        return outcome
+        var shown = outcome
+        if action.target == .daily { shown.prompt = nil }
+        return shown
     }
 
     // MARK: 完了
@@ -158,8 +171,13 @@ public struct PluginHost: Sendable {
                 if ids.count > 1 { task.sections = nil }
                 targets.append(task)
             }
-            let displays = targets.isEmpty ? [:] : try PluginRunner.view(plugin, tasks: targets, settings: try settings(plugin), environment: environment)
-            try records.save(displays, of: plugin.id, for: ids, replacingAll: replacingAll)
+            let response = targets.isEmpty ? (displays: [:], data: [:])
+                : try PluginRunner.view(plugin, tasks: targets, settings: try settings(plugin), environment: environment)
+            try records.save(response.displays, of: plugin.id, for: ids, replacingAll: replacingAll)
+            for task in targets {
+                guard let data = response.data[task.id] else { continue }
+                try tasks.applyView(data, of: plugin, to: task)
+            }
             try records.clearFailure(of: plugin.id)
         } catch {
             let message = Self.message(error)

@@ -22,12 +22,12 @@ struct CommandLineTool: ~Copyable {
     }
 
     /// アプリの代わりに、タブの記録を作る。
-    func addTab(_ id: String, _ kind: String, agent: String = "codex", task: String? = nil, repository: String? = nil, stage: String? = nil) throws {
+    func addTab(_ id: String, _ kind: String, agent: String = "codex", task: String? = nil, repository: String? = nil, stage: String? = nil, plugin: String? = nil) throws {
         _ = try run("chat", "list")
         let sqlite = Process()
         sqlite.executableURL = URL(filePath: "/usr/bin/sqlite3")
         sqlite.arguments = [root.appending(path: "local/state.sqlite").path,
-            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage) VALUES ('\(id)', '\(kind)', '\(agent)', '\(root.appending(path: "data").standardizedFileURL.path)', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"));"]
+            "INSERT INTO chat_tabs (id, kind, agent, folder, task, repository, stage, plugin) VALUES ('\(id)', '\(kind)', '\(agent)', '\(root.appending(path: "data").standardizedFileURL.path)', \(task.map { "'\($0)'" } ?? "NULL"), \(repository.map { "'\($0)'" } ?? "NULL"), \(stage.map { "'\($0)'" } ?? "NULL"), \(plugin.map { "'\($0)'" } ?? "NULL"));"]
         try sqlite.run()
         sqlite.waitUntilExit()
         try #require(sqlite.terminationStatus == 0)
@@ -68,6 +68,31 @@ struct CommandLineTool: ~Copyable {
 }
 
 @Suite struct CLITests {
+    @Test func pluginChatsRunTheirPluginOnTheirTask() throws {
+        let todd = CommandLineTool()
+        func add(_ title: String) throws -> String { try #require(try todd.run("task", "add", "--title", title, "--json").object()["id"] as? String) }
+        let id = try add("対象"), other = try add("別")
+        for plugin in ["sample", "another"] {
+            let folder = todd.root.appending(path: "local-plugins/\(plugin)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "id: \(plugin)\nname: \(plugin)\nversion: 1.0.0\nprotocolVersion: 1\nicon: ticket\nexecutable: ./run\nfetch: false\nactions: [{id: ask, label: 聞く, target: task}]\n"
+                .write(to: folder.appending(path: "plugin.yaml"), atomically: true, encoding: .utf8)
+            try "#!/bin/sh\ncat >/dev/null; echo '{\"prompt\":\"調べて\"}'\n".write(to: folder.appending(path: "run"), atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "run").path)
+        }
+        try "plugins:\n- {id: sample, enabled: true}\n- {id: another, enabled: true}\n"
+            .write(to: todd.root.appending(path: "data/config.yaml"), atomically: true, encoding: .utf8)
+        try todd.addTab("chat", "plugin", task: id, plugin: "sample")
+        let result = try todd.run("plugin", "run", "sample", "ask", "--task", id, tab: "chat")
+        // CLIからはチャットを始めず、依頼文を見せる。
+        #expect(result.status == 0 && result.output.contains("チャットは始めていません") && result.output.contains("調べて"))
+        #expect(try todd.run("plugin", "run", "another", "ask", "--task", id, tab: "chat").status != 0)
+        #expect(try todd.run("plugin", "run", "sample", "ask", "--task", other, tab: "chat").status != 0)
+        #expect(try todd.run("task", "section", other, "Status", "--body-file", "-", input: "x", tab: "chat").status != 0)
+        #expect(try todd.run("task", "section", id, "Status", "--body-file", "-", input: "x", tab: "chat").status == 0)
+        #expect(try todd.run("task", "done", id, tab: "chat").status != 0)
+    }
+
     @Test func taskTimeline() throws {
         let todd = CommandLineTool()
         let source = try #require(try todd.run("task", "add", "--title", "調査", "--json").object()["id"] as? String)
@@ -640,6 +665,9 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("plugin", "run", "sample-tracker", "create", "--task", id, "--input", "project=OPS").status == 0)
         #expect(try todd.run("plugin", "run", "sample-tracker", "publish", "--task", id).status == 0)
         #expect(try todd.run("plugin", "run", "sample-tracker", "summarize", "--date", "2027-01-01").output.contains("2027-01-01"))
+        #expect(try todd.run("plugin", "run", "sample-tracker", "open", "--task", id).output.hasPrefix("https://example.com/tracker/"))
+        #expect(try todd.run("plugin", "run", "sample-tracker", "ask", "--task", id).status != 0)
+        #expect(try todd.run("plugin", "run", "sample-tracker", "ask", "--task", id, "--input", "question=a\nb").output.contains("a\nb"))
         #expect(try todd.run("plugin", "view", id).output.contains("状態: open"))
         #expect(try todd.run("plugin", "run", "sample-tracker", "--completion", "--task", id).status == 0)
         #expect(try todd.run("task", "done", id).status == 0)

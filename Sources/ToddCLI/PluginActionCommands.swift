@@ -4,10 +4,11 @@ import ToddCore
 
 /// プラグインは任意のプログラムなので、動かせるAIを限る。確認なしで `todd` を実行できるチャットのCodexと、
 /// 内容を作成するAIは断る。チャットのClaude Codeにはツールの許可で確認し、作業のAIは、自分の許可の設定に従う。
-func authorizePluginExecution(orAsk message: String) throws {
+/// プラグインのボタンから始めたチャットは、AIの種類によらず、そのプラグインを実行できる。`plugin` は実行するもので、複数なら `nil`。
+func authorizePluginExecution(_ plugin: String?, orAsk message: String) throws {
     guard let id = currentTab else { return }
     let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
-    guard let tab, tab.kind == .work || (tab.agent == .claude && tab.kind != .draft) else {
+    guard let tab, tab.kind == .work || (tab.kind == .plugin && plugin == tab.plugin) || (tab.agent == .claude && tab.kind != .draft) else {
         throw ToddError(.invalidInput, "このAIからの操作では、オーナーの確認を挟めません。\(message)ように、オーナーに頼んでください")
     }
 }
@@ -58,31 +59,34 @@ extension PluginCommand {
         @OptionGroup var output: OutputOptions
 
         private struct Item: Encodable {
-            struct Input: Encodable { let key: String, label: String, type: String, choices: [String]?, `default`: String?, dynamic: Bool }
+            struct Input: Encodable { let key: String, label: String, type: String, choices: [String]?, `default`: String?, dynamic: Bool, required: Bool }
             let plugin: String, action: String?, target: String, label: String
             let inputs: [Input]?
             /// 完了のときの操作で、画面では初めから選んであるか
             let checked: Bool?
+            /// 実行するとURLを返すだけのボタンで、開くURL。タスクを指定したときだけ入る。
+            let url: String?
         }
 
         func run() throws {
             let extensions = try Extensions()
-            let keys = try task.map { try extensions.context.store.dataKeys(of: extensions.context.id($0)) }
+            let data = try task.map { try extensions.context.store.data(of: extensions.context.id($0)) }
+            let keys = data.map { Swift.Set($0.keys) }
             var items: [Item] = []
             for target in PluginManifest.Action.Target.allCases {
-                let actions = keys.map { PluginHost.actions(target, keys: $0, in: extensions.enabled) }
+                let actions = data.map { PluginHost.actions(target, data: $0, in: extensions.enabled) }
                     ?? extensions.enabled.flatMap { plugin in (plugin.manifest.actions ?? []).filter { $0.target == target }.map { (plugin, $0) } }
                 // タスクを指定したら、Daily Noteのボタンは出さない。
                 if task != nil, target == .daily { continue }
                 items += actions.map { plugin, action in
                     Item(plugin: plugin.id, action: action.id, target: target.rawValue, label: action.label, inputs: action.inputs?.map {
-                        .init(key: $0.key, label: $0.label, type: $0.type.rawValue, choices: $0.choices, default: $0.defaultText, dynamic: $0.dynamic == true)
-                    }, checked: nil)
+                        .init(key: $0.key, label: $0.label, type: $0.type.rawValue, choices: $0.choices, default: $0.defaultText, dynamic: $0.dynamic == true, required: $0.required == true)
+                    }, checked: nil, url: data.flatMap { action.url(in: $0)?.absoluteString })
                 }
             }
             let completions = keys.map { PluginHost.completions(keys: [$0], in: extensions.enabled) }
                 ?? extensions.enabled.compactMap { plugin in plugin.manifest.completion.map { (plugin, $0) } }
-            items += completions.map { Item(plugin: $0.id, action: nil, target: "completion", label: $1.label, inputs: nil, checked: $1.checked == true) }
+            items += completions.map { Item(plugin: $0.id, action: nil, target: "completion", label: $1.label, inputs: nil, checked: $1.checked == true, url: nil) }
             let lines = items.map { "\($0.plugin)  \($0.action ?? "--completion")  [\($0.target)] \($0.label)" }
             try output.write(items, text: lines.joined(separator: "\n"))
         }
@@ -112,7 +116,7 @@ extension PluginCommand {
         }
 
         func run() throws {
-            try authorizePluginExecution(orAsk: "TODDの画面か、ターミナルで操作する")
+            try authorizePluginExecution(plugin, orAsk: "TODDの画面か、ターミナルで操作する")
             let extensions = try Extensions(), plugin = try extensions.plugin(plugin)
             let store = extensions.context.store
             if completion {
@@ -143,7 +147,10 @@ extension PluginCommand {
                 return (String(parts[0]), String(parts[1]))
             }, uniquingKeysWith: { $1 })
             let outcome = try extensions.host.run(plugin, action, context, inputs: values)
-            try output.write(outcome, text: [outcome.message ?? "実行しました", outcome.url].compactMap(\.self).joined(separator: "\n"))
+            // チャットは画面のボタンから始める。CLIからは始めず、依頼文を見せる。AIがAIを増やし続けないようにするためでもある。
+            let prompt = outcome.prompt.map { "チャットは始めていません。プラグインの依頼文:\n\($0)" }
+            let message = outcome.message ?? (action.opensURL ? nil : "実行しました")
+            try output.write(outcome, text: [message, outcome.url, prompt].compactMap(\.self).joined(separator: "\n"))
         }
 
         private func context(_ action: PluginManifest.Action, _ extensions: Extensions) throws -> PluginContext {
@@ -156,7 +163,7 @@ extension PluginCommand {
             guard let task, date == nil else { throw ToddError(.invalidInput, "このボタンには --task を指定してください(--date は使えません)") }
             if action.target == .task, note != nil { throw ToddError(.invalidInput, "タスクのボタンには、--note を指定できません") }
             let id = try extensions.context.id(task)
-            guard PluginHost.actions(action.target, keys: try store.dataKeys(of: id), in: [try extensions.plugin(self.plugin)]).contains(where: { $0.action == action }) else {
+            guard PluginHost.actions(action.target, data: try store.data(of: id), in: [try extensions.plugin(self.plugin)]).contains(where: { $0.action == action }) else {
                 throw ToddError(.failed, "このタスクには出ないボタンです: \(action.label)")
             }
             guard action.target == .note else { return try extensions.host.context(task: id, note: nil) }
@@ -174,7 +181,7 @@ extension PluginCommand {
         private struct Item: Encodable { let plugin: String, badge: String?, rows: [PluginDisplay.Row]?, error: String? }
 
         func run() throws {
-            try authorizePluginExecution(orAsk: "TODDの画面で確かめる")
+            try authorizePluginExecution(plugin, orAsk: "TODDの画面で確かめる")
             let extensions = try Extensions(), id = try extensions.context.id(task)
             let keys = try extensions.context.store.dataKeys(of: id)
             let targets = try (plugin.map { [try extensions.plugin($0)] } ?? extensions.enabled).filter {

@@ -16,6 +16,8 @@ public enum ChatAgent: String, Codable, CaseIterable, Sendable, DatabaseValueCon
 public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableRecord, PersistableRecord, AgentProgress {
     public enum Kind: String, Codable, Sendable, DatabaseValueConvertible {
         case resident, draft, grill, manual, work
+        /// プラグインのボタンから始めたチャット
+        case plugin
     }
 
     /// Grillの段階。作業する場所が未登録なら、先に軽いAIで特定し、端末と会話を新しくしてから質問を始める。
@@ -36,8 +38,10 @@ public struct ChatTab: Codable, Equatable, Identifiable, Sendable, FetchableReco
     public let task: String?
     /// 作業のタブが受け持つリポジトリ。リポジトリを使わない作業と、ほかのタブでは `nil`。
     public let repository: String?
-    /// オーナーが作成画面に書いた依頼。作成をやり直すときにも使う。
+    /// オーナーが作成画面に書いた依頼か、プラグインが返した依頼文。やり直すときにも使う。
     public let request: String?
+    /// チャットを始めたプラグインのID
+    public var plugin: String?
     /// Grillのタブで、初めて起動するときに決まる。
     public var stage: Stage?
     /// 起動したフォルダ。保存先を変えたときに、別の保存先のタブを開かないようにする。
@@ -207,6 +211,12 @@ public final class ChatStore: Sendable {
             }
             return try insert(.draft, agent: agent, model: model, effort: effort, task: task, request: request, focus: false, db)
         }
+    }
+
+    /// プラグインが返した依頼文で、タスクのチャットを始める。ボタンを押すたびに、新しいタブを作る。
+    @discardableResult
+    public func startPluginChat(_ task: String, plugin: String, request: String, agent: ChatAgent) throws -> ChatTab {
+        try write { try insert(.plugin, agent: agent, task: task, request: request, plugin: plugin, focus: true, $0) }
     }
 
     /// タスクの作業を始める。AIは作業場ごとに1つとし、すでにあれば、それを前面に出す。
@@ -469,12 +479,12 @@ public final class ChatStore: Sendable {
     @discardableResult
     private func insert(
         _ kind: ChatTab.Kind, agent: ChatAgent, model: String? = nil, effort: String? = nil, task: String?, repository: String? = nil, request: String?,
-        focus: Bool, _ db: Database
+        plugin: String? = nil, focus: Bool, _ db: Database
     ) throws -> ChatTab {
         let request = request?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tab = ChatTab(
             id: UUIDv7.generate(), kind: kind, agent: agent, model: model, effort: effort, task: task, repository: repository,
-            request: request?.isEmpty == false ? request : nil,
+            request: request?.isEmpty == false ? request : nil, plugin: plugin,
             folder: folder, session: Self.initialSession(agent), wantsFocus: focus
         )
         try tab.insert(db)
@@ -653,6 +663,9 @@ enum StateDatabase {
                 table.column("event", .text).notNull()
                 table.primaryKey(["tab", "event"])
             }
+        }
+        migrator.registerMigration("plugin_chats") { db in
+            try db.alter(table: "chat_tabs") { $0.add(column: "plugin", .text) }
         }
         return migrator
     }

@@ -366,7 +366,7 @@ private struct TaskActions: View {
                 }
                 WorkActions(model: model, item: item)
                 ForEach(model.plugins.actions(.task, task: item.id), id: \.action.id) { plugin, action in
-                    Button(action.label, systemImage: action.icon ?? plugin.manifest.icon) { model.requestPlugin(plugin, action) }
+                    Button { model.requestPlugin(plugin, action) } label: { PluginActionLabel(plugin: plugin, action: action) }
                         .help(plugin.name)
                 }
             }

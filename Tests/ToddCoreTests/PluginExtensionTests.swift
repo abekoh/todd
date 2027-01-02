@@ -54,6 +54,17 @@ import Testing
         "settings: [{key: x, label: X, type: choice, dynamic: true}]",
         "completion: {label: 完了, when: jira}",
         "events: [unknown]",
+        "actions: [{id: a, label: A, target: task, open: jira.url}]",
+        "frontmatter: [jira]\nactions: [{id: a, label: A, target: daily, open: jira.url}]",
+        "frontmatter: [jira]\nactions: [{id: a, label: A, target: task, open: 'jira..url'}]",
+        "actions: [{id: a, label: A, target: task, inputs: [{key: x, label: X, type: boolean, required: true}]}]",
+        "settings: [{key: x, label: X, type: text}]",
+        "chat: {commands: ['acli *']}",
+        "chat: {commands: ['acli:*']}",
+        "chat: {commands: ['bash']}",
+        "chat: {commands: ['todd plugin']}",
+        "chat: {commands: ['acli  jira']}",
+        "chat: {commands: ['/bin/ls']}",
     ])
     func rejectsInvalidDeclarations(_ manifest: String) {
         #expect(throws: ToddError.self) { try plugin(manifest, enabled: false) }
@@ -102,7 +113,7 @@ import Testing
         #expect(content.logs.contains { $0.detail.contains("宣言していないキー") })
         #expect(try tasks.pluginTask(id).data["jira"] == .object(["key": .string("APP-1"), "number": .string("007"), "open": .boolean(true)]))
         // 課題を作ったあとは、ボタンを出さない。
-        #expect(PluginHost.actions(.task, keys: try tasks.dataKeys(of: id), in: [plugin]).isEmpty)
+        #expect(PluginHost.actions(.task, data: try tasks.data(of: id), in: [plugin]).isEmpty)
     }
 
     @Test func dailyActionsDoNotWriteTasks() throws {
@@ -186,5 +197,92 @@ import Testing
         try host.refreshView(plugin, tasks: [id])
         let view = try #require(try records.views().first)
         #expect(view.display.badge == "APP-1" && view.error != nil)
+    }
+
+    @Test func opensURLsInDeclaredKeysWithoutRunning() throws {
+        let plugin = try plugin("frontmatter: [jira]\nactions: [{id: open, label: 開く, target: task, open: jira.url}]")
+        let id = try tasks.add(title: "a").id
+        func shown() throws -> Int { PluginHost.actions(.task, data: try tasks.data(of: id), in: [plugin]).count }
+        func setData(_ yaml: String) throws {
+            try write(try file(id).replacing(/jira:.*\n/, with: "").replacing("type: other\n", with: "type: other\n\(yaml)\n"), to: paths.taskFile(id))
+        }
+        #expect(try shown() == 0)
+        try setData("jira: {url: 'file:///etc/passwd'}")
+        #expect(try shown() == 0)
+        try setData("jira: {url: 'https://example.com/APP-1'}")
+        #expect(try shown() == 1)
+        let outcome = try host.run(plugin, plugin.manifest.actions![0], try host.context(task: id, note: nil), inputs: [:])
+        #expect(outcome == PluginOutcome(url: "https://example.com/APP-1"))
+        #expect(requests().isEmpty)
+    }
+
+    @Test func requiresInputsAndReturnsPrompts() throws {
+        let plugin = try plugin("""
+            actions:
+              - {id: ask, label: 聞く, target: task, inputs: [{key: prompt, label: 依頼, type: text, required: true}]}
+              - {id: day, label: 日, target: daily}
+            chat: {commands: [acli jira]}
+            """, script: #"printf '%s' '{"prompt":"調べて\n報告して\u001b"}'"#)
+        #expect(plugin.extensionSummary.contains { $0.contains("acli jira") })
+        let id = try tasks.add(title: "a").id
+        let context = try host.context(task: id, note: nil)
+        let ask = plugin.manifest.actions![0]
+        #expect(throws: ToddError.self) { try host.run(plugin, ask, context, inputs: [:]) }
+        #expect(throws: ToddError.self) { try host.run(plugin, ask, context, inputs: ["prompt": " \n "]) }
+        #expect(requests().isEmpty)
+        #expect(try host.run(plugin, ask, context, inputs: ["prompt": "1\n2"]).prompt == "調べて\n報告して")
+        let daily = PluginContext(daily: .init(date: LocalDate("2027-01-01")!, text: ""))
+        #expect(try host.run(plugin, plugin.manifest.actions![1], daily, inputs: [:]).prompt == nil)
+    }
+
+    @Test func viewWritesOnlyChangedDeclaredKeys() throws {
+        let response = root.appending(path: "response")
+        let plugin = try plugin("frontmatter: [jira]\nview: {}", script: "cat '\(response.path)'")
+        let id = try tasks.add(title: "a").id
+        func respond(_ frontmatter: String) throws {
+            try write(#"{"tasks":[{"id":"\#(id)","frontmatter":\#(frontmatter),"links":[{"url":"https://example.com"}],"logs":["x"]}]}"#, to: response)
+            try host.refreshView(plugin, tasks: [id])
+        }
+        func modified() throws -> Date? { try FileManager.default.attributesOfItem(atPath: paths.taskFile(id).path)[.modificationDate] as? Date }
+        try respond(#"{"jira":{"title":"新しい"},"title":"書き換え","other":1}"#)
+        #expect(try tasks.data(of: id)["jira"] == .object(["title": .string("新しい")]))
+        let saved = try file(id)
+        #expect(saved.contains("title: a") && !saved.contains("\nother:") && !saved.contains("example.com") && !saved.contains("宣言していない"))
+        let before = try modified()
+        try respond(#"{"jira":{"title":"新しい"}}"#)
+        try respond(#"{"other":null}"#)
+        #expect(try modified() == before)
+        try respond(#"{"jira":null}"#)
+        #expect(try tasks.data(of: id)["jira"] == nil)
+    }
+
+    @Test func pluginChatsAllowOnlyDeclaredCommands() throws {
+        let plugin = try plugin("chat: {commands: [acli jira]}")
+        let id = try tasks.add(title: "a").id
+        let chats = try ChatStore(paths: paths)
+        let tab = try chats.startPluginChat(id, plugin: plugin.id, request: "調べて", agent: .claude)
+        #expect(try chats.startPluginChat(id, plugin: plugin.id, request: "調べて", agent: .claude).id != tab.id)
+        let arguments = AgentCommand(tab, cli: "todd", paths: paths, plugin: plugin, otherPlugins: ["other"]).arguments
+        let settings = try #require(try JSONSerialization.jsonObject(with: Data(arguments[1].utf8)) as? [String: Any])
+        let permissions = try #require(settings["permissions"] as? [String: Any])
+        let allow = try #require(permissions["allow"] as? [String]), ask = try #require(permissions["ask"] as? [String])
+        #expect(allow.contains("Bash(acli jira:*)") && allow.contains("Bash(todd plugin run sample:*)") && !allow.contains("Bash(todd:*)"))
+        #expect(ask.contains("Bash(todd plugin run other:*)") && !ask.contains("Bash(todd plugin run:*)"))
+        #expect((permissions["deny"] as? [String])?.contains("Edit") == true && permissions["defaultMode"] as? String == "default")
+        #expect(arguments.last?.contains("調べて") == true && arguments.last?.contains("acli jira") == true)
+        let codex = try chats.startPluginChat(id, plugin: plugin.id, request: "調べて", agent: .codex)
+        let options = AgentCommand(codex, cli: "todd", paths: paths, plugin: plugin).arguments
+        #expect(options.contains("approvals_reviewer=\"user\"") && options.contains("on-request"))
+    }
+
+    @Test func creationFromTimelineNotifiesTheLink() throws {
+        try plugin("events: [created]")
+        let timeline = try TimelineStore(paths: paths)
+        try timeline.save(FetchResult(items: [
+            FetchedItem(externalId: "1", occurredAt: Date(), title: "課題", summary: nil, author: nil, url: "https://example.com/APP-1"),
+        ], cursor: nil, hasMore: false), "source")
+        _ = try timeline.addTask(from: try #require(try timeline.entries().first), to: tasks)
+        try host.deliverEvents()
+        #expect(requests().contains(#""links":[{"title":"課題","url":"https://example.com/APP-1"}]"#))
     }
 }

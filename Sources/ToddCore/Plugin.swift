@@ -47,7 +47,11 @@ public enum PluginValue: Codable, Equatable, Sendable {
 /// `plugin.yaml` の内容。
 public struct PluginManifest: Decodable, Equatable, Sendable {
     public struct Setting: Decodable, Equatable, Sendable {
-        public enum Kind: String, Decodable, Sendable { case string, number, boolean, choice }
+        public enum Kind: String, Decodable, Sendable {
+            case string, number, boolean, choice
+            /// 複数行の文字列。ボタンの入力だけに指定できる。
+            case text
+        }
 
         public let key: String
         public let label: String
@@ -56,6 +60,11 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         public let choices: [String]?
         /// 選択肢を、ダイアログを開くときにプラグインから取得するか。ボタンの入力だけに指定できる。
         public let dynamic: Bool?
+        /// 空のままでは実行できないか。ボタンの入力だけに指定できる。
+        public let required: Bool?
+
+        /// 複数行の入力の上限
+        static let textLimit = 5000
 
         /// 宣言された既定の値
         public var defaultText: String? { `default`?.text }
@@ -69,6 +78,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
             let value: PluginValue? = switch type {
             // 長すぎる値は、確認のときに読みきれないので受け付けない。
             case .string: text.count <= 500 ? .string(text) : nil
+            case .text: text.count <= Self.textLimit ? .string(text) : nil
             case .number: Double(text).flatMap { $0.isFinite ? .number($0) : nil }
             case .boolean: Bool(text).map(PluginValue.boolean)
             case .choice: choices?.contains(text) == true ? .string(text) : nil
@@ -76,6 +86,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
             guard let value else {
                 let expected = switch type {
                 case .string: "500文字まで"
+                case .text: "\(Self.textLimit)文字まで"
                 case .number: "数値"
                 case .boolean: "true か false"
                 default: (choices ?? []).joined(separator: "、")
@@ -125,6 +136,23 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         /// この専用キーがあるタスクには出さない
         let unless: String?
         public let inputs: [Setting]?
+        /// 押すとすぐに開くURLの場所。`jira.url` のように、専用キーと中のキーを `.` でつなぐ。実行ファイルは呼ばない。
+        let open: String?
+
+        /// URLを開くだけのボタンか
+        public var opensURL: Bool { open != nil }
+
+        /// `open` の場所にあるURL。開けるものがなければ `nil`。
+        public func url(in data: [String: JSONValue]) -> URL? {
+            guard let open else { return nil }
+            var value = JSONValue.object(data)
+            for key in open.split(separator: ".", omittingEmptySubsequences: false) {
+                guard case .object(let object) = value, let next = object[String(key)] else { return nil }
+                value = next
+            }
+            guard case .string(let text) = value, let url = URL(string: text), ExternalLink.isAllowed(url) else { return nil }
+            return url
+        }
 
         public var hasDynamicInputs: Bool { inputs?.contains { $0.dynamic == true } == true }
     }
@@ -160,6 +188,12 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
         let when: String?
 
         public var refreshes: [Refresh] { refresh ?? [.open] }
+    }
+
+    /// ボタンから始めるチャット
+    public struct Chat: Decodable, Equatable, Sendable {
+        /// そのチャットのAIが、確認なしで使えるコマンド。`acli jira` のように、先頭の語を書く。
+        public let commands: [String]?
     }
 
     /// 通知を受け取れる出来事
@@ -207,6 +241,7 @@ public struct PluginManifest: Decodable, Equatable, Sendable {
     public let completion: Completion?
     public let view: Display?
     public let events: [Event]?
+    public let chat: Chat?
 
     public var type: Kind { kind ?? .timeline }
 }
@@ -224,6 +259,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
     public var fetches: Bool { manifest.type == .timeline && manifest.fetch != false }
     /// このプラグインだけが使う、frontmatterのキー
     public var dataKeys: [String] { manifest.frontmatter ?? [] }
+    /// このプラグインが始めたチャットのAIが、確認なしで使えるコマンド
+    public var chatCommands: [String] { manifest.chat?.commands ?? [] }
 
     /// 取得のほかに行うこと。有効にする前に、オーナーに見せる。何もなければ空。
     public var extensionSummary: [String] {
@@ -234,6 +271,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         if manifest.view != nil { lines.append("タスクの詳細とツリーの表示") }
         if let events = manifest.events, !events.isEmpty { lines.append("通知: \(events.map(\.label).joined(separator: "、"))") }
         if !dataKeys.isEmpty { lines.append("frontmatterのキー: \(dataKeys.joined(separator: "、"))") }
+        if !chatCommands.isEmpty { lines.append("チャットのAIが確認なしで使うコマンド: \(chatCommands.joined(separator: "、"))") }
         if !lines.isEmpty { lines.insert("有効にすると、タスクの内容がこのプラグインに渡る。", at: 0) }
         return lines
     }
@@ -333,9 +371,9 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         }
         let keys = manifest.frontmatter ?? [], actions = manifest.actions ?? []
         let hasExtensions = manifest.fetch != nil || !keys.isEmpty || !actions.isEmpty || manifest.completion != nil
-            || manifest.view != nil || manifest.events != nil
+            || manifest.view != nil || manifest.events != nil || manifest.chat != nil
         if manifest.type == .terminal, hasExtensions {
-            throw fail("fetch、frontmatter、actions、completion、view、eventsは、タイムラインのプラグインだけが指定できます")
+            throw fail("fetch、frontmatter、actions、completion、view、events、chatは、タイムラインのプラグインだけが指定できます")
         }
         for key in keys {
             guard key.wholeMatch(of: /[a-z][A-Za-z0-9_-]{0,63}/) != nil else {
@@ -361,6 +399,16 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             }
             try declared(action.when, "when")
             try declared(action.unless, "unless")
+            if let open = action.open {
+                let path = open.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+                guard action.target != .daily, action.inputs?.isEmpty != false else {
+                    throw fail("openは、targetがtaskかnoteで、inputsのないactionsだけに指定できます")
+                }
+                guard path.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil }) else {
+                    throw fail("openは、jira.url のように、キーを . でつないで指定してください: \(visible(open))")
+                }
+                try declared(path.first, "open")
+            }
             var inputs: Set<String> = []
             for input in action.inputs ?? [] {
                 guard inputs.insert(input.key).inserted else { throw fail("inputsに同じkeyがあります: \(visible(input.key))") }
@@ -368,6 +416,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
                     throw fail("inputsのkeyには英数字、_、- を使ってください: \(visible(input.key))")
                 }
                 try label(input.label, "inputsのlabel")
+                if input.required == true, input.type == .boolean { throw fail("booleanにはrequiredを指定できません: \(input.key)") }
                 if input.dynamic == true, input.type != .choice { throw fail("dynamicはchoiceだけに指定できます: \(input.key)") }
                 if input.type == .choice, input.dynamic != true, input.choices?.isEmpty != false {
                     throw fail("choiceには、choicesかdynamic: trueが要ります: \(input.key)")
@@ -375,6 +424,10 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             }
         }
         if manifest.settings?.contains(where: { $0.dynamic == true }) == true { throw fail("settingsにはdynamicを指定できません") }
+        if manifest.settings?.contains(where: { $0.type == .text || $0.required != nil }) == true {
+            throw fail("settingsには、textとrequiredを指定できません")
+        }
+        try validateCommands(manifest.chat?.commands ?? [])
         if let completion = manifest.completion {
             try label(completion.label, "completionのlabel")
             try declared(completion.when, "completionのwhen")
@@ -382,6 +435,24 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         if let view = manifest.view {
             if let title = view.title { try label(title, "viewのtitle") }
             try declared(view.when, "viewのwhen")
+        }
+    }
+
+    /// 何でも実行できてしまうので、確認なしでは使わせないコマンド。`todd` は、TODDが決めた範囲だけを許す。
+    private static let forbiddenCommands: Set<String> = [
+        "todd", "sh", "bash", "zsh", "fish", "env", "eval", "exec", "command", "xargs", "sudo", "nohup", "time",
+        "python", "python3", "ruby", "perl", "node", "deno", "bun", "osascript", "swift",
+    ]
+
+    /// AIの許可の書式に埋め込むので、`*` や区切りの文字で、宣言より広い範囲を許せないようにする。
+    private static func validateCommands(_ commands: [String]) throws {
+        guard commands.count <= 20 else { throw ToddError(.failed, "chatのcommandsは20件までです") }
+        for command in commands {
+            let words = command.split(separator: " ", omittingEmptySubsequences: false)
+            guard command.count <= 100, words.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil }),
+                  !forbiddenCommands.contains(words[0].lowercased()) else {
+                throw ToddError(.failed, "chatのcommandsには、acli jira のように、コマンド名とサブコマンドを空白1つで区切って指定してください。シェルやインタープリター、todd は指定できません: \(visible(command))")
+            }
         }
     }
 

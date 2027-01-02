@@ -19,6 +19,7 @@ struct ChatAlert: Equatable {
         let purpose = switch kind {
         case .grill: "Grill: "
         case .draft: "作成: "
+        case .plugin: "プラグイン: "
         case .resident, .manual, .work: ""
         }
         let event = switch attention {
