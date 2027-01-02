@@ -525,6 +525,7 @@ enum StateDatabase {
 
     private static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
+        PluginRecords.register(&migrator)
         migrator.registerMigration("chat_tabs") { db in
             try db.create(table: "chat_tabs") { table in
                 table.primaryKey("id", .text)

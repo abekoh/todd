@@ -222,6 +222,10 @@ public final class TimelineStore: Sendable {
         _ plugin: Plugin, _ configuration: PluginConfiguration?, environment: [String: String],
         force: Bool = false, timeout: TimeInterval = 60
     ) throws -> Bool {
+        guard plugin.fetches else {
+            if force { throw ToddError(.invalidInput, "\(plugin.name)は、タイムラインの取得をしないプラグインです") }
+            return false
+        }
         guard let claim = try AppClaim(locks.appending(path: "plugin-\(plugin.id).lock")) else {
             if force { throw ToddError(.failed, "\(plugin.name)は、ほかで取得中です") }
             return false

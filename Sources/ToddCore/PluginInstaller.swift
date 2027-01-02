@@ -41,6 +41,8 @@ public struct PluginInstaller: Sendable {
     public func candidates(in folder: URL) throws -> [Candidate] {
         let configuration = try tasks.configuration(), inUse = try terminalsInUse()
         var found: Set<String> = []
+        let catalog = PluginCatalog(paths: tasks.paths)
+        var claimed: [String: String] = [:]
         return try PluginCheck.sources(in: folder).map { source in
             let plugin: Plugin
             do {
@@ -57,8 +59,18 @@ public struct PluginInstaller: Sendable {
                 candidate.error = "同じid(\(plugin.id))のプラグインが、ほかのフォルダにもあります"
             } else if inUse.contains(plugin.id), plugin.manifest.type != .terminal {
                 candidate.error = "AIの端末に使用中のプラグインを、別の種類のものには置き換えられません"
+            } else {
+                do {
+                    try catalog.checkDataKeys(of: plugin)
+                    if let key = plugin.dataKeys.first(where: { claimed[$0] != nil }) {
+                        throw ToddError(.failed, "frontmatterの \(key) は、\(claimed[key]!)も使います")
+                    }
+                    for key in plugin.dataKeys { claimed[key] = plugin.name }
+                } catch {
+                    candidate.error = (error as? ToddError)?.message ?? "\(error)"
+                }
             }
-            var notices: [String] = []
+            var notices = plugin.extensionSummary
             // idが同じだけの別のものと、気付かずに入れ替えないようにする。
             if let current, current.name != plugin.name { notices.append("取り込み済みの「\(current.name)」(id: \(plugin.id))と入れ替わります") }
             switch plugin.manifest.type {

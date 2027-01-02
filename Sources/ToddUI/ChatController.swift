@@ -605,8 +605,14 @@ final class ChatController {
     }
 
     /// 作業のAIを終了し、作業場を片付けて、タスクを完了にする。チャットを使えなければ、完了にするだけにする。
-    func complete(_ task: String, includingSubtasks: Bool, cleaning isCleaning: Bool) async -> CompletionResult {
+    func complete(_ task: String, includingSubtasks: Bool, cleaning isCleaning: Bool, plugins: [String] = []) async -> CompletionResult {
         guard let runtime else {
+            // 端末のツールが使えなくても、プラグインの操作はできる。
+            if !plugins.isEmpty {
+                return (try? await background { [tasks, environment] in
+                    ChatRuntime.completeWithoutAgents(task, includingSubtasks: includingSubtasks, plugins: plugins, tasks: tasks, environment: environment ?? [:])
+                }) ?? CompletionResult()
+            }
             let tasks = tasks
             do {
                 return try await background {
@@ -622,7 +628,7 @@ final class ChatController {
             return CompletionResult(failure: "AIを起動しています。起動してからやり直してください")
         }
         guard cleaning.insert(task).inserted else { return CompletionResult(failure: "作業場を片付けています") }
-        let result = (try? await background { runtime.complete(task, includingSubtasks: includingSubtasks, cleaning: isCleaning) }) ?? CompletionResult()
+        let result = (try? await background { runtime.complete(task, includingSubtasks: includingSubtasks, cleaning: isCleaning, plugins: plugins) }) ?? CompletionResult()
         cleaning.remove(task)
         changes += 1
         await sync()

@@ -1,0 +1,75 @@
+#!/bin/sh
+# すべての拡張点を使う見本。課題は作ったふりをして、内容をタスクのfrontmatterに持たせる。
+set -eu
+
+request=$(cat)
+
+# 要求から値を取り出して、jqで応答を組み立てる。
+reply() {
+    printf '%s' "$request" | /usr/bin/jq -c "$@"
+}
+
+case $(reply -r .method) in
+fetch)
+    # plugin.yamlで fetch: false にしているので、呼ばれない。
+    echo '{"items":[]}'
+    ;;
+choices)
+    echo '{"choices":{"project":[{"value":"APP","label":"アプリ"},{"value":"OPS","label":"運用"}]}}'
+    ;;
+action)
+    case $(reply -r .action) in
+    create)
+        reply '
+            ((.inputs.project // "APP") + "-" + .settings.prefix + "-" + .task.id[-4:]) as $key
+            | "https://example.com/tracker/\($key)" as $url
+            | {
+                frontmatter: { tracker: { key: $key, status: "open", priority: .inputs.priority } },
+                links: [{ url: $url, title: "\($key) \(.task.title)" }],
+                logs: ["課題 \($key) を作った"],
+                message: "課題 \($key) を作りました",
+                url: $url
+            }'
+        ;;
+    publish)
+        reply '
+            "https://example.com/pages/\(.task.id[-4:])" as $url
+            | {
+                links: [{ url: $url, title: .note.title }],
+                logs: ["「\(.note.title)」を公開した"],
+                message: "公開しました",
+                url: $url
+            }'
+        ;;
+    summarize)
+        # Daily Noteのボタンは、タスクに書かない。結果を見せるだけである。
+        reply '{ message: "\(.daily.date)のDaily Noteは\(.daily.text | length)文字です" }'
+        ;;
+    *)
+        echo "知らないボタンです" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+complete)
+    reply '{ frontmatter: { tracker: (.task.data.tracker + { status: "closed" }) }, logs: ["課題 \(.task.data.tracker.key) を完了した"] }'
+    ;;
+view)
+    reply '{ tasks: [.tasks[] | .data.tracker as $tracker | select($tracker.key) | {
+        id,
+        badge: $tracker.key,
+        rows: [
+            { label: "番号", text: $tracker.key, url: "https://example.com/tracker/\($tracker.key)" },
+            { label: "状態", text: $tracker.status }
+        ]
+    }] }'
+    ;;
+event)
+    # 課題のあるタスクの出来事だけを記録する。
+    reply 'if .task.data.tracker then { logs: ["通知を受け取った: \(.event.type)"] } else {} end'
+    ;;
+*)
+    echo "知らないmethodです" >&2
+    exit 1
+    ;;
+esac

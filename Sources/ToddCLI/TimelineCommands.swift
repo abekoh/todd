@@ -107,7 +107,7 @@ struct TimelineCommand: ParsableCommand {
         func run() throws {
             let timeline = try Timeline(), tasks = timeline.context.store
             let snapshot = try tasks.snapshot()
-            try timeline.store.importLogs(from: tasks, snapshot: snapshot, excluding: Set(timeline.catalog.timeline.map(\.name)))
+            try timeline.store.importLogs(from: tasks, snapshot: snapshot, excluding: Set(timeline.catalog.sources.map(\.name)))
             let entries = try timeline.store.entries(plugin: plugin, favoritesOnly: favorite, limit: limit, snapshot: snapshot)
             try output.write(entries, text: entries.map(\.line).joined(separator: "\n"))
         }
@@ -162,7 +162,7 @@ struct TimelineCommand: ParsableCommand {
             let timeline = try Timeline()
             let configuration = try timeline.context.store.configuration().plugins
             func isEnabled(_ plugin: Plugin) -> Bool { configuration[plugin.id]?.enabled == true }
-            let plugins = try plugin.map { [try timeline.source($0)] } ?? timeline.catalog.timeline.filter(isEnabled)
+            let plugins = try plugin.map { [try timeline.source($0)] } ?? timeline.catalog.sources.filter(isEnabled)
             if let plugin = plugins.first(where: { !isEnabled($0) }) {
                 throw ToddError(.failed, "\(plugin.name)は無効です。todd plugin enable \(plugin.id) で有効にしてください")
             }
@@ -189,7 +189,7 @@ struct TimelineCommand: ParsableCommand {
 struct PluginCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "plugin", abstract: "プラグインの操作",
-        subcommands: [List.self, Check.self, Install.self, Remove.self, Enable.self, Disable.self, Use.self, Set.self]
+        subcommands: [List.self, Check.self, Install.self, Remove.self, Enable.self, Disable.self, Use.self, Set.self, Actions.self, Run.self, View.self, Deliver.self]
     )
 
     private struct Description: Encodable {
@@ -209,7 +209,7 @@ struct PluginCommand: ParsableCommand {
         let values = try plugins.map { plugin in
             let isTerminal = plugin.manifest.type == .terminal
             let status = try timeline.store.status(plugin.id)
-            var error = status.error
+            var error = try status.error ?? PluginRecords(paths: timeline.context.store.paths).failure(of: plugin.id)?.message
             var settings: [String: String] = [:]
             do {
                 settings = try plugin.settings(configuration[plugin.id]).mapValues(\.text)
@@ -264,22 +264,12 @@ struct PluginCommand: ParsableCommand {
         @OptionGroup var output: OutputOptions
 
         func run() throws {
-            try Self.authorize()
+            try authorizePluginExecution(orAsk: "ターミナルで todd plugin check を実行する")
             let environment = ProcessInfo.processInfo.environment
             let checks = try PluginCheck.sources(in: URL(filePath: (folder as NSString).expandingTildeInPath)).map { PluginCheck($0, environment: environment) }
             try output.write(checks, text: checks.map(Self.text).joined(separator: "\n\n"))
             let failures = checks.count { $0.error != nil }
             if failures > 0 { throw ToddError(.failed, "\(checks.count)個のうち\(failures)個のプラグインに問題があります") }
-        }
-
-        /// 任意のプログラムを動かすので、確認なしで `todd` を実行できるチャットのCodexからは断る。
-        /// チャットのClaude Codeにはツールの許可で確認し、作業のAIは、自分の許可の設定に従う。
-        private static func authorize() throws {
-            guard let id = currentTab else { return }
-            let tab = try ChatStore(paths: ToddPaths.resolve()).tab(id)
-            guard let tab, tab.kind == .work || tab.agent == .claude else {
-                throw ToddError(.invalidInput, "このAIからの操作では、オーナーの確認を挟めません。ターミナルで todd plugin check を実行するように、オーナーに頼んでください")
-            }
         }
 
         private static func text(_ check: PluginCheck) -> String {
@@ -290,6 +280,7 @@ struct PluginCommand: ParsableCommand {
                 lines.append("  - \(item.occurredAt.formatted(Date.ISO8601FormatStyle(timeZone: .current))) \(item.title)\(item.author.map { " - \($0)" } ?? "")")
                 lines += [item.url, item.summary.isEmpty ? nil : item.summary].compactMap(\.self).flatMap { $0.split(separator: "\n").map { "    \($0)" } }
             }
+            if let unchecked = check.unchecked { lines.append("  呼んでいないmethod: \(unchecked.joined(separator: "、"))(外部を変えうるので、直接確かめてください)") }
             lines += check.warnings.map { "  注意: \($0)" }
             lines.append(check.error.map { "  エラー: \($0.replacing("\n", with: "\n    "))" } ?? "  問題なし")
             return lines.joined(separator: "\n")

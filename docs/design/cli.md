@@ -69,6 +69,11 @@
 | `todd workspace clean <task>` | 作業場の片付け |
 | `todd completion show <task> [--refresh]` | 完了の候補かどうかと、PR、成果物、作業のAIの状態。`--refresh` を付けると、PRの状態を `gh` で調べ直す |
 | `todd completion open <task>` | TODDを前面に出し、完了の画面を開く。アプリが起動していなければ起動する。AIのタブからは使えない |
+| `todd plugin actions [<task>]` | 有効なプラグインのボタンと、完了のときの操作 |
+| `todd plugin run <id> <action> [--task T] [--note N] [--date D] [--input k=v]... [--choices]` | ボタンの実行。`--choices` は動的な選択肢の取得だけをする |
+| `todd plugin run <id> --completion --task <task>` | 完了の画面のチェックにあたる操作。タスクは完了にしない |
+| `todd plugin view <task> [--plugin P]` | 欄とツリーの内容を取り直して表示する |
+| `todd plugin deliver` | まだ知らせていない出来事を知らせる。`todd` が裏で起動する |
 | `todd repository list` | リポジトリの索引。索引にまだないものも含む |
 | `todd repository get <URL>` | URLのリポジトリを `ghq get` で取得し、場所を返す。このMacにあれば、取得せずに返す。AIが実行するときは、オーナーに確認する |
 | `todd repository refresh [--all]` | 索引の更新。`--all` では、変わっていないものも要約し直す |

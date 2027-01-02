@@ -618,3 +618,50 @@ struct CommandLineTool: ~Copyable {
         #expect(try todd.run("task", "add", "--title", "y", "--type", "unknown").error.contains("警告"))
     }
 }
+
+/// 見本のプラグインで、すべての拡張点をCLIから通す。
+@Suite struct PluginExtensionCLITests {
+    private func install(_ todd: borrowing CommandLineTool) throws {
+        let sample = URL(filePath: #filePath).appending(path: "../../../examples/plugins/sample-tracker").standardized
+        let plugins = todd.root.appending(path: "local-plugins", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: plugins, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: sample, to: plugins.appending(path: "sample-tracker"))
+        try FileManager.default.createDirectory(at: todd.root.appending(path: "data"), withIntermediateDirectories: true)
+        try "plugins:\n- id: sample-tracker\n  enabled: true\n".write(to: todd.root.appending(path: "data/config.yaml"), atomically: true, encoding: .utf8)
+    }
+
+    @Test func sampleCoversEveryExtension() throws {
+        let todd = CommandLineTool()
+        try install(todd)
+        let check = try todd.run("plugin", "check", todd.root.appending(path: "local-plugins/sample-tracker").path)
+        #expect(check.status == 0 && check.output.contains("問題なし"), "\(check.output)\(check.error)")
+        let id = try #require(try todd.run("task", "add", "--title", "確認", "--json").object()["id"] as? String)
+        #expect(try todd.run("plugin", "run", "sample-tracker", "create", "--task", id, "--choices").output.contains("APP"))
+        #expect(try todd.run("plugin", "run", "sample-tracker", "create", "--task", id, "--input", "project=OPS").status == 0)
+        #expect(try todd.run("plugin", "run", "sample-tracker", "publish", "--task", id).status == 0)
+        #expect(try todd.run("plugin", "run", "sample-tracker", "summarize", "--date", "2027-01-01").output.contains("2027-01-01"))
+        #expect(try todd.run("plugin", "view", id).output.contains("状態: open"))
+        #expect(try todd.run("plugin", "run", "sample-tracker", "--completion", "--task", id).status == 0)
+        #expect(try todd.run("task", "done", id).status == 0)
+        let path = try #require((try todd.run("task", "show", id, "--json").object()["task"] as? [String: Any])?["path"] as? String)
+        // 通知は、裏で起動した別のプロセスが行う。
+        var text = ""
+        for _ in 0..<100 where !text.contains("通知を受け取った: done") {
+            Thread.sleep(forTimeInterval: 0.1)
+            text = try String(contentsOfFile: path, encoding: .utf8)
+        }
+        #expect(text.contains("status: closed") && text.contains("通知を受け取った: done"), "\(text)")
+    }
+
+    @Test func onlyTrustedAICanRunPlugins() throws {
+        let todd = CommandLineTool()
+        try install(todd)
+        try todd.addTab("codex", "resident")
+        try todd.addTab("draft", "draft", agent: "claude")
+        try todd.addTab("claude", "resident", agent: "claude")
+        for tab in ["codex", "draft"] {
+            #expect(try todd.run(["plugin", "run", "sample-tracker", "summarize"], tab: tab).status != 0)
+        }
+        #expect(try todd.run(["plugin", "run", "sample-tracker", "summarize"], tab: "claude").status == 0)
+    }
+}

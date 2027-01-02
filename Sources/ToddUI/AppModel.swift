@@ -53,6 +53,7 @@ public final class AppModel {
     let editor: EditorController
     let chat: ChatController
     let timeline: TimelineController
+    let plugins: PluginController
     let sync: SyncController
     let repositories: RepositoryController
     let paths: ToddPaths
@@ -95,6 +96,7 @@ public final class AppModel {
         self.sites = sites ?? SiteInformation(folder: store.paths.localRoot.appending(path: "favicons", directoryHint: .isDirectory))
         service = TaskService(store: store)
         editor = EditorController(service: service)
+        plugins = PluginController(tasks: store, timeline: timeline)
         try store.prepare()
         recordedSelection = try store.selectedTask()
         let migrated = Result { try SettingsMigration(tasks: store, defaults: defaults).run() }
@@ -110,6 +112,7 @@ public final class AppModel {
         chat.reportError = { [weak self] error in self?.report(error) }
         self.repositories.reportError = { [weak self] error in self?.report(error) }
         timeline.reportError = { [weak self] error in self?.report(error) }
+        plugins.reportError = { [weak self] error in self?.report(error) }
         timeline.reloadTasks = { [weak self] in await self?.refresh() }
         timeline.didFetch = { [weak self] in
             guard let self else { return }
@@ -135,6 +138,7 @@ public final class AppModel {
             self?.readSelection()
             Task { await self?.chat.sync() }
             Task { await self?.timeline.reload() }
+            self?.plugins.reload()
             Task { await self?.reloadPlugins() }
             Task { await self?.openRequestedCompletion() }
             self?.sync.recordsChanged()
@@ -157,6 +161,7 @@ public final class AppModel {
         await openRequestedCompletion()
         async let timeline: Void = timeline.start()
         async let sync: Void = sync.start()
+        plugins.start()
         await chat.start(agent: agent)
         await purgeExpired()
         _ = await (timeline, sync)
@@ -167,6 +172,7 @@ public final class AppModel {
         await saveLayout()
         chat.stop()
         timeline.stop()
+        plugins.stop()
         await sync.stop()
     }
 
@@ -214,7 +220,10 @@ public final class AppModel {
         await editor.open(document(for: selection))
         await editor.reloadIfChanged()
         await noteWindows.reload()
-        if let snapshot { await timeline.updateTasks(snapshot, service: service) }
+        if let snapshot {
+            await timeline.updateTasks(snapshot, service: service)
+            plugins.update(configuration: snapshot.configuration.plugins, selection: selectedTask?.id)
+        }
     }
 
     /// Noteを表示する部品。リンクは、編集欄と同じ規則で開く。別のタスクを開くときは、`showMain` でメインのウィンドウを前に出す。
@@ -290,6 +299,7 @@ public final class AppModel {
         guard key != selection else { return }
         selection = key
         let id: String? = if case .task(let id) = key { id } else { nil }
+        plugins.select(id)
         pendingRecords += 1
         recordedSelection = id
         Task {
@@ -421,7 +431,30 @@ public final class AppModel {
     /// 完了の画面を開く。どの操作からも、必ずここを通す。
     func complete(_ item: TaskItem) {
         guard completion == nil, !item.isDone else { return }
-        completion = CompletionReview(item, subtasks: snapshot?.subtasks(of: item.id).filter { !$0.isDone } ?? [], chat: chat)
+        let subtasks = snapshot?.subtasks(of: item.id).filter { !$0.isDone } ?? []
+        completion = CompletionReview(item, subtasks: subtasks, chat: chat, plugins: plugins.completions(subtasks.map(\.id) + [item.id]))
+    }
+
+    /// プラグインのボタン。保存した内容を渡すので、先に保存する。
+    func requestPlugin(_ plugin: Plugin, _ action: PluginManifest.Action) {
+        let document = editor.document, noteIndex = editor.noteIndex
+        Task {
+            await editor.flush()
+            let context = await attempt { store -> PluginContext in
+                switch document {
+                case .daily(let date): return PluginContext(daily: .init(date: date, text: try store.dailyNote(date)))
+                case .task(let id):
+                    var context = PluginContext(task: try store.pluginTask(id))
+                    let notes = try store.body(of: id).notes
+                    if action.target == .note, notes.indices.contains(noteIndex) {
+                        context.note = .init(title: notes[noteIndex].title ?? "", text: notes[noteIndex].text)
+                    }
+                    return context
+                case nil: throw ToddError(.notFound, "対象がありません")
+                }
+            }
+            if let context { plugins.request = PluginActionRequest(plugin: plugin, action: action, context: context) }
+        }
     }
 
     /// 完了のほかの画面を開いているか。入力の途中かもしれないので、外からの要求では閉じない。

@@ -73,12 +73,15 @@ struct TimelineView: View {
             ContentUnavailableView {
                 Label("プラグインが有効になっていません", systemImage: "puzzlepiece.extension")
             } description: {
-                Text(timeline.catalog.timeline.isEmpty ? "使えるプラグインがありません" : "有効にすると、すべてのMacで取得を始め、内容を保存します")
+                Text(timeline.catalog.sources.isEmpty ? "使えるプラグインがありません" : "有効にすると、すべてのMacで取得を始め、内容を保存します")
             } actions: {
                 ForEach(timeline.disabledPlugins) { plugin in
                     let configuration = timeline.configuration(of: plugin)
                     VStack(spacing: 6) {
                         settings(configuration, plugin)
+                        if !plugin.extensionSummary.isEmpty {
+                            Text(plugin.extensionSummary.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         Button("この設定で\(plugin.name)を有効にする") { model.enable(plugin, true) }
                     }
                 }
