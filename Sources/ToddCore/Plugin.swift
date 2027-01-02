@@ -445,10 +445,8 @@ public struct Plugin: Equatable, Sendable, Identifiable {
         "xargs", "find", "sudo", "doas", "nohup", "nice", "time", "timeout", "caffeinate", "watch", "script", "ssh",
         "open", "launchctl", "make", "awk", "gawk", "sed", "python", "ruby", "perl", "php", "lua", "node", "deno", "bun",
         "npx", "npm", "pnpm", "yarn", "uv", "uvx", "pip", "pipx", "go", "cargo", "swift", "osascript", "mise", "brew", "docker",
-        "xcrun", "busybox", "tmux", "screen", "expect", "tclsh", "parallel", "bunx", "pwsh", "gfind", "gsed",
+        "git", "arch", "xcrun", "busybox", "tmux", "screen", "expect", "tclsh", "parallel", "bunx", "pwsh", "gfind", "gsed",
     ]
-    /// `git` のうち、ほかのプログラムを動かすか、その設定を書き換えるサブコマンド
-    private static let forbiddenGitCommands: Set<String> = ["bisect", "config", "difftool", "filter-branch", "mergetool", "rebase", "submodule"]
 
     /// AIの許可の書式に埋め込むので、`*` や区切りの文字で、宣言より広い範囲を許せないようにする。
     private static func validateCommands(_ commands: [String]) throws {
@@ -458,8 +456,7 @@ public struct Plugin: Equatable, Sendable, Identifiable {
             let name = words[0].lowercased().replacing(/[-_.0-9]+$/, with: "")
             // コマンド名だけを許すと範囲が広すぎるので、サブコマンドまで求める。
             guard command.count <= 100, words.count >= 2, words.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil }),
-                  !forbiddenCommands.contains(name),
-                  name != "git" || !forbiddenGitCommands.contains(String(words[1])) else {
+                  !forbiddenCommands.contains(name) else {
                 throw ToddError(.failed, "chatのcommandsには、acli jira のように、コマンド名とサブコマンドを空白1つで区切って指定してください。シェルやインタープリター、todd は指定できません: \(visible(command))")
             }
         }

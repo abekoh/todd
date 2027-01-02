@@ -18,7 +18,7 @@ settings:
 frontmatter: [tracker]
 # ボタンから始めたチャットのAIが、確認なしで使える外部のコマンド
 chat:
-  commands: [git version]
+  commands: [sysctl kern.osrelease]
 actions:
   - id: open
     label: 見本の課題を開く
